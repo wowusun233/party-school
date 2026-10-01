@@ -504,7 +504,20 @@ Page({
     return 'single_choice'
   },
 
+  /**
+   * 状态机解析选项文案要用的那一份 [{key, text}]。
+   * ⚠️ Task 9:必须从**当前脚本项**的 options 取(buildQueueScript 已把 it.quiz 的选项摊到项上),
+   *    不能读 this.data.quiz.options —— 那个弹层状态只覆盖"当前打开的这道题":
+   *    语音说「下一题」翻到下一项时弹层没重开,voiceOptions() 还是上一题的选项,
+   *    判断题的「对/错」按文案匹配就会匹到错的那一项(选项文案对不上 → 识别成 unknown)。
+   */
   voiceOptions() {
+    const item = this.data.reviewScript && this.data.reviewScript[this.data.reviewIndex]
+    const opts = (item && item.options) || []
+    if (opts.length) {
+      return opts.map((o, i) => ({ key: o.key || o.value || String.fromCharCode(65 + i), text: o.text || '' }))
+    }
+    // 兜底:脚本项没带选项(老数据/接口形状变化)时,仍用弹层里已打开的那道题
     const q = this.data.quiz
     if (!q) return []
     return (q.options || []).map((o) => ({ key: String(o.key), text: String(o.text) }))

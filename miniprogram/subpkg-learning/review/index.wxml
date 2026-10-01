@@ -111,18 +111,6 @@
         <text class="quiz-close" bindtap="onCloseQuiz">✕</text>
       </view>
 
-      <!-- 遮罩内的语音行：语音复习轮到这道微测验时，在这里看「正在听 / 正在识别 / 听到 B」 -->
-      <view class="voice-row on {{voicePhase}}" wx:if="{{reviewVoiceMode}}">
-        <view class="voice-icon">
-          <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
-        </view>
-        <view class="voice-text">
-          <text class="vt-main">{{voiceMainText}}</text>
-          <text class="vt-sub">{{voiceHint}}</text>
-        </view>
-        <text class="voice-pill" catchtap="onReviewNext">下一项</text>
-      </view>
-
       <text class="quiz-stem">{{quiz.question.stem}}</text>
 
       <view class="quiz-options">
@@ -143,6 +131,19 @@
         <text class="result-line {{quiz.isCorrect ? 'ok' : 'bad'}}">{{quiz.isCorrect ? '答对了' : '答错了，正确答案：' + quiz.correctAnswer}}</text>
         <text class="result-line dim" wx:if="{{quiz.analysis}}">{{quiz.analysis}}</text>
         <text class="result-line strong">{{quiz.mastered ? '该知识点已掌握，移出复习队列' : '下次复习：' + quiz.nextDays + ' 天后'}}</text>
+      </view>
+
+      <!-- 遮罩内的语音行：语音复习轮到这道微测验时，在这里看「正在听 / 正在识别 / 听到 B」。
+           ⚠️ Task 9：位置放在「选项/结果」之后、完成按钮之前 —— 原来在题干上方，会把题干和选项挤开 -->
+      <view class="voice-row on {{voicePhase}}" wx:if="{{reviewVoiceMode}}">
+        <view class="voice-icon">
+          <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
+        </view>
+        <view class="voice-text">
+          <text class="vt-main">{{voiceMainText}}</text>
+          <text class="vt-sub">{{voiceHint}}</text>
+        </view>
+        <text class="voice-pill" catchtap="onReviewNext">下一项</text>
       </view>
 
       <view class="quiz-foot">

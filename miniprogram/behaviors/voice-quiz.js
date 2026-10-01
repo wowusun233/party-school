@@ -23,6 +23,8 @@ const { reduce, WINDOW_MS, FIX_MS } = require('../utils/voice-quiz-core')
 
 const IDLE_TICK_MS = 20000  // waiting 20 秒提醒一次
 const SHOW_STEM_KEY = 'voiceQuizShowStem'
+// ⚠️ Task 9:播完音到真正开录之间的缓冲 —— 真机上刚播完就抢音频通道会 operateRecorder:fail
+const RECORD_ARM_MS = 250
 
 module.exports = Behavior({
   data: {
@@ -137,30 +139,63 @@ module.exports = Behavior({
       }
     },
 
-    // 固定 5 秒作答窗(微信录音没有静音检测,只能定时停)
+    // 固定 5 秒作答窗(微信录音没有静音检测,只能定时停)。
+    // ⚠️ Task 9(真机反馈「你这没有语音识别啊」)的三条硬要求,踩过一次别再踩:
+    //   ① **必须先过授权**:utils/asr.js:136 的注释白纸黑字写着「调用前请先 ensureRecordAuth
+    //      (否则首次会因未授权直接失败)」,而这里原来是**裸调 asr.startRecord** —— 首次进页面
+    //      没授权 → 录音直接失败(且被 ② 吞掉)→ 用户看到的就是"没有语音识别"。
+    //      正确写法同 behaviors/voice-input.js:49。
+    //   ② **必须传 onError**:utils/asr.js:129 是 `if (s && s.handlers.onError)`,漏了就
+    //      把 operateRecorder:fail 完全吞掉:5 秒窗到点 → 停录 → 没有文件 → 界面什么都不发生。
+    //   ③ **播放结束到开录之间留 RECORD_ARM_MS 缓冲**,别和扬声器抢音频通道。
     startWindow() {
       this.abortRecording()
       tts.stopAll()
+      clearTimeout(this._arm)
       this.setData({ voiceBusy: false })
-      // ⚠️ 计划缺口(已补):upload() 读的 this._lastFile 在原稿里没人赋值 —— 本次录音的文件
-      //    路径只能从录音回调的 tempFilePath 拿(asr.js:117 / behaviors/voice-input.js:46),
-      //    所以必须把 onDone 接住;开录前先把上一轮的路径作废,免得拿旧文件去识别(答错题)。
-      this._lastFile = ''
-      this._uploadPending = false
-      // ⚠️ Task 4c:自己收口必须自己知道"在不在录"—— abortRecording() 靠这个标志决定要不要丢
-      this._recording = true
-      asr.startRecord({
-        onDone: (res) => {
-          this._lastFile = (res && res.tempFilePath) || ''
-          if (this._uploadPending) this.upload()   // 停止回调晚于 windowEnd 时补上这次上传
+      asr.ensureRecordAuth({
+        onGranted: () => this.beginWindow(),
+        onDenied: () => {
+          // 出路:没拿到权限不能卡在「正在听…」,提示退路并收尾回手动答题
+          wx.showToast({ title: '没拿到麦克风权限，先用打字答题吧', icon: 'none' })
+          this.dispatch({ type: 'error' })
         },
       })
-      clearTimeout(this._win)
-      this._win = setTimeout(() => this.dispatch({ type: 'windowEnd' }), WINDOW_MS)
+    },
+
+    /** 授权通过后才走到这里:等缓冲,再真的开录(缓冲期间用户可能已退出/跳题) */
+    beginWindow() {
+      clearTimeout(this._arm)
+      this._arm = setTimeout(() => {
+        if (this.data.voicePhase !== 'listening') return   // 期间用户已退出/跳题
+        // ⚠️ 计划缺口(已补):upload() 读的 this._lastFile 在原稿里没人赋值 —— 本次录音的文件
+        //    路径只能从录音回调的 tempFilePath 拿(asr.js:117 / behaviors/voice-input.js:46),
+        //    所以必须把 onDone 接住;开录前先把上一轮的路径作废,免得拿旧文件去识别(答错题)。
+        this._lastFile = ''
+        this._uploadPending = false
+        // ⚠️ Task 4c:自己收口必须自己知道"在不在录"—— abortRecording() 靠这个标志决定要不要丢
+        this._recording = true
+        asr.startRecord({
+          onDone: (res) => {
+            this._lastFile = (res && res.tempFilePath) || ''
+            if (this._uploadPending) this.upload()   // 停止回调晚于 windowEnd 时补上这次上传
+          },
+          // ⚠️ 硬要求②:没有这个回调,真机录音失败就是"界面上什么都不发生"
+          onError: (msg) => {
+            this._recording = false
+            console.log('[voice-quiz] 录音失败:', msg)
+            wx.showToast({ title: msg || '录音失败，请重试', icon: 'none' })
+            this.dispatch({ type: 'error' })
+          },
+        })
+        clearTimeout(this._win)
+        this._win = setTimeout(() => this.dispatch({ type: 'windowEnd' }), WINDOW_MS)
+      }, RECORD_ARM_MS)
     },
 
     stopWindow() {
       clearTimeout(this._win)
+      clearTimeout(this._arm)   // ⚠️ Task 9:窗口收了就别再开录(否则缓冲到点又抢一次音频通道)
       this._recording = false
       asr.stopRecord(false)   // false = 保留结果去识别
     },
@@ -212,6 +247,7 @@ module.exports = Behavior({
       clearTimeout(this._win)
       clearTimeout(this._idle)
       clearTimeout(this._fix)
+      clearTimeout(this._arm)
       this._uploadPending = false
       tts.stopAll()
       this.abortRecording()
@@ -225,4 +261,14 @@ module.exports = Behavior({
     voiceQtype() { return 'single_choice' },
     voiceMode2() { return 'practice' },
   },
+})
+
+// ⚠️ Task 9:导出对象**就是** Behavior 定义本身(顶层字段必须全是框架认的,见 definitions.test.js 的 A 段),
+//    所以把缓冲时长挂在函数对象自带的 __proto__ 上(`Behavior.__proto__ === Function.prototype`)——
+//    既让测试能钉住 250 这个契约值,又不给定义加任何顶层字段(`Object.keys` 仍为空)。
+Object.defineProperty(module.exports, 'RECORD_ARM_MS', {
+  value: RECORD_ARM_MS,
+  enumerable: false,
+  writable: false,
+  configurable: true,
 })

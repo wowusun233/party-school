@@ -8,6 +8,7 @@ global.wx = global.wx || {
 }
 global.Behavior = global.Behavior || ((def) => def)
 
+const path = require('path')
 const { reduce, INITIAL } = require('../utils/voice-quiz-core')
 
 let passed = 0, failed = 0
@@ -122,281 +123,408 @@ r = go(st({ phase: 'listening' }), 'error')
 is(r.state.phase, 'idle', '服务异常 -> 回 idle(回手动答题)')
 has(r.actions, 'stopAll', '异常要停播放/录音')
 
-console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
-{
-  // ⚠️ 小程序全局(Behavior/wx)在 Node 里不存在,必须先补上 —— 照 tests/voice-input.test.js:34,42 的做法
-  global.wx = {
-    getStorageSync: () => true,
-    setStorageSync: () => {},
-    setKeepScreenOn: () => {},
-    showToast: () => {},
+// ⚠️ K 段之后所有段落都跑在下面这个 async 块里：Task 9 给开录加了
+//    RECORD_ARM_MS 缓冲，要把 250ms 等实了才能断言"录音真的开了"。
+//    只等 300ms(等实了缓冲)，不等真正的 5 秒录音窗 —— 窗口仍由测试手动 clearTimeout + windowEnd 收掉。
+//    本段之前的 A–J 是纯 reduce，没有定时器，保持同步不受影响。
+;(async () => {
+  console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
+  {
+    // ⚠️ 小程序全局(Behavior/wx)在 Node 里不存在,必须先补上 —— 照 tests/voice-input.test.js:34,42 的做法
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: () => {},
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
+    global.Behavior = (def) => def
+
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const calls = []
+    let hooks = {}
+    let auth = null
+    // ⚠️ Task 4c:假 asr 必须**以真实模块为底**,只覆盖碰硬件/网络的方法(其余保持真实行为,
+    //    接口天然一致)。原稿自己多写了一个 abortRecording —— 假实现比真实现宽,把
+    //    「asr.js 根本没导出这个方法」的真 bug 盖住了(真机一开语音模式就 TypeError)。
+    const realAsrBase = require('../utils/asr')
+    const fakeAsr = Object.assign({}, realAsrBase, {
+      // ⚠️ Task 9:startWindow 改成"先授权再录"之后,这里也必须把授权钩子交出来
+      //    (照 utils/asr.js:161 的契约),否则本段会在授权那步断掉。
+      ensureRecordAuth: (h) => { calls.push('auth'); auth = h || {} },
+      // ⚠️ 计划 K 段补丁:startRecord(hooks) 必须把录音回调接住 ——
+      //    本次录音的文件路径只能从 onStop 的 tempFilePath 拿(见 utils/asr.js:117)
+      startRecord: (h) => { calls.push('record'); hooks = h || {} },
+      stopRecord: (d) => { calls.push('stopRecord:' + !!d) },
+      transcribe: (p, o) => { calls.push('transcribe'); hooks = o },
+      cleanupFile: () => calls.push('cleanup'),
+    })
+    const fakeTts = {
+      stopAll: () => calls.push('stopAll'),
+      play: (text, o) => { calls.push('play'); hooks = o || {} },
+    }
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true, exports: fakeTts }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const quizBehavior = require('../behaviors/voice-quiz')
+
+    const host = {
+      // ⚠️ 计划 K 段补丁:voiceMode 必须是 false —— 为 true 时 onToggleVoice 是「关」(走收尾),不会读题
+      data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [] },
+      setData(o) { Object.assign(this.data, o) },
+      voiceQuestionText: () => '题干',
+      voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
+      voiceCommit(indexes) { calls.push('commit:' + indexes.join(',')) },
+      voiceGoto(d) { calls.push('goto:' + d) },
+      voiceReveal() { calls.push('reveal') },
+      voiceRetry() { calls.push('retry') },
+    }
+    for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
+
+    host.onToggleVoice()
+    if (calls.indexOf('stopAll') >= 0 && calls.indexOf('play') >= 0) ok('开启语音模式 -> 停播放后再读题')
+    else bad('开启没按顺序调 tts: ' + JSON.stringify(calls))
+
+    hooks.onEnd && hooks.onEnd()
+    if (calls.indexOf('auth') >= 0 && calls.indexOf('record') < 0) {
+      ok('读题播完 -> 先要麦克风权限,还没真的开录')
+    } else bad('readEnd 之后没有先走授权: ' + JSON.stringify(calls))
+    auth && auth.onGranted()
+    await new Promise((res) => setTimeout(res, 300))   // 等实 RECORD_ARM_MS 缓冲
+    if (calls.indexOf('record') >= 0) ok('授权通过 + 缓冲结束 -> 自动开录音')
+    else bad('授权通过后没有开录音: ' + JSON.stringify(calls))
+
+    // ⚠️ 计划 K 段补丁:① 录音停止回调是异步的,同步测试里手动把本次录音文件交给副作用层;
+    //    ② 5 秒窗到点(windowEnd)才会上传识别,这里手动收窗口(测试不等 5 秒)
+    hooks.onDone && hooks.onDone({ tempFilePath: 'a.mp3' })
+    clearTimeout(host._win)
+    host.dispatch({ type: 'windowEnd' })
+    if (calls.indexOf('transcribe') >= 0) ok('5 秒窗到点 -> 停止录音并上传识别')
+    else bad('窗口到点没上传识别: ' + JSON.stringify(calls))
+
+    hooks.onDone && hooks.onDone({ text: 'B', filePath: '' })
+    if (calls.indexOf('commit:1') >= 0) ok('识别到 B -> 调 voiceCommit([1]) 让页面落答案')
+    else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
+    if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
+    else bad('识别后没停录音')
+
+    // ⚠️ Task 4c:假 asr 必须由真实模块派生:否则"假实现比真实现宽"会掩盖 asr.abortRecording 这类 bug
+    global.wx.getRecorderManager = () => ({
+      start() {}, stop() {}, onStart() {}, onStop() {}, onError() {}, onFrameRecorded() {},
+    })
+    const realAsr = require('../utils/asr')
+    const fakeKeys = Object.keys(fakeAsr)
+    const extra = fakeKeys.filter((k) => !(k in realAsr))
+    if (!extra.length) ok('假 asr 没有真 asr 不存在的方法')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extra.join(','))
+    // ⚠️ 上面这行 require 命中的其实是塞进 require.cache 的假模块(所以恒真);
+    //    真正钉住"假实现不比真实现宽"的是派生时留下的真模块引用 realAsrBase。
+    const extraVsReal = fakeKeys.filter((k) => !(k in realAsrBase))
+    if (!extraVsReal.length) ok('假 asr 相对真模块没多出方法(派生式保证真实现是下限)')
+    else bad('假 asr 相对真模块多出方法: ' + extraVsReal.join(','))
+
+    // 开语音模式不许抛错(真机上这一步会真的调录音器收口)
+    let threw = null
+    try { host.onToggleVoice() } catch (e) { threw = e }
+    if (!threw) ok('开启语音模式不抛错(不依赖不存在的 asr 方法)')
+    else bad('开启语音模式抛错: ' + (threw && threw.message))
   }
-  global.Behavior = (def) => def
 
-  const path = require('path')
-  const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
-  const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
-  const calls = []
-  let hooks = {}
-  // ⚠️ Task 4c:假 asr 必须**以真实模块为底**,只覆盖碰硬件/网络的方法(其余保持真实行为,
-  //    接口天然一致)。原稿自己多写了一个 abortRecording —— 假实现比真实现宽,把
-  //    「asr.js 根本没导出这个方法」的真 bug 盖住了(真机一开语音模式就 TypeError)。
-  const realAsrBase = require('../utils/asr')
-  const fakeAsr = Object.assign({}, realAsrBase, {
-    // ⚠️ 计划 K 段补丁:startRecord(hooks) 必须把录音回调接住 ——
-    //    本次录音的文件路径只能从 onStop 的 tempFilePath 拿(见 utils/asr.js:117)
-    startRecord: (h) => { calls.push('record'); hooks = h || {} },
-    stopRecord: (d) => { calls.push('stopRecord:' + !!d) },
-    transcribe: (p, o) => { calls.push('transcribe'); hooks = o },
-    cleanupFile: () => calls.push('cleanup'),
-  })
-  const fakeTts = {
-    stopAll: () => calls.push('stopAll'),
-    play: (text, o) => { calls.push('play'); hooks = o || {} },
+  console.log('L. 练习钩子:reveal / retry 会回调页面')
+  {
+    // ⚠️ 计划写的是 `const { behavior } = require('../behaviors/voice-quiz')` —— 实际(见 index.js:8-10)
+    //    该文件顶层**就是** Behavior 定义本身(纯逻辑已拆到 utils/voice-quiz-core.js),没有 .behavior 层,
+    //    也没有具名 `behavior` 导出。这里按实际写法取 .methods。
+    const quizBehavior = require('../behaviors/voice-quiz')
+    const calls = []
+    const host = {
+      data: { voicePhase: 'fixing', voicePick: [1], voiceMode: true },
+      setData(o) { Object.assign(this.data, o) },
+      voiceReveal() { calls.push('reveal') },
+      voiceRetry() { calls.push('retry') },
+      voiceCommit() {}, voiceGoto() {},
+      voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
+      voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+    }
+    for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
+
+    host.dispatch({ type: 'recognized', kind: 'command', command: 'reveal', indexes: [] })
+    if (calls.indexOf('reveal') >= 0) ok('说「查看对错」-> 调页面 voiceReveal()')
+    else bad('reveal 没回调页面')
+    is(host.data.voicePhase, 'revealed', 'reveal 后阶段 = revealed')
+
+    host.dispatch({ type: 'recognized', kind: 'command', command: 'retry', indexes: [] })
+    if (calls.indexOf('retry') >= 0) ok('说「重答」-> 调页面 voiceRetry()')
+    else bad('retry 没回调页面')
+    if (host.data.voicePick.length === 0) ok('重答后清空选择')
+    else bad('重答没有清空选择')
   }
-  require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
-  require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true, exports: fakeTts }
-  delete require.cache[require.resolve('../behaviors/voice-quiz')]
-  const quizBehavior = require('../behaviors/voice-quiz')
 
-  const host = {
-    // ⚠️ 计划 K 段补丁:voiceMode 必须是 false —— 为 true 时 onToggleVoice 是「关」(走收尾),不会读题
-    data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [] },
-    setData(o) { Object.assign(this.data, o) },
-    voiceQuestionText: () => '题干',
-    voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
-    voiceCommit(indexes) { calls.push('commit:' + indexes.join(',')) },
-    voiceGoto(d) { calls.push('goto:' + d) },
-    voiceReveal() { calls.push('reveal') },
-    voiceRetry() { calls.push('retry') },
+  console.log('L2. 页面钩子:voiceReveal / voiceRetry 真的接到既有逻辑上')
+  {
+    // 计划只验了「状态机会回调页面」——可页面若没实现这两个钩子,runActions 里的
+    // `this.voiceReveal && this.voiceReveal()` 会**静默跳过**(说「查看对错」毫无反应)。
+    // 本页是 Page({...}) 且依赖都能在 Node 里加载,所以直接把真实页面定义抓出来测。
+    let pageDef = null
+    global.Page = (def) => { pageDef = def }
+    require('../subpkg-exam/test-taking/index.js')
+
+    const pageCalls = []
+    const q1 = { id: 'q1', question_type: 'single_choice', content: '题干', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
+    const q2 = { id: 'q2', question_type: 'single_choice', content: '题干2', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
+    const pageHost = {
+      data: Object.assign({}, pageDef.data, {
+        mode: 'practice',
+        currentIndex: 0,
+        questions: [q1, q2],
+        currentQuestion: q1,
+        answers: { q1: 'B', q2: 'A' },
+        revealed: { q1: true },
+        markedQuestions: { q1: true, q2: true },
+        answeredCount: 2,
+        voicePick: [1],
+      }),
+      setData(o) { Object.assign(this.data, o) },
+    }
+    for (const k of Object.keys(pageDef)) {
+      if (typeof pageDef[k] === 'function') pageHost[k] = pageDef[k].bind(pageHost)
+    }
+    // 既有核对入口只验「被调到」,不重测它的判分逻辑
+    pageHost.onRevealAnswer = () => pageCalls.push('reveal')
+
+    if (typeof pageDef.voiceReveal === 'function') {
+      ok('页面声明了 voiceReveal')
+      pageHost.voiceReveal()
+      if (pageCalls.indexOf('reveal') >= 0) ok('页面 voiceReveal() -> 复用既有 onRevealAnswer()')
+      else bad('页面 voiceReveal() 没有调 onRevealAnswer()')
+    } else bad('页面缺少 voiceReveal 钩子(状态机的 reveal 动作没人应)')
+
+    if (typeof pageDef.voiceRetry === 'function') {
+      ok('页面声明了 voiceRetry')
+      pageHost.voiceRetry()
+      is(pageHost.data.answers.q1, undefined, '重答:清掉本题答案')
+      is(pageHost.data.revealed.q1, undefined, '重答:清掉核对结果(否则该题被锁死,改不了)')
+      is(pageHost.data.answers.q2, 'A', '重答:不动别的题')
+      is(pageHost.data.markedQuestions.q1, undefined, '重答:答题卡该题回到未答')
+      is(pageHost.data.answeredCount, 1, '重答:已答计数同步减一(与 onAnswerTap 同一算法)')
+      is(pageHost.data.voicePick.length, 0, '重答:清空语音选择')
+      const opts = (pageHost.data.currentQuestion || {})._options || []
+      is(opts.some((o) => o._selected), false, '重答:选项高亮清掉(不能还显示已选)')
+    } else bad('页面缺少 voiceRetry 钩子(状态机的 retry 动作没人应)')
+
+    // 正式考试:这两个钩子必须什么都不做(不可逆动作/核对对错都不属于考试)
+    pageHost.data.mode = 'exam'
+    pageCalls.length = 0
+    const beforeAnswers = JSON.stringify(pageHost.data.answers)
+    if (typeof pageDef.voiceReveal === 'function') pageDef.voiceReveal.call(pageHost)
+    if (typeof pageDef.voiceRetry === 'function') pageDef.voiceRetry.call(pageHost)
+    if (!pageCalls.length && JSON.stringify(pageHost.data.answers) === beforeAnswers) {
+      ok('正式考试:说「查看对错 / 重答」不动页面(只有练习模式才认)')
+    } else bad('正式考试里 reveal/retry 改了页面数据')
   }
-  for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
 
-  host.onToggleVoice()
-  if (calls.indexOf('stopAll') >= 0 && calls.indexOf('play') >= 0) ok('开启语音模式 -> 停播放后再读题')
-  else bad('开启没按顺序调 tts: ' + JSON.stringify(calls))
-
-  hooks.onEnd && hooks.onEnd()
-  if (calls.indexOf('record') >= 0) ok('读题播完 -> onEnd 自动开录音')
-  else bad('onEnd 没有触发录音')
-
-  // ⚠️ 计划 K 段补丁:① 录音停止回调是异步的,同步测试里手动把本次录音文件交给副作用层;
-  //    ② 5 秒窗到点(windowEnd)才会上传识别,这里手动收窗口(测试不等 5 秒)
-  hooks.onDone && hooks.onDone({ tempFilePath: 'a.mp3' })
-  clearTimeout(host._win)
-  host.dispatch({ type: 'windowEnd' })
-  if (calls.indexOf('transcribe') >= 0) ok('5 秒窗到点 -> 停止录音并上传识别')
-  else bad('窗口到点没上传识别: ' + JSON.stringify(calls))
-
-  hooks.onDone && hooks.onDone({ text: 'B', filePath: '' })
-  if (calls.indexOf('commit:1') >= 0) ok('识别到 B -> 调 voiceCommit([1]) 让页面落答案')
-  else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
-  if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
-  else bad('识别后没停录音')
-
-  // ⚠️ Task 4c:假 asr 必须由真实模块派生:否则"假实现比真实现宽"会掩盖 asr.abortRecording 这类 bug
-  global.wx.getRecorderManager = () => ({
-    start() {}, stop() {}, onStart() {}, onStop() {}, onError() {}, onFrameRecorded() {},
-  })
-  const realAsr = require('../utils/asr')
-  const fakeKeys = Object.keys(fakeAsr)
-  const extra = fakeKeys.filter((k) => !(k in realAsr))
-  if (!extra.length) ok('假 asr 没有真 asr 不存在的方法')
-  else bad('假 asr 多出真 asr 没有的方法: ' + extra.join(','))
-  // ⚠️ 上面这行 require 命中的其实是塞进 require.cache 的假模块(所以恒真);
-  //    真正钉住"假实现不比真实现宽"的是派生时留下的真模块引用 realAsrBase。
-  const extraVsReal = fakeKeys.filter((k) => !(k in realAsrBase))
-  if (!extraVsReal.length) ok('假 asr 相对真模块没多出方法(派生式保证真实现是下限)')
-  else bad('假 asr 相对真模块多出方法: ' + extraVsReal.join(','))
-
-  // 开语音模式不许抛错(真机上这一步会真的调录音器收口)
-  let threw = null
-  try { host.onToggleVoice() } catch (e) { threw = e }
-  if (!threw) ok('开启语音模式不抛错(不依赖不存在的 asr 方法)')
-  else bad('开启语音模式抛错: ' + (threw && threw.message))
-}
-
-console.log('L. 练习钩子:reveal / retry 会回调页面')
-{
-  // ⚠️ 计划写的是 `const { behavior } = require('../behaviors/voice-quiz')` —— 实际(见 index.js:8-10)
-  //    该文件顶层**就是** Behavior 定义本身(纯逻辑已拆到 utils/voice-quiz-core.js),没有 .behavior 层,
-  //    也没有具名 `behavior` 导出。这里按实际写法取 .methods。
-  const quizBehavior = require('../behaviors/voice-quiz')
-  const calls = []
-  const host = {
-    data: { voicePhase: 'fixing', voicePick: [1], voiceMode: true },
-    setData(o) { Object.assign(this.data, o) },
-    voiceReveal() { calls.push('reveal') },
-    voiceRetry() { calls.push('retry') },
-    voiceCommit() {}, voiceGoto() {},
-    voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
-    voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+  console.log('N. waiting 20 秒:只播提醒,不重念题目')
+  {
+    const r = reduce(Object.assign({}, INITIAL, { phase: 'waiting' }), { type: 'tick20s' })
+    if (r.actions.join(',') === 'remind') ok('tick20s -> 只 remind(不再整段 play)')
+    else bad('tick20s 动作不对: ' + JSON.stringify(r.actions))
+    if (r.state.phase === 'waiting') ok('提醒后仍停在 waiting,不自动跳题')
+    else bad('提醒后阶段被改了: ' + r.state.phase)
   }
-  for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
 
-  host.dispatch({ type: 'recognized', kind: 'command', command: 'reveal', indexes: [] })
-  if (calls.indexOf('reveal') >= 0) ok('说「查看对错」-> 调页面 voiceReveal()')
-  else bad('reveal 没回调页面')
-  is(host.data.voicePhase, 'revealed', 'reveal 后阶段 = revealed')
-
-  host.dispatch({ type: 'recognized', kind: 'command', command: 'retry', indexes: [] })
-  if (calls.indexOf('retry') >= 0) ok('说「重答」-> 调页面 voiceRetry()')
-  else bad('retry 没回调页面')
-  if (host.data.voicePick.length === 0) ok('重答后清空选择')
-  else bad('重答没有清空选择')
-}
-
-console.log('L2. 页面钩子:voiceReveal / voiceRetry 真的接到既有逻辑上')
-{
-  // 计划只验了「状态机会回调页面」——可页面若没实现这两个钩子,runActions 里的
-  // `this.voiceReveal && this.voiceReveal()` 会**静默跳过**(说「查看对错」毫无反应)。
-  // 本页是 Page({...}) 且依赖都能在 Node 里加载,所以直接把真实页面定义抓出来测。
-  let pageDef = null
-  global.Page = (def) => { pageDef = def }
-  require('../subpkg-exam/test-taking/index.js')
-
-  const pageCalls = []
-  const q1 = { id: 'q1', question_type: 'single_choice', content: '题干', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
-  const q2 = { id: 'q2', question_type: 'single_choice', content: '题干2', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
-  const pageHost = {
-    data: Object.assign({}, pageDef.data, {
-      mode: 'practice',
-      currentIndex: 0,
-      questions: [q1, q2],
-      currentQuestion: q1,
-      answers: { q1: 'B', q2: 'A' },
-      revealed: { q1: true },
-      markedQuestions: { q1: true, q2: true },
-      answeredCount: 2,
-      voicePick: [1],
-    }),
-    setData(o) { Object.assign(this.data, o) },
+  console.log('O. 说「查看原文」-> 退出语音并交给页面跳转')
+  {
+    const r = reduce(Object.assign({}, INITIAL, { phase: 'reading', mode: 'review' }),
+      { type: 'recognized', kind: 'command', command: 'source', indexes: [] })
+    if (r.actions.indexOf('openSource') >= 0) ok('含 openSource(页面去跳文章详情)')
+    else bad('没有 openSource: ' + JSON.stringify(r.actions))
+    if (r.actions.indexOf('stopAll') >= 0) ok('跳走前先停播放/丢录音')
+    else bad('跳走前没收尾')
+    if (r.state.phase === 'idle') ok('跳走时语音模式退出(idle)')
+    else bad('阶段没回 idle: ' + r.state.phase)
   }
-  for (const k of Object.keys(pageDef)) {
-    if (typeof pageDef[k] === 'function') pageHost[k] = pageDef[k].bind(pageHost)
+
+  console.log('P. Task 6 考试翻题:说「上一题」-> 翻回去并接着读题')
+  {
+    const r = reduce(Object.assign({}, INITIAL, { mode: 'exam', phase: 'fixing', pick: [2] }),
+      { type: 'recognized', kind: 'command', command: 'prev', indexes: [] })
+    if (r.actions.join(',') === 'prev,play') ok('prev -> 动作恰好是 prev,play(翻页 + 读题)')
+    else bad('prev 动作不对: ' + JSON.stringify(r.actions))
+    if (r.state.phase === 'reading') ok('prev 后回到 reading')
+    else bad('prev 后阶段不对: ' + r.state.phase)
+    // 答案存在页面 data 里,reducer 只清语音侧的选择 —— 绝不能顺手 commit 一次(那会把上一题答案写坏)
+    if (r.actions.indexOf('commit') < 0) ok('prev 不会替页面 commit(上一题已答内容不受影响)')
+    else bad('prev 竟然带 commit: ' + JSON.stringify(r.actions))
+    if (r.state.pick.length === 0) ok('prev 清空语音侧选择(不把本题 pick 带到上一题)')
+    else bad('prev 没清 pick: ' + JSON.stringify(r.state.pick))
   }
-  // 既有核对入口只验「被调到」,不重测它的判分逻辑
-  pageHost.onRevealAnswer = () => pageCalls.push('reveal')
 
-  if (typeof pageDef.voiceReveal === 'function') {
-    ok('页面声明了 voiceReveal')
-    pageHost.voiceReveal()
-    if (pageCalls.indexOf('reveal') >= 0) ok('页面 voiceReveal() -> 复用既有 onRevealAnswer()')
-    else bad('页面 voiceReveal() 没有调 onRevealAnswer()')
-  } else bad('页面缺少 voiceReveal 钩子(状态机的 reveal 动作没人应)')
-
-  if (typeof pageDef.voiceRetry === 'function') {
-    ok('页面声明了 voiceRetry')
-    pageHost.voiceRetry()
-    is(pageHost.data.answers.q1, undefined, '重答:清掉本题答案')
-    is(pageHost.data.revealed.q1, undefined, '重答:清掉核对结果(否则该题被锁死,改不了)')
-    is(pageHost.data.answers.q2, 'A', '重答:不动别的题')
-    is(pageHost.data.markedQuestions.q1, undefined, '重答:答题卡该题回到未答')
-    is(pageHost.data.answeredCount, 1, '重答:已答计数同步减一(与 onAnswerTap 同一算法)')
-    is(pageHost.data.voicePick.length, 0, '重答:清空语音选择')
-    const opts = (pageHost.data.currentQuestion || {})._options || []
-    is(opts.some((o) => o._selected), false, '重答:选项高亮清掉(不能还显示已选)')
-  } else bad('页面缺少 voiceRetry 钩子(状态机的 retry 动作没人应)')
-
-  // 正式考试:这两个钩子必须什么都不做(不可逆动作/核对对错都不属于考试)
-  pageHost.data.mode = 'exam'
-  pageCalls.length = 0
-  const beforeAnswers = JSON.stringify(pageHost.data.answers)
-  if (typeof pageDef.voiceReveal === 'function') pageDef.voiceReveal.call(pageHost)
-  if (typeof pageDef.voiceRetry === 'function') pageDef.voiceRetry.call(pageHost)
-  if (!pageCalls.length && JSON.stringify(pageHost.data.answers) === beforeAnswers) {
-    ok('正式考试:说「查看对错 / 重答」不动页面(只有练习模式才认)')
-  } else bad('正式考试里 reveal/retry 改了页面数据')
-}
-
-console.log('N. waiting 20 秒:只播提醒,不重念题目')
-{
-  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
-  const r = reduce(Object.assign({}, INITIAL, { phase: 'waiting' }), { type: 'tick20s' })
-  if (r.actions.join(',') === 'remind') ok('tick20s -> 只 remind(不再整段 play)')
-  else bad('tick20s 动作不对: ' + JSON.stringify(r.actions))
-  if (r.state.phase === 'waiting') ok('提醒后仍停在 waiting,不自动跳题')
-  else bad('提醒后阶段被改了: ' + r.state.phase)
-}
-
-console.log('O. 说「查看原文」-> 退出语音并交给页面跳转')
-{
-  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
-  const r = reduce(Object.assign({}, INITIAL, { phase: 'reading', mode: 'review' }),
-    { type: 'recognized', kind: 'command', command: 'source', indexes: [] })
-  if (r.actions.indexOf('openSource') >= 0) ok('含 openSource(页面去跳文章详情)')
-  else bad('没有 openSource: ' + JSON.stringify(r.actions))
-  if (r.actions.indexOf('stopAll') >= 0) ok('跳走前先停播放/丢录音')
-  else bad('跳走前没收尾')
-  if (r.state.phase === 'idle') ok('跳走时语音模式退出(idle)')
-  else bad('阶段没回 idle: ' + r.state.phase)
-}
-
-console.log('P. Task 6 考试翻题:说「上一题」-> 翻回去并接着读题')
-{
-  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
-  const r = reduce(Object.assign({}, INITIAL, { mode: 'exam', phase: 'fixing', pick: [2] }),
-    { type: 'recognized', kind: 'command', command: 'prev', indexes: [] })
-  if (r.actions.join(',') === 'prev,play') ok('prev -> 动作恰好是 prev,play(翻页 + 读题)')
-  else bad('prev 动作不对: ' + JSON.stringify(r.actions))
-  if (r.state.phase === 'reading') ok('prev 后回到 reading')
-  else bad('prev 后阶段不对: ' + r.state.phase)
-  // 答案存在页面 data 里,reducer 只清语音侧的选择 —— 绝不能顺手 commit 一次(那会把上一题答案写坏)
-  if (r.actions.indexOf('commit') < 0) ok('prev 不会替页面 commit(上一题已答内容不受影响)')
-  else bad('prev 竟然带 commit: ' + JSON.stringify(r.actions))
-  if (r.state.pick.length === 0) ok('prev 清空语音侧选择(不把本题 pick 带到上一题)')
-  else bad('prev 没清 pick: ' + JSON.stringify(r.state.pick))
-}
-
-console.log('Q. Task 6 说「交卷」:任何模式都只提示,绝不提交')
-{
-  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
-  // ⚠️ reduce 现在(mode 不认 submit 时)会返回 null —— 测试自己先兜住,免得 RED 直接崩在
-  //    第一段,后面的 R/S 根本跑不到。「reduce 不许返回 null」由 T 段单独钉。
-  const safe = (state, event) => reduce(state, event) || { state: {}, actions: [] }
-  for (const mode of ['exam', 'practice']) {
-    const r = safe(Object.assign({}, INITIAL, { mode, phase: 'reading' }),
+  console.log('Q. Task 6 说「交卷」:任何模式都只提示,绝不提交')
+  {
+    // ⚠️ reduce 现在(mode 不认 submit 时)会返回 null —— 测试自己先兜住,免得 RED 直接崩在
+    //    第一段,后面的 R/S 根本跑不到。「reduce 不许返回 null」由 T 段单独钉。
+    const safe = (state, event) => reduce(state, event) || { state: {}, actions: [] }
+    for (const mode of ['exam', 'practice']) {
+      const r = safe(Object.assign({}, INITIAL, { mode, phase: 'reading' }),
+        { type: 'recognized', kind: 'command', command: 'submit', indexes: [] })
+      if (r.actions.join(',') === 'askManual') ok(mode + ' 只说一句提示,不提交')
+      else bad(mode + ' 的 submit 动作不对: ' + JSON.stringify(r.actions))
+      if (r.state.phase === 'waiting') ok(mode + ' 停在 waiting 等用户手点')
+      else bad(mode + ' 没有停在 waiting: ' + r.state.phase)
+    }
+    // 录音窗开着时说「交卷」也一样(识别结果落在 recognizing 阶段)
+    const inRec = safe(Object.assign({}, INITIAL, { mode: 'exam', phase: 'recognizing' }),
       { type: 'recognized', kind: 'command', command: 'submit', indexes: [] })
-    if (r.actions.join(',') === 'askManual') ok(mode + ' 只说一句提示,不提交')
-    else bad(mode + ' 的 submit 动作不对: ' + JSON.stringify(r.actions))
-    if (r.state.phase === 'waiting') ok(mode + ' 停在 waiting 等用户手点')
-    else bad(mode + ' 没有停在 waiting: ' + r.state.phase)
+    if (inRec.actions.join(',') === 'askManual' && inRec.state.phase === 'waiting') {
+      ok('recognizing 阶段说「交卷」也只提示')
+    } else bad('recognizing 阶段交卷不对: ' + JSON.stringify(inRec))
   }
-  // 录音窗开着时说「交卷」也一样(识别结果落在 recognizing 阶段)
-  const inRec = safe(Object.assign({}, INITIAL, { mode: 'exam', phase: 'recognizing' }),
-    { type: 'recognized', kind: 'command', command: 'submit', indexes: [] })
-  if (inRec.actions.join(',') === 'askManual' && inRec.state.phase === 'waiting') {
-    ok('recognizing 阶段说「交卷」也只提示')
-  } else bad('recognizing 阶段交卷不对: ' + JSON.stringify(inRec))
-}
 
-console.log('R. Task 6 副作用层:askManual 只播本页提示,不碰答案/不提交')
-{
-  const path = require('path')
-  const quizBehavior = require('../behaviors/voice-quiz')
-  const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
-  // K 段已经塞好假 tts(require.cache);这里只换掉 play,把播出去的文案抓下来
-  const fakeTts = require.cache[ttsPath].exports
-  const played = []
-  fakeTts.play = (text) => played.push(text)
+  console.log('R. Task 6 副作用层:askManual 只播本页提示,不碰答案/不提交')
+  {
+    const quizBehavior = require('../behaviors/voice-quiz')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    // K 段已经塞好假 tts(require.cache);这里只换掉 play,把播出去的文案抓下来
+    const fakeTts = require.cache[ttsPath].exports
+    const played = []
+    fakeTts.play = (text) => played.push(text)
 
-  // 页面真实定义(L2 段同一手法):交卷提示是**页面**按 mode 给的
-  let pageDef = null
-  global.Page = (def) => { pageDef = def }
-  const pagePath = require.resolve('../subpkg-exam/test-taking/index.js')
-  delete require.cache[pagePath]
-  require(pagePath)
+    // 页面真实定义(L2 段同一手法):交卷提示是**页面**按 mode 给的
+    let pageDef = null
+    global.Page = (def) => { pageDef = def }
+    const pagePath = require.resolve('../subpkg-exam/test-taking/index.js')
+    delete require.cache[pagePath]
+    require(pagePath)
 
-  const q1 = {
-    id: 'q1', question_type: 'single_choice', content: '题干',
-    options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
-      { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+    const q1 = {
+      id: 'q1', question_type: 'single_choice', content: '题干',
+      options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+        { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+    }
+    function hostFor(mode) {
+      const host = {
+        data: Object.assign({}, pageDef.data, {
+          mode, currentIndex: 0, questions: [q1], currentQuestion: q1,
+          answers: { q1: 'D' }, markedQuestions: { q1: true }, answeredCount: 1,
+          voiceMode: true, voicePhase: 'fixing', voicePick: [3],
+        }),
+        setData(o) { Object.assign(this.data, o) },
+      }
+      for (const k of Object.keys(pageDef)) {
+        if (typeof pageDef[k] === 'function') host[k] = pageDef[k].bind(host)
+      }
+      for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
+      return host
+    }
+
+    const texts = {}
+    for (const mode of ['exam', 'practice']) {
+      const host = hostFor(mode)
+      let submits = 0
+      // 三个提交入口都设成绊线:只要被碰到就说明"语音把不可逆动作执行了"
+      host.onConfirmSubmit = () => { submits++ }
+      host.submitTest = () => { submits++ }
+      host.submitPractice = () => { submits++ }
+      played.length = 0
+
+      host.dispatch({ type: 'recognized', kind: 'command', command: 'submit', indexes: [] })
+      texts[mode] = host.voiceTexts().manualConfirm
+
+      if (played.length === 1 && played[0] === texts[mode]) {
+        ok(mode + ' 只播本页提示:「' + texts[mode] + '」')
+      } else bad(mode + ' 播的文案不对: ' + JSON.stringify(played) + ' 期望 ' + texts[mode])
+      if (submits === 0) ok(mode + ' 说「交卷」没碰任何提交入口')
+      else bad(mode + ' 竟然触发了提交入口 x' + submits)
+      is(host.data.answers.q1, 'D', mode + ' 已答内容原封不动')
+      is(host.data.submitting, false, mode + ' 没有进入 submitting 态')
+      is(host.data.voicePhase, 'waiting', mode + ' 停在 waiting 等用户手点')
+    }
+    if (texts.exam !== texts.practice && /手动/.test(texts.exam)) {
+      ok('考试与练习的交卷提示文案不同,且考试明确说「手动」')
+    } else bad('两种模式文案没区分: exam=' + texts.exam + ' practice=' + texts.practice)
+    if (texts.practice === '提交需要你自己点一下') ok('练习文案 = 提交需要你自己点一下')
+    else bad('练习文案不对: ' + texts.practice)
   }
-  function hostFor(mode) {
+
+  console.log('S. Task 6 翻题:先翻页,再念**新**题(别把上一题再念一遍)')
+  {
+    const quizBehavior = require('../behaviors/voice-quiz')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const played = []
+    require.cache[ttsPath].exports.play = (text) => played.push(text)
+
+    const questions = [{ id: 'q1', stem: '第一题' }, { id: 'q2', stem: '第二题' }]
+    const host = {
+      data: {
+        voiceMode: true, voicePhase: 'fixing', voicePick: [], voiceRetryCount: 0,
+        currentIndex: 0, questions, currentQuestion: questions[0],
+      },
+      setData(o) { Object.assign(this.data, o) },
+      voiceTexts() {
+        return { question: '第 ' + (this.data.currentIndex + 1) + ' 题。' + this.data.currentQuestion.stem }
+      },
+      voiceOptions: () => [],
+      voiceCommit() {},
+      voiceGoto(d) {
+        const i = this.data.currentIndex + d
+        if (i < 0 || i >= this.data.questions.length) return
+        this.setData({ currentIndex: i, currentQuestion: this.data.questions[i] })
+      },
+      voiceQtype: () => 'single_choice', voiceMode2: () => 'exam',
+    }
+    for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
+
+    host.dispatch({ type: 'recognized', kind: 'command', command: 'next', indexes: [] })
+    is(played[played.length - 1], '第 2 题。第二题', '说「下一题」-> 念的是翻页后的新题')
+    is(host.data.currentIndex, 1, '「下一题」确实翻页了')
+
+    played.length = 0
+    host.dispatch({ type: 'recognized', kind: 'command', command: 'prev', indexes: [] })
+    is(played[played.length - 1], '第 1 题。第一题', '说「上一题」-> 翻回去并念回上一题')
+    is(host.data.currentIndex, 0, '「上一题」确实翻回去了')
+  }
+
+  console.log('T. Task 6 兜底:迟到的识别结果不能让 reduce 返回 null')
+  {
+    // 真实场景:5 秒窗结束已在上传识别,用户这时点了「跳过本题」→ 阶段翻到 reading,
+    // 识别结果随后才回来。旧写法 `if (t === 'recognized') return handleCommand(...)` 会
+    // 把 null 交给 behavior 的 dispatch → 读 r.state.phase 直接 TypeError。
+    const late = reduce(Object.assign({}, INITIAL, { mode: 'exam', phase: 'reading' }),
+      { type: 'recognized', kind: 'option', indexes: [3] })
+    if (late && late.state && late.actions) ok('reading 里收到迟到的识别结果 -> 仍是合法 { state, actions }')
+    else bad('reduce 返回了 ' + JSON.stringify(late) + '(behavior 会在这里抛 TypeError)')
+    is(late.state.phase, 'reading', '迟到的结果被忽略,阶段不变')
+    is(late.actions.length, 0, '迟到的结果不产生动作(不会把上一题的答案落到新题上)')
+
+    // 只在 fixing 有意义的指令,落到 reading 时也不能返回 null
+    const confirm = reduce(Object.assign({}, INITIAL, { phase: 'reading' }),
+      { type: 'recognized', kind: 'command', command: 'confirm', indexes: [] })
+    if (confirm && confirm.state) ok('reading 里收到「确认」(只在 fixing 有意义)也不返回 null')
+    else bad('confirm 在 reading 返回了 null')
+  }
+
+  console.log('U. Task 6 考试改答案:赋值语义(说 D 再改说 C 就是 C,不是叠加)')
+  {
+    const quizBehavior = require('../behaviors/voice-quiz')
+    let pageDef = null
+    global.Page = (def) => { pageDef = def }
+    const pagePath = require.resolve('../subpkg-exam/test-taking/index.js')
+    delete require.cache[pagePath]
+    require(pagePath)
+
+    const q1 = {
+      id: 'q1', question_type: 'single_choice', content: '题干',
+      options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+        { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+    }
+    const saved = []
     const host = {
       data: Object.assign({}, pageDef.data, {
-        mode, currentIndex: 0, questions: [q1], currentQuestion: q1,
-        answers: { q1: 'D' }, markedQuestions: { q1: true }, answeredCount: 1,
+        mode: 'exam', currentIndex: 0, questions: [q1], currentQuestion: q1,
+        answers: {}, markedQuestions: {}, answeredCount: 0,
         voiceMode: true, voicePhase: 'fixing', voicePick: [3],
       }),
       setData(o) { Object.assign(this.data, o) },
@@ -404,148 +532,128 @@ console.log('R. Task 6 副作用层:askManual 只播本页提示,不碰答案/�
     for (const k of Object.keys(pageDef)) {
       if (typeof pageDef[k] === 'function') host[k] = pageDef[k].bind(host)
     }
-    for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
-    return host
+    // 每题即时保存的副产物(网络)不在本段范围,只钉「最终落下的答案是什么」
+    host.saveAnswer = (qid, v) => saved.push(qid + '=' + v)
+
+    host.voiceCommit([3])   // 第一遍:说 D
+    is(host.data.answers.q1, 'D', '说 D -> 记为 D')
+    host.voiceCommit([2])   // 3 秒纠错窗里改说 C
+    is(host.data.answers.q1, 'C', '改说 C -> 覆盖成 C(赋值语义,不是叠加)')
+    is(Array.isArray(host.data.answers.q1), false, '答案仍是单个字符串(没被并成数组/多选)')
+    is(saved.join(','), 'q1=D,q1=C', '两次都走页面既有保存入口(考试每题即时保存)')
+    const selected = (host.data.currentQuestion._options || []).filter((o) => o._selected).map((o) => o.key)
+    is(selected.join(','), 'C', '选项高亮只剩 C(界面不会 D、C 都亮)')
+
+    // 多选才允许"集合"语义:说 A、C 再改说 A —— 必须只剩 A(而不是 A、C 残留)
+    const q2 = {
+      id: 'q2', question_type: 'multi_choice', content: '题干',
+      options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }, { key: 'C', text: '丙' }],
+    }
+    host.data.mode = 'practice'   // 练习不写库,避免多一次 saveAnswer 干扰(逻辑同一条)
+    host.data.questions = [q1, q2]
+    host.data.currentQuestion = q2
+    host.data.answers = { q2: ['A', 'C'] }
+    host.voiceCommit([0])
+    is((host.data.answers.q2 || []).join(','), 'A', '多选改答案:落下的是「完整集合」,多余的 C 被取消')
   }
 
-  const texts = {}
-  for (const mode of ['exam', 'practice']) {
-    const host = hostFor(mode)
-    let submits = 0
-    // 三个提交入口都设成绊线:只要被碰到就说明"语音把不可逆动作执行了"
-    host.onConfirmSubmit = () => { submits++ }
-    host.submitTest = () => { submits++ }
-    host.submitPractice = () => { submits++ }
-    played.length = 0
+  console.log('V. Task 9 录音必须先过授权,失败不能静默')
+  {
+    // ⚠️ Task 9(真机反馈「你这没有语音识别啊」)的两条根因:
+    //    ① startWindow 裸调 asr.startRecord,跳过 asr.js:136 明写的 ensureRecordAuth;
+    //    ② 只传 onDone、没传 onError —— asr.js:129 是 `if (s && s.handlers.onError)`,
+    //       真机录音失败被完全吞掉:5 秒窗到点 → 停录 → 没文件 → 界面什么都不发生。
+    //    本段把假 asr 的 ensureRecordAuth 换成"**不自动放行**"的版本,先证明有没有被调用。
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
 
-    host.dispatch({ type: 'recognized', kind: 'command', command: 'submit', indexes: [] })
-    texts[mode] = host.voiceTexts().manualConfirm
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts = []
+    let authCalls = 0, started = 0, auth = null, recHooks = null
+    const fakeAsr = Object.assign({}, require('../utils/asr'), {
+      ensureRecordAuth: (h) => { authCalls++; auth = h || {} },   // 不自动放行:先看有没有被调用
+      startRecord: (h) => { started++; recHooks = h || {} },
+      stopRecord: () => {},
+      transcribe: () => {},
+      cleanupFile: () => {},
+    })
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll() {}, play(t, o) {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def = require('../behaviors/voice-quiz')
 
-    if (played.length === 1 && played[0] === texts[mode]) {
-      ok(mode + ' 只播本页提示:「' + texts[mode] + '」')
-    } else bad(mode + ' 播的文案不对: ' + JSON.stringify(played) + ' 期望 ' + texts[mode])
-    if (submits === 0) ok(mode + ' 说「交卷」没碰任何提交入口')
-    else bad(mode + ' 竟然触发了提交入口 x' + submits)
-    is(host.data.answers.q1, 'D', mode + ' 已答内容原封不动')
-    is(host.data.submitting, false, mode + ' 没有进入 submitting 态')
-    is(host.data.voicePhase, 'waiting', mode + ' 停在 waiting 等用户手点')
+    const host = {
+      data: { voiceMode: true, voicePhase: 'reading', voicePick: [], showStem: true },
+      setData(o) { Object.assign(this.data, o) },
+      voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
+      voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+      voiceCommit() {}, voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+    }
+    for (const k of Object.keys(def.methods)) host[k] = def.methods[k].bind(host)
+
+    host.dispatch({ type: 'readEnd' })            // 读完题 -> 该开录音
+    if (authCalls === 1) ok('开录音前调用了 ensureRecordAuth(不再裸调 startRecord)')
+    else bad('没有走授权流程: authCalls=' + authCalls)
+    if (started === 0) ok('授权没下来之前不许真的开录')
+    else bad('授权未完成就开录了')
+    is(host.data.voicePhase, 'listening', 'readEnd 后停在 listening(录音窗阶段)')
+
+    // ⚠️ 硬要求③:授权后不立刻开录,先留 RECORD_ARM_MS 缓冲(真机上刚播完音抢音频通道
+    //    容易 operateRecorder:fail)。这里按契约钉住 250 这个值,再证明"那一刻真的还没开录"。
+    is(def.RECORD_ARM_MS, 250, 'RECORD_ARM_MS = 250(给扬声器让出音频通道)')
+    auth && auth.onGranted()
+    if (started === 0) ok('授权通过后不当场开录:先等 RECORD_ARM_MS 缓冲')
+    else bad('授权一通过就抢着开录了(没有缓冲)')
+    const waitMs = (typeof def.RECORD_ARM_MS === 'number' ? def.RECORD_ARM_MS : 250) + 50
+    await new Promise((r) => setTimeout(r, waitMs))
+    if (started === 1) ok('缓冲结束(>' + def.RECORD_ARM_MS + 'ms)才真的开录')
+    else bad('缓冲之后仍然没开录音: started=' + started)
+
+    // ⚠️ 硬要求②:startRecord 必须带 onError —— asr.js:129 只在回调存在时才转发,
+    //    漏了就"录音失败什么都不发生"。这里直接调它,断言提示 + dispatch(error) 收尾。
+    if (recHooks && typeof recHooks.onError === 'function') {
+      ok('startRecord 传了 onError(录音失败不再被吞掉)')
+      toasts.length = 0
+      recHooks.onError('录音失败，请重试')
+      if (toasts.some((t) => /录音失败|麦克风/.test(String(t)))) ok('录音失败 -> 给用户提示: ' + toasts.join(' / '))
+      else bad('录音失败没有提示: ' + JSON.stringify(toasts))
+      is(host.data.voicePhase, 'idle', '录音失败 -> dispatch(error) 收尾,不死在「正在听…」')
+    } else {
+      bad('startRecord 没传 onError(真机录音失败会被静默吞掉)')
+    }
+
+    // 出路③:没有授权也没有退路 —— 必须提示 + 自动关掉语音模式,不能卡在「正在听…」
+    clearTimeout(host._win)
+    host._recording = false
+    host.data.voicePhase = 'reading'
+    authCalls = 0
+    auth = null
+    toasts.length = 0
+    host.dispatch({ type: 'recognized', kind: 'command', command: 'repeat', indexes: [] })
+    host.dispatch({ type: 'readEnd' })   // 重念完 -> 又该开录音:这次被拒
+    if (authCalls === 1 && auth && typeof auth.onDenied === 'function') {
+      auth.onDenied()
+      if (toasts.some((t) => /麦克风|权限/.test(String(t)))) ok('麦克风被拒 -> 提示先用打字: ' + toasts.join(' / '))
+      else bad('被拒后没有提示退路: ' + JSON.stringify(toasts))
+      is(host.data.voicePhase, 'idle', '被拒后自动关掉语音模式(不卡在「正在听…」)')
+    } else bad('被拒分支没接线: authCalls=' + authCalls)
+
+    // 收尾:本段起的定时器不能干扰别的段
+    clearTimeout(host._win)
+    clearTimeout(host._arm)
+    clearTimeout(host._idle)
+    clearTimeout(host._fix)
   }
-  if (texts.exam !== texts.practice && /手动/.test(texts.exam)) {
-    ok('考试与练习的交卷提示文案不同,且考试明确说「手动」')
-  } else bad('两种模式文案没区分: exam=' + texts.exam + ' practice=' + texts.practice)
-  if (texts.practice === '提交需要你自己点一下') ok('练习文案 = 提交需要你自己点一下')
-  else bad('练习文案不对: ' + texts.practice)
-}
 
-console.log('S. Task 6 翻题:先翻页,再念**新**题(别把上一题再念一遍)')
-{
-  const path = require('path')
-  const quizBehavior = require('../behaviors/voice-quiz')
-  const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
-  const played = []
-  require.cache[ttsPath].exports.play = (text) => played.push(text)
-
-  const questions = [{ id: 'q1', stem: '第一题' }, { id: 'q2', stem: '第二题' }]
-  const host = {
-    data: {
-      voiceMode: true, voicePhase: 'fixing', voicePick: [], voiceRetryCount: 0,
-      currentIndex: 0, questions, currentQuestion: questions[0],
-    },
-    setData(o) { Object.assign(this.data, o) },
-    voiceTexts() {
-      return { question: '第 ' + (this.data.currentIndex + 1) + ' 题。' + this.data.currentQuestion.stem }
-    },
-    voiceOptions: () => [],
-    voiceCommit() {},
-    voiceGoto(d) {
-      const i = this.data.currentIndex + d
-      if (i < 0 || i >= this.data.questions.length) return
-      this.setData({ currentIndex: i, currentQuestion: this.data.questions[i] })
-    },
-    voiceQtype: () => 'single_choice', voiceMode2: () => 'exam',
-  }
-  for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
-
-  host.dispatch({ type: 'recognized', kind: 'command', command: 'next', indexes: [] })
-  is(played[played.length - 1], '第 2 题。第二题', '说「下一题」-> 念的是翻页后的新题')
-  is(host.data.currentIndex, 1, '「下一题」确实翻页了')
-
-  played.length = 0
-  host.dispatch({ type: 'recognized', kind: 'command', command: 'prev', indexes: [] })
-  is(played[played.length - 1], '第 1 题。第一题', '说「上一题」-> 翻回去并念回上一题')
-  is(host.data.currentIndex, 0, '「上一题」确实翻回去了')
-}
-
-console.log('T. Task 6 兜底:迟到的识别结果不能让 reduce 返回 null')
-{
-  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
-  // 真实场景:5 秒窗结束已在上传识别,用户这时点了「跳过本题」→ 阶段翻到 reading,
-  // 识别结果随后才回来。旧写法 `if (t === 'recognized') return handleCommand(...)` 会
-  // 把 null 交给 behavior 的 dispatch → 读 r.state.phase 直接 TypeError。
-  const late = reduce(Object.assign({}, INITIAL, { mode: 'exam', phase: 'reading' }),
-    { type: 'recognized', kind: 'option', indexes: [3] })
-  if (late && late.state && late.actions) ok('reading 里收到迟到的识别结果 -> 仍是合法 { state, actions }')
-  else bad('reduce 返回了 ' + JSON.stringify(late) + '(behavior 会在这里抛 TypeError)')
-  is(late.state.phase, 'reading', '迟到的结果被忽略,阶段不变')
-  is(late.actions.length, 0, '迟到的结果不产生动作(不会把上一题的答案落到新题上)')
-
-  // 只在 fixing 有意义的指令,落到 reading 时也不能返回 null
-  const confirm = reduce(Object.assign({}, INITIAL, { phase: 'reading' }),
-    { type: 'recognized', kind: 'command', command: 'confirm', indexes: [] })
-  if (confirm && confirm.state) ok('reading 里收到「确认」(只在 fixing 有意义)也不返回 null')
-  else bad('confirm 在 reading 返回了 null')
-}
-
-console.log('U. Task 6 考试改答案:赋值语义(说 D 再改说 C 就是 C,不是叠加)')
-{
-  const quizBehavior = require('../behaviors/voice-quiz')
-  let pageDef = null
-  global.Page = (def) => { pageDef = def }
-  const pagePath = require.resolve('../subpkg-exam/test-taking/index.js')
-  delete require.cache[pagePath]
-  require(pagePath)
-
-  const q1 = {
-    id: 'q1', question_type: 'single_choice', content: '题干',
-    options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
-      { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
-  }
-  const saved = []
-  const host = {
-    data: Object.assign({}, pageDef.data, {
-      mode: 'exam', currentIndex: 0, questions: [q1], currentQuestion: q1,
-      answers: {}, markedQuestions: {}, answeredCount: 0,
-      voiceMode: true, voicePhase: 'fixing', voicePick: [3],
-    }),
-    setData(o) { Object.assign(this.data, o) },
-  }
-  for (const k of Object.keys(pageDef)) {
-    if (typeof pageDef[k] === 'function') host[k] = pageDef[k].bind(host)
-  }
-  // 每题即时保存的副产物(网络)不在本段范围,只钉「最终落下的答案是什么」
-  host.saveAnswer = (qid, v) => saved.push(qid + '=' + v)
-
-  host.voiceCommit([3])   // 第一遍:说 D
-  is(host.data.answers.q1, 'D', '说 D -> 记为 D')
-  host.voiceCommit([2])   // 3 秒纠错窗里改说 C
-  is(host.data.answers.q1, 'C', '改说 C -> 覆盖成 C(赋值语义,不是叠加)')
-  is(Array.isArray(host.data.answers.q1), false, '答案仍是单个字符串(没被并成数组/多选)')
-  is(saved.join(','), 'q1=D,q1=C', '两次都走页面既有保存入口(考试每题即时保存)')
-  const selected = (host.data.currentQuestion._options || []).filter((o) => o._selected).map((o) => o.key)
-  is(selected.join(','), 'C', '选项高亮只剩 C(界面不会 D、C 都亮)')
-
-  // 多选才允许"集合"语义:说 A、C 再改说 A —— 必须只剩 A(而不是 A、C 残留)
-  const q2 = {
-    id: 'q2', question_type: 'multi_choice', content: '题干',
-    options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }, { key: 'C', text: '丙' }],
-  }
-  host.data.mode = 'practice'   // 练习不写库,避免多一次 saveAnswer 干扰(逻辑同一条)
-  host.data.questions = [q1, q2]
-  host.data.currentQuestion = q2
-  host.data.answers = { q2: ['A', 'C'] }
-  host.voiceCommit([0])
-  is((host.data.answers.q2 || []).join(','), 'A', '多选改答案:落下的是「完整集合」,多余的 C 被取消')
-}
-
-console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
-process.exit(failed ? 1 : 0)
+  console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
+  process.exit(failed ? 1 : 0)
+})()
