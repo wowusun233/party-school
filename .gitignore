@@ -47,6 +47,11 @@ backend/asr_debug/
 *.db
 *.sqlite
 *.sqlite3
+# SQLite 的边车文件(后端一跑起来就会生成;只忽略了 .db 会把这两个漏出去)
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
 
 # ── 4. 前端依赖与构建产物 ───────────────────────────────────────────
 node_modules/
