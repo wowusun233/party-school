@@ -1318,9 +1318,11 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     //      ① 按住后要等 **PRESS_ARM_MS = 600ms** 才开录(不是 250ms);
     //      ② 实际录音时长 < **MIN_RECORD_MS = 800ms** 时**不许立刻停**,要补到 800ms 再
     //         `stopRecord(false)` —— "按住的时长 ≠ 录音的时长",基准是**开录那一刻**;
-    //      ③ 录音回调的 `duration` / `fileSize` 要落成 data `voiceRecInfo`
-    //         (形如「录音 0.8 秒 · 12KB」)—— 识别为空时用户才分得出"录到的是空气"
-    //         与"识别坏了"(用户原话:「能不能有反馈」)。
+    //      ③ ⚠️ Task 24 **推翻了这一条**:录音回调的 `duration` / `fileSize` 原来是落成
+    //         data `voiceRecInfo`(形如「录音 0.8 秒 · 12KB」),但 mp3 是**固定码率** ——
+    //         2 秒不论有没有声音都是 12~13KB,这个数字证明不了任何事(真机 20:45 那张图
+    //         就是「录音 2.0 秒 · 13KB」+ 腾讯云返回空文本),**已删**。
+    //         判据改成"识别为空时留下这段音频给用户「重听录音」" → 见 AB 段。
     //    假 asr 仍由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)。
     const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
     const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
@@ -1360,7 +1362,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     function makeHost23(over) {
       const host = {
         data: Object.assign({ voiceMode: true, voicePhase: 'listening', voicePick: [], voiceRetryCount: 0,
-          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '', voiceRecInfo: '' }, over || {}),
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '' }, over || {}),
         setData(o) { Object.assign(this.data, o) },
         voiceTexts: () => ({ question: '题干。A。甲。B。乙。C。丙。D。丁' }),
         voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
@@ -1395,7 +1397,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       clearTimeout(host._minRec)
     }
 
-    // ── ②③ 只录到几百毫秒:不许立刻停,补到 800ms;录音信息摊到 voiceRecInfo
+    // ── ②③ 只录到几百毫秒:不许立刻停,补到 800ms;录音信息**不再**摊开(见上方 ③)
     {
       const host = makeHost23()
       startAt23.length = 0; stopCalls23.length = 0; transCalls23 = 0
@@ -1417,24 +1419,24 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
           'ms(按住的时长 ≠ 录音的时长,用开录时刻算)')
       }
 
-      // ③ 录音回调交文件 + duration/fileSize → voiceRecInfo(用户要能看见"录到了多长")
+      // ③ 录音回调交文件 → 照常上传识别
+      //    ⚠️ Task 24:不再摊开「录音 X 秒 · XKB」—— mp3 是固定码率,2 秒不论有声没声都是
+      //    12~13KB,证明不了任何事(判据改成 AB 段那颗「重听录音」)。
       recHooks23 && recHooks23.onDone && recHooks23.onDone({ tempFilePath: 'a23.mp3', duration: 820, fileSize: 12040 })
       is(transCalls23, 1, '补足之后照常上传识别(补时长没弄坏主路径)')
-      const info = String(host.data.voiceRecInfo || '')
-      is(/0\.8/.test(info), true, 'voiceRecInfo 含录音时长 0.8 秒: ' + JSON.stringify(info))
-      is(/12KB/.test(info), true, 'voiceRecInfo 含文件大小 12KB: ' + JSON.stringify(info))
+      is(host.data.voiceRecInfo, undefined,
+        '⚠️ Task 24:「录音 X 秒 · XKB」已删(mp3 是 CBR,文件大小证明不了有没有声音)')
 
-      // ⚠️ 用户要求①：「空识别时用户能看出"录到的是空气"」—— 时长/大小与"没听到声音"同时在场
+      // ⚠️ 用户要求①：「空识别时用户能看出"录到的是空气"」—— 现在靠**留下这段音频供重听**
+      //    (听到自己的声音 = 麦克风没问题;一片静音 = 麦克风确实没收到)
       transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: '' })
       is(host.data.voiceHeard, '（没听到声音）', '空识别:voiceHeard 说「没听到声音」')
-      is(/0\.8/.test(String(host.data.voiceRecInfo || '')), true,
-        '⚠️ 空识别时录音信息仍在(时长/大小能区分"录到空气"与"识别失败")')
+      is(host.data.voiceReplayPath, 'a23.mp3', '⚠️ 空识别时留下这段录音(「重听录音」要放的就是它)')
 
-      // ⚠️ 用户追加要求(2026-10-01)：「原始音频交给腾讯云识别后就删了,识别后给我文本,才应该显示吧」
-      //    → 识别**成功**时只显示文本,把录音诊断信息清掉。
+      // ⚠️ 隐私:识别**成功**时音频立刻删掉、重听入口清空(音频已交给识别服务,用户只要文本)
       transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: 'B' })
       is(host.data.voiceHeard, 'B', '成功时 voiceHeard = 识别文本')
-      is(host.data.voiceRecInfo, '', '⚠️ 成功时不显示「录音 X 秒 · XKB」(音频已 cleanupFile,用户只要文本)')
+      is(host.data.voiceReplayPath, '', '⚠️ 成功时不留重听入口(音频已经删了,留着会播失败)')
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
       clearTimeout(host._minRec); clearTimeout(host._uploadTimer)
     }
@@ -1452,7 +1454,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       is(pendingOk, true, '补足最短录音的定时器挂在 _minRec 上')
       host.voiceTeardown()
       is(host._minRec, null, '⚠️ voiceTeardown 清掉 _minRec(退出后不许再去 stopRecord)')
-      is(host.data.voiceRecInfo, '', '收尾清掉 voiceRecInfo(下一轮不显示上一轮的录音信息)')
+      is(host.data.voiceReplayPath, '', '收尾清掉 voiceReplayPath(下一轮不显示上一轮的录音)')
       const stoppedBefore = stopCalls23.length
       await sleep23(MIN23 + 300)
       is(stopCalls23.length, stoppedBefore, '⚠️ 退出后补足定时器到点也没再 stopRecord(没有悬空定时器)')
@@ -1463,6 +1465,196 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
       clearTimeout(h._minRec); clearTimeout(h._uploadTimer)
     }
+  }
+
+  console.log('AB. Task 24 空识别给「重听录音」,不再给误导的「录音 X 秒 · XKB」')
+  {
+    // ⚠️ 现场(2026-10-01 20:45-20:46,用户 5 张图):
+    //    AI 助手:说 cccc → 「谁谁谁谁。」、说 aaaa → 「AAAAA.」→ **同机同后端识别正常**;
+    //    自主练习:按住说话 → 语音行「听到：（没听到声音）· 录音 2.0 秒 · 13KB」→ 腾讯云返回空文本。
+    //    **Lead 纠错(自己加的东西反噬)**:那句「录音 X 秒 · XKB」证明不了麦克风有没有收到声音 ——
+    //    mp3 是**固定码率**,2 秒不论有声没声都是 12~13KB。必须删掉,换成真正的判据:
+    //    **把录到的音频放给用户听一遍**(听到自己的声音 = 麦克风没问题,问题在上传/识别;
+    //    一片静音 = 麦克风确实没收到)。
+    //    本段钉三条**互相牵制**的隐私规则(不能各写各的):
+    //      ① 识别**成功** → 立刻 cleanupFile 并清空 voiceReplayPath(音频已交给识别服务);
+    //      ② 识别**为空/失败** → **保留**文件(删了「重听」就会播失败);
+    //      ③ 真正**收尾**(voiceTeardown 默认那条:关语音模式 / 离开页面)→ 清空并删文件;
+    //         但状态机自己 'exit'(识别失败那条路走的是 voiceTeardown(false))**不许删** ——
+    //         「识别失败 → 重听」正是最需要确认麦克风的场合。
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts24 = []
+    const audios24 = []            // 每一次 createInnerAudioContext 都记下来
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts24.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+      // 真机上是 wx.createInnerAudioContext();测试里只记下 src/play/onEnded/destroy 的调用
+      createInnerAudioContext: () => {
+        const a = {
+          src: '', played: 0, destroyed: 0, onEndedCb: null, onErrorCb: null,
+          play() { this.played++ },
+          onEnded(cb) { this.onEndedCb = cb },
+          onError(cb) { this.onErrorCb = cb },
+          destroy() { this.destroyed++ },
+        }
+        audios24.push(a)
+        return a
+      },
+    }
+
+    // ⚠️ 假 asr 仍由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)
+    delete require.cache[asrPath]
+    const realAsrBase24 = require('../utils/asr')
+    let recHooks24 = null, transHooks24 = null, transCalls24 = 0
+    const cleaned24 = []
+    const fakeAsr24 = Object.assign({}, realAsrBase24, {
+      ensureRecordAuth: (h) => { if (h && h.onGranted) h.onGranted() },
+      startRecord: (h) => { recHooks24 = h || {} },
+      stopRecord: () => {},
+      transcribe: (p, h) => { transCalls24++; transHooks24 = h || {} },
+      cleanupFile: (p) => cleaned24.push(p),
+    })
+    const extra24 = Object.keys(fakeAsr24).filter((k) => !(k in realAsrBase24))
+    if (!extra24.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extra24.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr24 }
+    // 记录 stopAll 次数:放录音前必须先掐掉朗读(音频通道只有一个,§Global Constraints 的严格交替)
+    let ttsStops24 = 0
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll: () => { ttsStops24++ }, play() {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def24 = require('../behaviors/voice-quiz')
+
+    // ── 契约:误导的字段与它的写入点必须**一处不剩**,新的入口必须存在
+    is(def24.data.voiceRecInfo, undefined,
+      '⚠️ data.voiceRecInfo 已删(mp3 是 CBR:2 秒有声没声都是 12~13KB,证明不了任何事)')
+    is(typeof def24.methods.setRecInfo, 'undefined', '⚠️ setRecInfo() 已删(不许再有第二处写这个数字)')
+    is(def24.data.voiceReplayPath, '', 'data 新增 voiceReplayPath(空 = 没有可重听的音频)')
+    is(typeof def24.methods.onReplayRecording, 'function', '新增 onReplayRecording()(把这段录音放一遍)')
+
+    const hosts24 = []
+    function makeHost24(over) {
+      const host = {
+        data: Object.assign({ voiceMode: true, voicePhase: 'recognizing', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '' }, over || {}),
+        setData(o) { Object.assign(this.data, o) },
+        voiceTexts: () => ({ question: '题干。A。甲。B。乙' }),
+        voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit() {}, voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def24.methods)) host[k] = def24.methods[k].bind(host)
+      hosts24.push(host)
+      return host
+    }
+
+    // ── ① 识别为空:不许 cleanupFile;voiceReplayPath 留下**这一轮**的文件(「重听录音」要放它)
+    {
+      const host = makeHost24()
+      cleaned24.length = 0; transCalls24 = 0
+      host._lastFile = 'a24.mp3'
+      host.upload()
+      is(transCalls24, 1, '前置:这一轮真的发起了识别')
+      transHooks24.onDone({ text: '' })
+      is(host.data.voiceReplayPath, 'a24.mp3', '⚠️ 空识别 → 留下文件路径,行尾才有「重听录音」')
+      is(cleaned24.length, 0, '⚠️ 空识别**不许** cleanupFile(删了重听就会播失败)')
+      is(host.data.voiceHeard, '（没听到声音）', '空识别照旧说「没听到声音」')
+
+      // ── ② 这一轮识别成功:立刻删音频 + 清空重听入口(隐私:音频已交给识别服务)
+      transHooks24.onDone({ text: 'B' })
+      is(cleaned24.length, 1, '⚠️ 识别成功照旧立刻 cleanupFile(音频不再留在本地)')
+      is(cleaned24[0], 'a24.mp3', '删的就是这一轮的文件')
+      is(host.data.voiceReplayPath, '', '⚠️ 成功时不留重听入口(音频已删,留着会播失败)')
+      is(host.data.voiceHeard, 'B', '成功时 voiceHeard = 识别文本')
+    }
+
+    // ── ③ 识别失败:也要留着文件供重听 —— 而它随后会 dispatch 'error' → 状态机自己 exit
+    //      (voiceTeardown(false)),**那条路不许把文件删掉**,否则「失败 → 重听」当场失效
+    {
+      const host = makeHost24()
+      cleaned24.length = 0; transCalls24 = 0; toasts24.length = 0
+      host._lastFile = 'b24.mp3'
+      host.upload()
+      transHooks24.onFail()
+      is(host.data.voiceReplayPath, 'b24.mp3', '⚠️ 识别失败 → 仍然留下文件供重听(这时最该确认麦克风)')
+      is(cleaned24.length, 0, '⚠️ 失败后那条 exit 走的 voiceTeardown(false) 不许删这段录音')
+      is(host.data.voiceHeard, '（识别失败）', '失败提示照旧')
+      is(host.data.voicePhase, 'idle', '前置:失败确实把状态机收尾回 idle(所以这条路上真的调过 voiceTeardown)')
+
+      // 用户真的离开语音模式 / 离开页面:这时候才删,入口也清掉(页面不留音频)
+      host.voiceTeardown()
+      is(host.data.voiceReplayPath, '', '收尾清空重听入口(下一轮不显示上一轮的录音)')
+      is(cleaned24.length, 1, '收尾只删这一份(成功那份早就删过了)')
+      is(cleaned24[0], 'b24.mp3', '⚠️ 收尾把这份录音真的删掉(离开页面不留音频)')
+    }
+
+    // ── ④ 「重听录音」:播一次,播完立刻 destroy(不占着音频通道);路径为空时安全返回
+    {
+      audios24.length = 0
+      const host = makeHost24()
+      host.setData({ voiceReplayPath: '' })
+      ttsStops24 = 0
+      let threwEmpty = null
+      try { host.onReplayRecording() } catch (e) { threwEmpty = e }
+      if (!threwEmpty) ok('⚠️ 没有可重听的音频时安全返回(不抛错、不弹错)')
+      else bad('路径为空时 onReplayRecording 抛错: ' + (threwEmpty && threwEmpty.message))
+      is(audios24.length, 0, '路径为空时连音频上下文都不建')
+      is(ttsStops24, 0, '路径为空时是纯 no-op(连朗读都不动)')
+
+      host.setData({ voiceReplayPath: 'c24.mp3' })
+      ttsStops24 = 0
+      let threwPlay = null
+      try { host.onReplayRecording() } catch (e) { threwPlay = e }
+      if (!threwPlay) ok('有录音时 onReplayRecording 不抛错')
+      else bad('有录音时 onReplayRecording 抛错: ' + (threwPlay && threwPlay.message))
+      is(ttsStops24 >= 1, true, '⚠️ 放录音前先 tts.stopAll()(识别为空后正好在重念题目,音频通道只有一个)')
+      is(audios24.length, 1, '有录音 → 建一个 innerAudioContext')
+      const a = audios24[0] || { src: '', played: 0, destroyed: 0 }
+      is(a.src, 'c24.mp3', '⚠️ 播的就是这一轮录到的**原始音频**(听到自己的声音 = 麦克风没问题)')
+      is(a.played, 1, '真的 play() 了一次')
+      is(a.destroyed, 0, '还在播时不许 destroy(否则用户听一半被掐)')
+      if (typeof a.onEndedCb === 'function') a.onEndedCb()
+      is(a.destroyed, 1, '播完立刻 destroy(不占音频通道:否则下一次按住录音抢不到)')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix); clearTimeout(host._uploadTimer)
+    }
+
+    // ── ⑤ WXML/WXSS 契约:胶囊必须在(且必须 catchtap)、误导的文字一处不剩、标签改口
+    {
+      const fs24 = require('fs')
+      const examDir = path.join(__dirname, '..', 'subpkg-exam', 'test-taking')
+      const reviewDir = path.join(__dirname, '..', 'subpkg-learning', 'review')
+      const examWxml = fs24.readFileSync(path.join(examDir, 'index.wxml'), 'utf8')
+      const examWxss = fs24.readFileSync(path.join(examDir, 'index.wxss'), 'utf8')
+      const reviewWxml = fs24.readFileSync(path.join(reviewDir, 'index.wxml'), 'utf8')
+
+      is(examWxml.indexOf('catchtap="onReplayRecording"') >= 0, true,
+        '⚠️ 答题页:「重听录音」胶囊必须 catchtap(防冒泡)')
+      is(examWxml.indexOf('wx:if="{{voiceReplayPath}}"') >= 0, true,
+        '答题页:「重听录音」只在 voiceReplayPath 非空时露出')
+      is(examWxml.indexOf('voiceRecInfo') < 0, true, '答题页:voiceRecInfo 显示一处不剩')
+      is(examWxml.indexOf('免手听题答题') < 0, true, '⚠️ 关闭态标签不再写「免手听题答题」')
+      is(examWxml.indexOf('语音模式 · 按住说话答题') >= 0, true,
+        '⚠️ 标签改成「语音模式 · 按住说话答题」(主路径早就改成按住说话了)')
+      is(/\.voice-row\s+\.voice-pill\s*\{[^}]*flex:\s*0 0 auto/.test(examWxss), true,
+        '⚠️ 行内胶囊不许参与收缩(否则小屏上会被压变形/把副文案挤没)')
+      is(reviewWxml.indexOf('catchtap="onReplayRecording"') >= 0, true,
+        '⚠️ 复习页:「重听录音」同样必须 catchtap(整行 bindtap 会把语音复习整个退出)')
+      is(reviewWxml.indexOf('voiceRecInfo') < 0, true, '复习页:voiceRecInfo 显示一处不剩')
+    }
+
+    for (const h of hosts24) {
+      clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+      clearTimeout(h._minRec); clearTimeout(h._uploadTimer)
+    }
+    // 这一段的假 asr / 假 tts 不能漏给后面(本段是最后一段,留着也只是洁癖)
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
   }
 
   console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))

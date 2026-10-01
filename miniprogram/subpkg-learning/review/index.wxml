@@ -29,8 +29,10 @@
     <view class="voice-text">
       <text class="vt-main">{{reviewMainText}}</text>
       <!-- Task 15:副文案优先显示识别原文(与答题页同一契约),进行中才谈得上"听到什么" -->
-      <!-- Task 23:末尾追加本次录音的时长/大小,识别为空时用户能分清"录到空气"与"识别失败" -->
-      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('听到：' + voiceHeard) : reviewSubText}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
+      <!-- ⚠️ Task 24:末尾那句「 · 录音 X 秒 · XKB」已删 —— mp3 是固定码率,2 秒不论有没有
+           声音都是 12~13KB,这个数字证明不了麦克风收到没有。判据改成"把录到的音频放一遍",
+           见遮罩内语音行右端的「重听录音」胶囊。 -->
+      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('听到：' + voiceHeard) : reviewSubText}}</text>
     </view>
     <!-- Task 11:「跳过」入口必须在**念卡片正文**时也能看见。
          原来带「下一项」胶囊的语音行在微测验弹层内(本文件下方 quiz-mask 里),念卡片时不在屏幕上,
@@ -170,10 +172,15 @@
         <view class="voice-text">
           <text class="vt-main">{{voiceMainText}}</text>
           <!-- Task 15:优先显示识别原文(「听到：西」= 引擎把 C 听成了西) -->
-          <!-- Task 23:末尾追加本次录音的时长/大小(与答题页同一契约) -->
-          <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
+          <!-- ⚠️ Task 24:「 · 录音 X 秒 · XKB」已删(mp3 固定码率,大小证明不了有没有声音) -->
+          <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
         </view>
         <text class="voice-pill" catchtap="onReviewNext">下一项</text>
+        <!-- ⚠️ Task 24:「重听录音」= 把这一轮录到的音频放一遍,是判断"麦克风到底有没有收到声音"
+             的唯一可靠办法(听到自己的声音 = 麦克风没问题;一片静音 = 麦克风确实没收到)。
+             只在识别为空/失败时出现(voiceReplayPath 非空),识别成功时音频已按隐私规则删掉。
+             ⚠️ 必须 catchtap:弹层/整行上都有别的 tap 行为,冒泡出去会把复习弹层关掉(与「下一项」同理)。 -->
+        <text class="voice-pill" wx:if="{{voiceReplayPath}}" catchtap="onReplayRecording">重听录音</text>
       </view>
 
       <!-- Task 18:遮罩里那一行下面**同样**要有「按住说答案」—— 弹层是 position:fixed + z-index:100，

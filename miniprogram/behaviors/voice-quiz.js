@@ -45,11 +45,15 @@ module.exports = Behavior({
     //    以前 res.text 在 upload() 里被直接丢掉 —— 用户分不清是"没识别"还是"听错了",
     //    也没法远程判断。页面把它显示在语音行副文案「听到：X」上。
     voiceHeard: '',
-    // ⚠️ Task 23(用户要求①「能不能有反馈」):识别为空时光有「（没听到声音）」分不清
-    //    "录到的是空气"还是"识别失败了"。这里把这次录音的**时长/大小**(录音回调的
-    //    duration / fileSize)摊在语音行副文案上,形如「录音 0.8 秒 · 12KB」——
-    //    0.2 秒 / 3KB 一眼就是没录到人声。
-    voiceRecInfo: '',
+    // ⚠️ Task 24(P0,真机 20:45 复核):识别**为空/失败**时留下这一段录音的路径,行尾给一颗
+    //    「重听录音」—— 把录到的音频放一遍是判断"麦克风到底有没有收到声音"的**唯一可靠**办法:
+    //    听到自己的声音 = 麦克风没问题(问题在上传/识别);一片静音 = 麦克风确实没收到。
+    //    这里原来是 `voiceRecInfo`(「录音 0.8 秒 · 12KB」)—— **已删**:mp3 是**固定码率**,
+    //    2 秒不论有没有声音都是 12~13KB,那个数字证明不了任何事,把用户和我们一起带偏了。
+    //    隐私(三条规则互相牵制,改动前先读本文件 upload()/voiceTeardown 的注释):
+    //      ① 识别**成功** → 立刻 cleanupFile 并清空这里;② 识别为空/失败 → 保留(删了重听会播失败);
+    //      ③ voiceTeardown(真正收尾) → 清空并删文件,离开页面不留音频。
+    voiceReplayPath: '',
     showStem: true,
     voiceBusy: false,
     // ⚠️ Task 17(真机反馈「ai 助手的语音识别可用,自主练习和正式考试和我的复习里的语音识别
@@ -138,7 +142,7 @@ module.exports = Behavior({
       this._minRec = null
       this._recordStartedAt = 0
       this._pressAt = Date.now()
-      this.setData({ voicePress: true, voiceRecInfo: '' })
+      this.setData({ voicePress: true })
       // ⚠️ Task 19 关键①:先把相位推到 listening(动作只含 stopAll —— 停朗读,不在这里开录)
       this.dispatch({ type: 'pressStart' })
       asr.ensureRecordAuth({
@@ -187,9 +191,6 @@ module.exports = Behavior({
         asr.startRecord({
           onDone: (res) => {
             this._recording = false
-            // ⚠️ Task 23 硬要求③:先把"录到了多长/多大"记下来(空识别时用户靠它分辨
-            //    "录到的是空气"还是"识别失败")—— 必须在下面的失败分支之前。
-            this.setRecInfo(res)
             const p = (res && res.tempFilePath) || ''
             // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
             if (!p) { if (this._uploadPending) this.failNoAudio(); return }
@@ -384,8 +385,6 @@ module.exports = Behavior({
         this._recording = true
         asr.startRecord({
           onDone: (res) => {
-            // ⚠️ Task 23:自动听这条路也把"录到了多长/多大"摊出来(与按住说话同一个契约)
-            this.setRecInfo(res)
             const p = (res && res.tempFilePath) || ''
             // ⚠️ Task 16 硬要求②:录音**结束了却没交出文件**(真机被系统打断、与扬声器抢通道失败)
             //    —— 必须**当场**走失败分支说人话并收尾。旧代码只把空路径记下来、等 upload() 那边
@@ -459,8 +458,15 @@ module.exports = Behavior({
       this._uploadPending = false
       asr.transcribe(filePath, {
         onDone(res) {
-          asr.cleanupFile(filePath)
           const text = (res && res.text) || ''
+          // ⚠️ Task 24(P0,真机 20:45):识别**成功**时音频立刻删(隐私 —— 它已经交给识别服务了,
+          //    留着没有任何用);识别**为空**时**先别删** —— 这一段要留给用户「重听录音」:
+          //    听到自己的声音 = 麦克风没问题(问题在上传/识别),一片静音 = 麦克风确实没收到。
+          //    这是唯一可靠的判据 —— 旧的「录音 X 秒 · XKB」证明不了任何事:mp3 是**固定码率**,
+          //    2 秒不论有没有声音都是 12~13KB(真机 20:45 那张图就是「录音 2.0 秒 · 13KB」+
+          //    腾讯云返回空文本,把用户和我们一起带偏了)。
+          if (text) self.dropReplayFile(filePath)
+          else self.keepReplayFile(filePath)
           // ⚠️ Task 22:题型要**显式**告诉 parseAnswer —— 单选题听到多个字母时它不再瞎猜
           //    (以前交给状态机 slice(0,1) 会默默选 A,见 utils/voice-answer.js 第 5 步)。
           const parsed = parseAnswer(text, self.voiceOptions ? self.voiceOptions() : [],
@@ -472,17 +478,17 @@ module.exports = Behavior({
           //    空文本不能再默默写进去,否则界面上什么都不说,用户与我们都分不清
           //    "没录到声音"(failNoAudio:（没有录到声音）)与"听到了但没听懂"(（没听到声音）)。
           //    有文本时**保持原文不变**,绝不覆盖。
-          // ⚠️ 用户追加要求(2026-10-01)：「原始音频交给腾讯云识别后就删了，识别后给我文本，才应该显示吧」——
-          //    所以**识别成功时清掉那行录音诊断信息**，只显示文本；
-          //    只有"没听到 / 识别失败"才保留它（那种时候它是唯一能区分"录到空气"与"服务出错"的线索）。
-          self.setData({
-            voiceHeard: text || '（没听到声音）',
-            voiceRecInfo: text ? '' : (self.data.voiceRecInfo || ''),
-          })
+          // ⚠️ Task 24:原来这里还挂着一行 `voiceRecInfo`(成功时清空、失败时留着)—— 已随字段一起删掉,
+          //    副文案现在只显示识别原文。
+          self.setData({ voiceHeard: text || '（没听到声音）' })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
         },
         onFail() {
-          asr.cleanupFile(filePath)
+          // ⚠️ Task 24:识别失败也**先别删这个文件** —— 它正是「重听录音」要放的那一段
+          //    (删了重听会播失败),而且"识别服务出错"恰恰是最需要确认麦克风没问题的场合。
+          //    它随后会 dispatch 'error' → 状态机自己 'exit' → voiceTeardown(false),
+          //    那条路**故意不删**(见 voiceTeardown 里第三条隐私规则)。
+          self.keepReplayFile(filePath)
           // ⚠️ 失败时不能留着上一次的原文(用户会以为那就是这一次听到的):给一句明确的失败提示
           self.setData({ voiceHeard: '（识别失败）' })
           self.dispatch({ type: 'error' })
@@ -503,17 +509,53 @@ module.exports = Behavior({
     },
 
     /**
-     * ⚠️ Task 23(用户要求①「能不能有反馈」):把这次录音的**时长/大小**落成 `voiceRecInfo`
-     * (形如「录音 0.8 秒 · 12KB」),由页面显示在语音行副文案末尾。
-     * 为什么必须有:识别为空时,界面上只有「（没听到声音）」—— 用户与我们都分不清
-     * "录到的是一段空气"(0.2 秒 / 3KB)还是"识别服务出错了"(3.0 秒 / 40KB)。
-     * 拿不到字段就如实写 `?`,不编数字。
+     * ⚠️ Task 24(P0,真机反馈):把「重听录音」指向**这一轮**的录音。
+     * 只在识别**为空 / 失败**时调 —— 那两种情况用户最需要"把录到的音频放一遍":
+     * 听到自己的声音 = 麦克风没问题(问题在上传/识别);一片静音 = 麦克风确实没收到。
+     * 上一轮留下的那一份顺手删掉(已经没人会再听它了),页面不留一串没人管的文件。
      */
-    setRecInfo(res) {
-      const r = res || {}
-      const dur = r.duration ? (r.duration / 1000).toFixed(1) : '?'
-      const kb = r.fileSize ? Math.round(r.fileSize / 1024) : '?'
-      this.setData({ voiceRecInfo: '录音 ' + dur + ' 秒 · ' + kb + 'KB' })
+    keepReplayFile(filePath) {
+      const prev = this.data.voiceReplayPath || ''
+      if (prev && prev !== filePath) asr.cleanupFile(prev)
+      if (filePath) this.setData({ voiceReplayPath: filePath })
+    },
+
+    /**
+     * ⚠️ Task 24:丢掉「重听录音」那一份音频(如果有)并清空入口。三处调用:
+     *   ① 识别**成功**时(音频已交给识别服务,按隐私规则立刻删 —— 传进本轮路径);
+     *   ② 换成新一轮录音之前(上一轮那份已经没人会再听);
+     *   ③ `voiceTeardown`(**真正**收尾:关语音模式 / 离开页面 —— 页面一律不留音频)。
+     * ⚠️ 识别**为空 / 失败**时**不**调用它:那份文件正等着用户重听,删了重听就会播失败。
+     * @param {string} [alsoDrop] 额外要删的一份(本轮的文件路径);不传 = 没有。
+     */
+    dropReplayFile(alsoDrop) {
+      const prev = this.data.voiceReplayPath || ''
+      if (prev && prev !== alsoDrop) asr.cleanupFile(prev)
+      if (alsoDrop) asr.cleanupFile(alsoDrop)
+      this.setData({ voiceReplayPath: '' })
+    },
+
+    /**
+     * ⚠️ Task 24:「重听录音」胶囊 —— 把**这次录到的原始音频**放给用户听一遍。
+     * 为什么需要它:识别为空时界面只说「（没听到声音）」,谁也分不清"麦克风没收到"还是
+     * "上传/识别出了问题";而刚才那行「录音 X 秒 · XKB」证明不了任何事(mp3 固定码率)。
+     * 放一遍是唯一可靠的判据。
+     * 播完立刻 `destroy()`(与 utils/tts.js 同一套收尾理由:音频通道只有一个,占着它
+     * 下一次「按住说话」就抢不到录音器);出错也收尾,不留悬空上下文。
+     */
+    onReplayRecording() {
+      const filePath = this.data.voiceReplayPath || ''
+      if (!filePath) return                     // 没有可重听的音频:安全返回,不弹错
+      // ⚠️ 严格交替(§Global Constraints):音频通道只有一个 —— 先掐掉朗读、丢掉录音再放这一段。
+      //    识别为空之后状态机正好在**重念题目**,不掐的话用户听到的是朗读盖着录音。
+      tts.stopAll()
+      this.abortRecording()
+      const audio = wx.createInnerAudioContext()
+      const done = () => { try { audio.destroy() } catch (e) {} }
+      audio.src = filePath
+      audio.onEnded(done)
+      if (audio.onError) audio.onError(done)
+      audio.play()
     },
 
     /**
@@ -564,12 +606,19 @@ module.exports = Behavior({
       this.abortRecording()
       wx.setKeepScreenOn({ keepScreenOn: false })
       if (alsoSetData !== false) {
+        // ⚠️ Task 24 第三条隐私规则:**真正收尾**(关语音模式 / 离开页面)时页面一律不留音频 ——
+        //    清掉「重听录音」入口,并把那份文件真的删掉。
+        //    ⚠️ 只在 alsoSetData 这条路上做:状态机自己 'exit'(识别失败那条路)走的是
+        //    `voiceTeardown(false)` —— 那条路上的这份录音**正是要给用户重听的**
+        //    ("识别失败 → 重听"是最需要确认麦克风有没有收到声音的场合),删了它等于抹掉唯一判据。
+        //    真正的"离开"都走默认值(true):detached() / pageLifetimes.hide() / 关开关 / 点退出。
+        this.dropReplayFile()
         // ⚠️ Task 15:「听到：X」属于**这一次作答**,真正退出语音模式时必须清干净
         //    (下次进来不能显示上一轮的原文)。注意只在 alsoSetData 时清:
         //    状态机自己 'exit' 走的是 voiceTeardown(false),那条路上刚写下的
         //    「（识别失败）」不能被抹掉,否则用户什么提示都看不到。
         this.setData({ voiceMode: false, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0,
-          voiceHeard: '', voicePress: false, voiceRecInfo: '' })
+          voiceHeard: '', voicePress: false })
       }
     },
 

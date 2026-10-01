@@ -628,6 +628,10 @@ nav-bar {
   height: 28px; line-height: 28px; padding: 0 12px; border-radius: 14px; margin-left: 8px;
   display: inline-flex; align-items: center; justify-content: center;
 }
+/* ⚠️ Task 24：语音行右端新增一颗「重听录音」（识别为空/失败时替掉「自动听」开关）。
+   行里的胶囊一律不参与收缩：宽度不够时让副文案截断，也不能把胶囊压变形 / 压出界
+   （小屏 320px 上这一行有图标 + 开关 + 两颗胶囊）。 */
+.voice-row .voice-pill { flex: 0 0 auto; }
 /* 话筒图标:在 18px 盒子里画(旧坐标是从 38px 话筒键那套抄来的,竖线 top:20 会戳到框外) */
 .voice-icon { position: relative; width: 18px; height: 18px; flex: 0 0 auto; }
 .vi-cap { position: absolute; left: 50%; top: 1px; width: 7px; height: 10px; margin-left: -3.5px;
