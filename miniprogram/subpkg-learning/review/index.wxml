@@ -41,6 +41,25 @@
     <text class="voice-pill" wx:if="{{reviewVoiceMode}}" catchtap="onToggleReviewVoice">退出</text>
   </view>
 
+  <!-- Task 18:主路径「按住说答案」—— 与答题页(subpkg-exam/test-taking)同一套手势与视觉契约：
+       整宽 / 56px / 圆角 28px / 朱红底白字 / 按住转深红 + 「松开就识别…」。
+       ⚠️ 起录必须是**用户手势**(真机上从 TTS 的 onEnd 里起录会静默失败,Task 17 的结论),
+          所以这里是语音复习答题的唯一主入口。
+       ⚠️ 只在**轮到用户作答**的阶段露出(listening / recognizing / fixing / waiting)，
+          刻意不照抄答题页的 `voiceMode && showStem`：复习页的 reading 大多是"正在念几分钟的
+          卡片正文",那时按住会先 tts.stopAll() 掐掉朗读,而 windowEnd 在 reading 阶段被 reducer
+          忽略(voice-quiz-core.js:52) → 识别结果无处可去 = 把队列卡死。识别中/纠错窗/没听清
+          三个阶段保留按钮 = 「再说一遍」的出路(与答题页一致)。 -->
+  <view
+    class="voice-hold {{voicePress ? 'pressing' : ''}}"
+    wx:if="{{reviewVoiceMode && (voicePhase === 'listening' || voicePhase === 'recognizing' || voicePhase === 'fixing' || voicePhase === 'waiting')}}"
+    bindtouchstart="onVoicePressStart"
+    bindtouchend="onVoicePressEnd"
+    bindtouchcancel="onVoicePressEnd"
+  >
+    <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
+  </view>
+
   <!-- 加载中 -->
   <view class="state" wx:if="{{loading}}">
     <text class="state-text">正在计算你的记忆衰减节点…</text>
@@ -153,6 +172,21 @@
           <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
         </view>
         <text class="voice-pill" catchtap="onReviewNext">下一项</text>
+      </view>
+
+      <!-- Task 18:遮罩里那一行下面**同样**要有「按住说答案」—— 弹层是 position:fixed + z-index:100，
+           会把外面那颗常驻按钮整块盖住,只挂外面那颗就等于"弹层里没入口"(用户看不到、点不到)。
+           两颗绑的是**同一套 behavior 方法**(onVoicePressStart / onVoicePressEnd),
+           显示条件也与外面那颗逐字一致;屏幕上同一时刻只会露出其中一颗(弹层开着时是这颗)。
+           面板上已有 catchtap="noop",所以按一下的 tap 不会冒泡到遮罩上把弹层关掉。 -->
+      <view
+        class="voice-hold {{voicePress ? 'pressing' : ''}}"
+        wx:if="{{reviewVoiceMode && (voicePhase === 'listening' || voicePhase === 'recognizing' || voicePhase === 'fixing' || voicePhase === 'waiting')}}"
+        bindtouchstart="onVoicePressStart"
+        bindtouchend="onVoicePressEnd"
+        bindtouchcancel="onVoicePressEnd"
+      >
+        <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
       </view>
 
       <view class="quiz-foot">

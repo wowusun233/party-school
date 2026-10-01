@@ -81,6 +81,10 @@ Page({
     reviewMainText: '开始语音复习',
     reviewSubText: '免手把今天的队列过一遍：听要点 + 语音答题',
     voiceMainText: '语音模式',  // 遮罩内语音行的主文案(与答题页同名)
+    // ⚠️ Task 18:「按住说话」按钮的按住态。behavior 的 data 在真机上会与页面 data 合并，
+    //    但**不在本页 data 里显式声明就拿不到确定的初值**(behavior 的 data 也可能被
+    //    页面 data 覆盖、或在不同基础库上合并时机不同) —— 缺了它按钮永远不变「松开就识别…」。
+    voicePress: false,
     reviewStat: { total: 0, right: 0, wrong: 0, mastered: 0 }
   },
 

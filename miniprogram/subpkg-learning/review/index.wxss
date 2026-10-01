@@ -385,3 +385,21 @@
   margin-right: 0;
 }
 
+/* ── Task 18：「按住说答案」(我的复习) ─────────────────────────────────────
+   与 subpkg-exam/test-taking/index.wxss 的 .voice-hold **数值逐条一致** —— 页面级样式不能
+   跨页复用,所以只能照抄;两个页面必须长得一样(数值即设计契约):
+   整宽 56px / 圆角 28px / 朱红底 #D94234 白字 / 字号 32rpx 粗体 / 按住转深红 #A32A29。
+   改这里之前先改答题页那份契约。 */
+.voice-hold {
+  height: 56px; line-height: 56px; text-align: center;
+  margin: 0 14px 8px; border-radius: 28px;
+  background: #D94234; color: #FFFFFF; font-size: 32rpx; font-weight: 700;
+  letter-spacing: 2rpx;
+}
+.voice-hold.pressing { background: #A32A29; transform: scale(1.02); }
+/* 遮罩内那一颗同样去掉左右外边距（弹层自己有 30rpx 内边距，与上面的 .quiz-panel .voice-row 同理） */
+.quiz-panel .voice-hold {
+  margin-left: 0;
+  margin-right: 0;
+}
+
