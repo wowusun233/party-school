@@ -816,6 +816,23 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       if (!toasts.length) ok('退出后超时到点也不会再来报错(界面已经不在语音模式)')
       else bad('退出后悬空定时器又报了错: ' + JSON.stringify(toasts))
     }
+
+    // ── ④ 反向护栏:文件**按时**交出来时照常识别,超时绝不能误杀一次正常的慢识别
+    //    (腾讯云一句话识别超过 1.5 秒是常态 —— 两条分支必须互不打架)
+    {
+      const host = makeHost()
+      transcribeCalls = 0
+      toasts.length = 0
+      await armAndEndWindow(host)
+      recHooks.onDone({ tempFilePath: 'a.mp3' })     // 停止回调晚于窗口到点,但**交出了文件**
+      is(transcribeCalls, 1, '回调交出文件 -> 照常上传识别')
+      is(host.data.voicePhase, 'recognizing', '上传期间仍在 recognizing')
+      await sleep(WAIT)                              // 识别比 1.5 秒还慢
+      if (!toasts.length && host.data.voicePhase === 'recognizing') ok('识别慢于 1.5 秒也不会被超时误杀')
+      else bad('文件已经交上来了还被超时误判: ' + JSON.stringify({ toasts, phase: host.data.voicePhase }))
+      is(transcribeCalls, 1, '超时兜底不会重复发识别请求')
+      host.voiceTeardown()
+    }
   }
 
   console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))

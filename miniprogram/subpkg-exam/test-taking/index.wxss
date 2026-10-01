@@ -13,14 +13,15 @@ nav-bar {
 }
 
 /* Top Bar */
-/* ⚠️ Task 15(真机反馈「没居中」):下面的 .timer 用绝对定位取屏幕正中。
-   这里**不能**再写 position: relative —— 本规则已经是 sticky,它同样是"定位祖先"
-   (绝对定位子元素以它为参照),而同一规则里再写 relative 会把 sticky 覆盖掉。
-   左右两块(progress-info / nav-toggle)布局照旧,不受影响。 */
+/* ⚠️ Task 15/15b(真机反馈「没居中」):space-between 下三块宽度不等,中间那块根本不在屏幕正中
+   (真机截图像素:屏幕中心 270,计时器中心 ≈238,偏左 32px)。
+   第一版用 position:absolute + translateX(-50%) —— 真机上**仍然偏左**,原因是本规则是 sticky,
+   微信部分版本对 sticky 父元素里的绝对定位参照系处理不一致(DevKit 里对、真机上错)。
+   现在改成不依赖定位的办法:**左右两块 flex:1 1 0 等宽**,中间那块由 flex 自然居中,
+   与左右内容的宽窄完全无关,也不会碰 sticky。 */
 .top-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   background: #fff;
   padding: 16rpx 24rpx;
   border-bottom: 1rpx solid #E3DAC0;
@@ -32,6 +33,8 @@ nav-bar {
 .progress-info {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;          /* 左块等宽 */
+  min-width: 0;
 }
 
 .question-counter {
@@ -45,18 +48,14 @@ nav-bar {
   color: #9A948A;
 }
 
-/* 计时器真居中:space-between 下三块宽度不等,中间那块根本不在屏幕正中
-   (真机截图像素:屏幕中心 270,计时器中心 ≈238,偏左 32px)。
-   绝对定位 + translateX(-50%) 后与左右两块的宽度彻底无关。 */
+/* 计时器:靠左右两块等宽自然居中(见上面 .top-bar 的说明),自身不再用绝对定位 */
 .timer {
   display: flex;
   align-items: center;
   background: #F6F1DE;
   padding: 8rpx 16rpx;
   border-radius: 20rpx;
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 0 auto;
 }
 
 .timer.timer-warning {
@@ -87,6 +86,9 @@ nav-bar {
   border-radius: 24rpx;
   font-weight: 500;
   white-space: nowrap;
+  flex: 1 1 0;          /* 右块等宽(与左块同基准)→ 中间计时器必然居中 */
+  text-align: right;
+  margin-left: auto;
 }
 
 /* Navigator Overlay */

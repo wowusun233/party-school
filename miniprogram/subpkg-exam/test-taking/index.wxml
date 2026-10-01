@@ -127,7 +127,9 @@
           data-value="{{item.key || item.value}}"
           bindtap="onAnswerTap"
         >
-          <view class="option-label">{{getOptionLabel(optIdx)}}</view>
+          <!-- ⚠️ 必须包一层 <text>:flex 容器里放裸文本节点,微信会包成匿名节点、常常量不到尺寸,
+               真机上表现为"圆圈里没有字母"。 -->
+          <view class="option-label"><text>{{getOptionLabel(optIdx)}}</text></view>
           <view class="option-text">{{item.text || item.label || item.content || item}}</view>
           <text class="tag tag-status tag-done" wx:if="{{revealed[currentQuestion.id] && item._isCorrect}}">正确答案</text>
           <text class="tag tag-status tag-failed" wx:elif="{{revealed[currentQuestion.id] && item._selected}}">你的选择</text>
