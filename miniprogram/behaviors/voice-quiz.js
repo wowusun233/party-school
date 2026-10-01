@@ -105,11 +105,16 @@ module.exports = Behavior({
      * 按住说话(touchstart)。与 behaviors/voice-input.js:80 的 onMicStart 同款 ——
      * **起录必须发生在这次手势里**:ensureRecordAuth 的授权弹窗 + 录音都要求手势上下文,
      * 这正是 AI 助手能用、自动听用不了的原因。
-     * 刻意**不走** startWindow():那条路上有 RECORD_ARM_MS 缓冲,会把手势拖过去。
+     * ⚠️ Task 19(真机反馈「按住说答案,说完也没帮我答题」):这里必须做两件事 ——
+     *   ① **按下瞬间就把相位推进到 listening**(dispatch pressStart)。以前相位还停在 reading,
+     *      松手的 windowEnd 没人处理、识别结果被当"迟到结果"丢掉 → 界面「说完什么都不发生」;
+     *   ② 授权通过后**留 RECORD_ARM_MS 缓冲**再开录。以前是同一次手势里 `tts.stopAll()` 后
+     *      **立刻** startRecord —— 真机上 TTS 刚停、音频通道还没释放 → `operateRecorder:fail`
+     *      → 用户看到「录音失败,请重试」(自动听那条路一直有缓冲,只有这条路漏了)。
+     *   缓冲期间用户已松手/退出就不开录(否则会留下一段没人管的半截录音)。
      */
     onVoicePressStart() {
       if (this.data.sending || this.data.voicePress) return   // 已在录:不能重复 start(录音器会串台)
-      tts.stopAll()                       // 先掐掉朗读,别和麦克风抢通道
       this.abortRecording()
       // 本轮状态先清干净:免得上一轮"等文件"的兜底定时器或旧路径跟着这一次识别走
       this._lastFile = ''
@@ -118,27 +123,34 @@ module.exports = Behavior({
       this._uploadTimer = null
       this._pressAt = Date.now()
       this.setData({ voicePress: true })
+      // ⚠️ Task 19 关键①:先把相位推到 listening(动作只含 stopAll —— 停朗读,不在这里开录)
+      this.dispatch({ type: 'pressStart' })
       asr.ensureRecordAuth({
         onGranted: () => {
-          // 同一次手势里开录(不设缓冲:授权回调本身就在手势的调用链上)
-          this._recording = true
-          asr.startRecord({
-            onDone: (res) => {
-              this._recording = false
-              const p = (res && res.tempFilePath) || ''
-              // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
-              if (!p) { if (this._uploadPending) this.failNoAudio(); return }
-              this._lastFile = p
-              if (this._uploadPending) this.upload()   // 松手时已置 pending,补上这次识别
-            },
-            // 真机录音失败必须有回调,否则"界面上什么都不发生"(Task 9 硬要求②)
-            onError: (msg) => {
-              this._recording = false
-              console.log('[voice-quiz] 按住说话录音失败:', msg)
-              wx.showToast({ title: msg || '录音失败，请重试', icon: 'none' })
-              this.dispatch({ type: 'error' })
-            },
-          })
+          // ⚠️ Task 19 关键②:留给扬声器释放音频通道的时间,再真的开录
+          clearTimeout(this._arm)
+          this._arm = setTimeout(() => {
+            // 缓冲期间用户已经松手 / 退出语音模式:这次不算,别录
+            if (!this.data.voicePress) return
+            this._recording = true
+            asr.startRecord({
+              onDone: (res) => {
+                this._recording = false
+                const p = (res && res.tempFilePath) || ''
+                // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
+                if (!p) { if (this._uploadPending) this.failNoAudio(); return }
+                this._lastFile = p
+                if (this._uploadPending) this.upload()   // 松手时已置 pending,补上这次识别
+              },
+              // 真机录音失败必须有回调,否则"界面上什么都不发生"(Task 9 硬要求②)
+              onError: (msg) => {
+                this._recording = false
+                console.log('[voice-quiz] 按住说话录音失败:', msg)
+                wx.showToast({ title: msg || '录音失败，请重试', icon: 'none' })
+                this.dispatch({ type: 'error' })
+              },
+            })
+          }, RECORD_ARM_MS)
         },
         onDenied: () => {
           this.setData({ voicePress: false })
@@ -152,13 +164,18 @@ module.exports = Behavior({
 
     /**
      * 松开(touchend / touchcancel)= 停录并识别。
-     * ⚠️ 按一下就松(< PRESS_MIN_MS)当**误触**:不录音、不识别、不产生回答
-     * (与 voice-input.js:106 的"说话时间太短"同一条思路,但更早挡掉 —— 那一次根本没开录)。
+     * ⚠️ Task 19:若**还没真正开录**(松手早于 RECORD_ARM_MS 缓冲,或权限还没回来),
+     *    这一次不算作答 —— 提示「按住说完再松手」并**不**进识别(绝不产生半截录音)。
      */
     onVoicePressEnd() {
       const held = Date.now() - (this._pressAt || 0)
       this.setData({ voicePress: false })
       this._pressAt = 0
+      clearTimeout(this._arm)                // 缓冲到点也别再开录了
+      if (!this._recording) {                // 还没真的开录:这次不算
+        wx.showToast({ title: '按住说完再松手', icon: 'none' })
+        return                               // 相位停在 listening,题目不用重念
+      }
       if (held < PRESS_MIN_MS) { this.abortRecording(); return }
       // ⚠️ Task 17 保持"状态机 owns phase"这条边界:阶段必须由 reduce 推进(和自动听的
       //    windowEnd 走同一个事件),behavior 不自己写 voicePhase。
@@ -421,11 +438,18 @@ module.exports = Behavior({
       //    在一个已经离开的页面上弹「没有录到声音」。
       // ⚠️ Task 17:离开就收尾 —— 按住态也必须清掉。若手指还压在按钮上时用户退出语音模式,
       //    残留的 _pressAt 会让下一次"松手"按已经过期的时长判定(可能把误触当成一次回答)。
+      // ⚠️ Task 19:按住说话那条路的 `_arm` 缓冲定时器也在这里清 —— 它挂在"授权回调"里,
+      //    退出语音模式后若放任它到点,会在一个已经离开的页面上真的开一次录音。
+      clearTimeout(this._arm)
       clearTimeout(this._uploadTimer)
       this._uploadTimer = null
       this._uploadPending = false
       this._pressAt = 0
       this._pressEnd = false
+      // ⚠️ Task 19:不管这次有没有真的开录(按下→缓冲还没到→退出就是没开录),
+      //    退出后都必须把"在不在录"归零 —— 上面清了 _arm,但残留的 `_recording=true`
+      //    会让下一次 abortRecording() 对着一段**并不存在**的录音调 stopRecord。
+      this._recording = false
       tts.stopAll()
       this.abortRecording()
       wx.setKeepScreenOn({ keepScreenOn: false })

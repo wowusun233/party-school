@@ -925,8 +925,13 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       is(authCalls, 1, '按住时先授权(ensureRecordAuth)')
       is(started, 0, '授权还没下来之前不许开录')
       is(host.data.voicePress, true, '进入按住态(按钮变「松开就识别…」)')
-      auth && auth.onGranted()                           // 授权通过:仍在这次手势里
-      is(started, 1, '⚠️ 授权通过后立刻开录(同一个手势里,不走自动听的 RECORD_ARM_MS 缓冲)')
+      auth && auth.onGranted()                           // 授权通过
+      // ⚠️ Task 19 改了这里的契约:以前是"授权通过立刻开录"(注释写着"不走 RECORD_ARM_MS 缓冲"),
+      //    但真机上 TTS 刚停、音频通道没释放就抢 → operateRecorder:fail(用户看到「录音失败」)。
+      //    现在按住这条路**也要**留 RECORD_ARM_MS 缓冲(见 Y 段),所以"立刻开录"不再成立。
+      is(started, 0, '⚠️ 授权通过后也不当场开录(Task 19:先等 RECORD_ARM_MS 让出音频通道)')
+      await new Promise((r) => setTimeout(r, RECORD_ARM_MS + 60))   // 等实缓冲
+      is(started, 1, '缓冲结束才真的开录(同一次手势的调用链上,只是晚 250ms)')
       // 真机上是"按住 ≥300ms 再松手":这一步不能省 —— 少了它 held<PRESS_MIN_MS,
       // 会被当成误触,下面的 stopped/discard 断言的就不是这条路了
       await new Promise((r) => setTimeout(r, 320))
@@ -981,6 +986,168 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     // 收尾:本段起的定时器不能干扰别的段
     for (const h of pressHosts) {
       clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+    }
+  }
+
+  console.log('Y. Task 19 真机反馈「按住说完答案什么都不发生」:按下瞬间必须进 listening')
+  {
+    // ⚠️ 现场(2026-10-01 19:55,用户):「自主练习按住说答案,但是说完答案呢,也没帮我答题啊」。
+    //    根因(Lead 定位):Task 17 的 onVoicePressEnd 派发的是 **windowEnd** —— 而 windowEnd
+    //    **只在 listening 阶段被处理**。用户按住说话时状态机还在 reading(正在读题),
+    //    松手时 windowEnd 落到 reading = 没人处理 → 相位仍停在 reading;识别结果随后回来,
+    //    走的是 reading 的 `recognized` 分支 —— 按设计当**迟到结果丢弃**(Task 6 那条护栏)。
+    //    界面表现:说完了,什么都没发生。**按下的那一瞬间就必须把相位推进到 listening。**
+    function st19(over) {
+      return Object.assign({}, INITIAL, { mode: 'practice', qtype: 'single_choice' }, over || {})
+    }
+    const r1 = reduce(st19({ phase: 'reading' }), { type: 'pressStart' })
+    is(r1.state.phase, 'listening',
+      '⚠️ reading 阶段按住 → 立刻进 listening(这是"说了没反应"的根因)')
+    is(r1.actions.join(','), 'stopAll',
+      '按住时先停朗读,且**不发 record**(不要自己开录:录音由页面在手势里起)')
+    is(r1.actions.indexOf('record'), -1, '按下这一下不许自己开录(会和页面手势里的起录抢录音器)')
+
+    // 松手(windowEnd)→ recognizing;再收到识别结果 → fixing(以前在 reading 里被丢弃)
+    const r2 = reduce(st19({ phase: 'listening' }), { type: 'windowEnd' })
+    is(r2.state.phase, 'recognizing', '松手(windowEnd)→ recognizing')
+    const r3 = reduce(r2.state, { type: 'recognized', kind: 'option', indexes: [2], command: null })
+    is(r3.state.phase, 'fixing', '⚠️ 按住说话识别到 C 之后要进纠错窗(以前在 reading 里被丢弃)')
+    has(r3.actions, 'commit', '识别命中要 commit(把答案落到页面上)')
+    is(r3.state.pick.join(','), '2', '识别到 C 记为 pick=[2]')
+
+    // 正在识别时再按:不许叠加(否则一次说话会被拆成两轮识别)
+    const busy = reduce(st19({ phase: 'recognizing' }), { type: 'pressStart' })
+    is(busy.state.phase, 'recognizing', '正在识别时再按不叠加')
+    is(busy.actions.length, 0, '正在识别时再按不产生任何动作')
+
+    // ── 副作用层:开录前必须留音频通道缓冲(真机上 TTS 刚停就抢通道 → operateRecorder:fail)
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts19 = []
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts19.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
+
+    delete require.cache[asrPath]
+    const realAsrBase19 = require('../utils/asr')
+    let authCalls19 = 0, started19 = 0, stopped19 = 0, transcribeCalls19 = 0
+    let auth19 = null, recHooks19 = null, transcribeHooks19 = null
+    const fakeAsr19 = Object.assign({}, realAsrBase19, {
+      ensureRecordAuth: (h) => { authCalls19++; auth19 = h || {} },   // 不自动放行:先看有没有要权限
+      startRecord: (h) => { started19++; recHooks19 = h || {} },
+      stopRecord: (d) => { stopped19++; },
+      transcribe: (p, h) => { transcribeCalls19++; transcribeHooks19 = h || {} },
+      cleanupFile: () => {},
+    })
+    const extra19 = Object.keys(fakeAsr19).filter((k) => !(k in realAsrBase19))
+    if (!extra19.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extra19.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr19 }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll() {}, play() {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def19 = require('../behaviors/voice-quiz')
+
+    is(RECORD_ARM_MS, 250, 'RECORD_ARM_MS = 250(按住这条路也要给扬声器让出音频通道)')
+
+    const hosts19 = []
+    function makeHost19(over) {
+      const host = {
+        data: Object.assign({ voiceMode: true, voicePhase: 'reading', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '' }, over || {}),
+        setData(o) { Object.assign(this.data, o) },
+        voiceTexts: () => ({ question: '题干。A。甲。B。乙。C。丙。D。丁' }),
+        voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+          { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit(indexes) { host.committed = indexes.slice() },
+        voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def19.methods)) host[k] = def19.methods[k].bind(host)
+      hosts19.push(host)
+      return host
+    }
+    const sleep19 = (ms) => new Promise((r) => setTimeout(r, ms))
+    const ARM19 = RECORD_ARM_MS + 60
+
+    // ── ① 按下瞬间进 listening + 只 stopAll(不自己开录):录音归页面手势那条路
+    {
+      const host = makeHost19({ voicePhase: 'reading' })
+      authCalls19 = 0; started19 = 0; stopped19 = 0
+      host.onVoicePressStart()
+      is(host.data.voicePhase, 'listening', '⚠️ 按下瞬间相位就是 listening(不是等松手才改)')
+      is(authCalls19, 1, '按住时先要权限(ensureRecordAuth)')
+      is(started19, 0, '按下不当场开录:先等 RECORD_ARM_MS 缓冲')
+      is(host.data.voicePress, true, '进入按住态')
+      auth19 && auth19.onGranted()
+      is(started19, 0, '⚠️ 授权通过也不当场开录(真机上 TTS 刚停抢通道 → operateRecorder:fail)')
+      await sleep19(ARM19)
+      is(started19, 1, '缓冲(>' + RECORD_ARM_MS + 'ms)结束才真的开录')
+      is(host._recording, true, '开录后 _recording = true(收口才知道"在录")')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+    }
+
+    // ── ② 缓冲期间用户已松手:不许再开录(否则会留下一段没人管的录音)
+    {
+      const host = makeHost19({ voicePhase: 'reading' })
+      authCalls19 = 0; started19 = 0
+      toasts19.length = 0
+      host.onVoicePressStart()
+      host.onVoicePressEnd()                      // 授权还没回来就松手
+      auth19 && auth19.onGranted()                // 授权这时候才下来
+      await sleep19(ARM19)
+      is(started19, 0, '⚠️ 松手之后授权/缓冲才到 → 绝不开录(不产生半截录音)')
+      is(transcribeCalls19, 0, '没真的开录就不许发识别请求')
+      is(host.data.voicePhase, 'listening', '这次不算作答:仍停在 listening(题目不重念)')
+      if (toasts19.some((t) => /按住/.test(String(t)))) ok('提示「按住说完再松手」: ' + toasts19.join(' / '))
+      else bad('松手过早没给提示: ' + JSON.stringify(toasts19))
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+    }
+
+    // ── ③ 正常按住:开录 → 松手 → 识别到 B → 落答案(端到端,用户那条路)
+    {
+      const host = makeHost19({ voicePhase: 'reading' })
+      authCalls19 = 0; started19 = 0; stopped19 = 0; transcribeCalls19 = 0
+      toasts19.length = 0
+      host.onVoicePressStart()
+      auth19 && auth19.onGranted()
+      await sleep19(ARM19)
+      await sleep19(320)                          // 真机上"按住 ≥300ms"才不算误触
+      host.onVoicePressEnd()
+      is(stopped19, 1, '松手就停录(且只停一次)')
+      is(host.data.voicePhase, 'recognizing', '松手后进入 recognizing(等录音回调交文件)')
+      recHooks19 && recHooks19.onDone && recHooks19.onDone({ tempFilePath: 'a.mp3' })
+      is(transcribeCalls19, 1, '录音文件交上来后才发识别请求')
+      transcribeHooks19 && transcribeHooks19.onDone && transcribeHooks19.onDone({ text: 'B' })
+      is((host.committed || []).join(','), '1', '⚠️ 识别到 B → voiceCommit([1]) 真的答题了(不再是"说了没反应")')
+      is(host.data.voicePhase, 'fixing', '命中 → 进 3 秒纠错窗')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+    }
+
+    // ── ④ 收尾必须清 _arm:退出语音后缓冲到点不许再开录
+    {
+      const host = makeHost19({ voicePhase: 'listening' })
+      authCalls19 = 0; started19 = 0
+      host.onVoicePressStart()
+      auth19 && auth19.onGranted()                // 缓冲已挂上
+      host.voiceTeardown()                        // 期间用户退出语音模式
+      await sleep19(ARM19)
+      is(started19, 0, '⚠️ voiceTeardown 清掉 _arm:退出后不许再开录(悬空定时器)')
+      is(host._recording, false, '退出后缓冲到点也没有把 _recording 点亮(真的没开录)')
+      is(host._pressAt, 0, 'voiceTeardown 复位 _pressAt(残留会让下次松手按过期时长判定)')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+    }
+
+    for (const h of hosts19) {
+      clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+      clearTimeout(h._uploadTimer)
     }
   }
 

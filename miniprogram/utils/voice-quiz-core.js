@@ -43,6 +43,17 @@ function reduce(state, event) {
     // ⚠️ 不可逆动作不允许语音执行:只提示,交给手点
     return { state: st(s, { phase: 'waiting' }), actions: ['play'] }
   }
+  // ⚠️ Task 19(真机反馈「自主练习按住说答案,但是说完答案呢,也没帮我答题啊」):
+  //    按住说话 = 用户主动要求"现在听",**必须在按下的瞬间把相位推进到 listening**。
+  //    否则:用户在"正在读题"(reading)时按住说话 → 松手派发的 windowEnd 只在 listening 阶段
+  //    被处理,落到 reading 就是**没人处理**;识别结果随后回来走的是 reading 的 `recognized`
+  //    分支 —— 按 Task 6 的护栏被当"迟到结果"**丢弃**,界面表现就是「说完了,什么都没发生」。
+  //    注意动作**只给 stopAll**:录音由页面在手势里起(handlers 那边要留音频通道缓冲),
+  //    这里再给 'record' 会双重起录。
+  if (t === 'pressStart') {
+    if (s.phase === 'recognizing') return { state: s, actions: [] }   // 正在识别,别叠
+    return { state: st(s, { phase: 'listening' }), actions: ['stopAll'] }
+  }
 
   switch (s.phase) {
     case 'idle':
