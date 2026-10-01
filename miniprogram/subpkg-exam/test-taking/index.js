@@ -693,8 +693,27 @@ Page({
   },
 
   syncVoiceStatusText() {
-    const text = this.voiceMainTextOf(this.data.voicePhase, this.data.voicePick)
-    if (text !== this.data.voiceMainText) this.setData({ voiceMainText: text })
+    const phase = this.data.voicePhase
+    const patch = {}
+    const text = this.voiceMainTextOf(phase, this.data.voicePick)
+    if (text !== this.data.voiceMainText) patch.voiceMainText = text
+    // Task 4b Step 3：「只看状态」面板的 26rpx 小灰字就是 voiceHint，和主文案同一处同步，
+    // 免得 phase 已经翻页、副文案还停在上一句（状态机只在 dispatch 里重写 voiceHint）。
+    const hint = this.voiceHintOf(phase)
+    if (hint !== this.data.voiceHint) patch.voiceHint = hint
+    if (patch.voiceMainText !== undefined || patch.voiceHint !== undefined) this.setData(patch)
+  },
+
+  /** 副文案：与 behaviors/voice-quiz.js 的 hintFor() 逐条一致（状态条与只看状态面板共用同一句） */
+  voiceHintOf(phase) {
+    return {
+      reading: '读完自动开始听 5 秒',
+      listening: '说 A / B / C / D',
+      recognizing: '正在识别…',
+      fixing: '3 秒内可以改',
+      waiting: '说「再说一遍」或「下一题」',
+      revealed: '说「重答」可以重做',
+    }[phase] || ''
   },
 
   /** 语音解析要匹配的选项（key 必须和 WXML / onAnswerTap 用的一致，才落得准） */

@@ -160,6 +160,22 @@
     </view>
   </scroll-view>
 
+  <!-- 只看状态：语音模式开启且 showStem=false 时，用它替代题目区（设计稿第②屏） -->
+  <view class="voice-stage {{voicePhase}}" wx:if="{{voiceMode && !showStem}}">
+    <view class="vs-circle">
+      <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
+    </view>
+    <text class="vs-main">{{voiceMainText}}</text>
+    <text class="vs-sub">{{voiceHint}}</text>
+    <view class="vs-ring" wx:if="{{voicePhase === 'listening'}}">
+      <text class="vs-count">5</text>
+    </view>
+    <view class="vs-actions">
+      <view class="vs-btn" bindtap="onVoiceRepeat">再说一遍</view>
+      <view class="vs-btn" bindtap="onVoiceNext">跳过本题</view>
+    </view>
+  </view>
+
   <!-- 语音模式：常驻一行（未开启=开关，开启=状态条）。位置固定，界面不跳 -->
   <view class="voice-row {{voiceMode ? 'on' : ''}} {{voicePhase}}">
     <view class="voice-icon">

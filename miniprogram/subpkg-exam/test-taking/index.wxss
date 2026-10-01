@@ -594,3 +594,43 @@ nav-bar {
 
 /* 语音模式：题干 40rpx（平时 34rpx，见 §Global Constraints 尺寸契约） */
 .q-stem--voice { font-size: 40rpx; }
+
+/* ── 只看状态：大状态圆 + 倒计时环 + 两个兜底按钮（设计稿第②屏） ───────────── */
+/*  数值即设计契约（Task 4b Step 2）。下面三处标 ⚠️ 的补正是照设计稿/布局必需的，已写进交付说明。*/
+.voice-stage {
+  /* ⚠️ 计划补正 1：题目区原本是 flex:1，这里不补 flex 的话底部按钮栏会浮到屏幕中间；
+     小屏（可用高度 < 面板内容高）必须能滚，否则会把语音条 / 底部按钮挤出屏幕。*/
+  flex: 1;
+  box-sizing: border-box;
+  overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 40rpx 0; min-height: 520rpx;
+}
+.vs-circle {
+  position: relative; width: 112px; height: 112px; border-radius: 50%;
+  background: #FBE3DF; border: 2px solid #A32A29;
+  display: flex; align-items: center; justify-content: center;
+}
+/* ⚠️ 计划补正 2：原样把 background + border-color 一起给三个元素，会把话筒弧糊成一个
+   34px 实心红圆（设计稿是描边话筒）→ 实心只给「话筒头 + 支架」，圆环只描边、且保留顶部缺口。*/
+.vs-circle .vi-cap, .vs-circle .vi-stem { background: #A32A29; }
+.vs-circle .vi-arc { border-color: #A32A29; border-top-color: transparent; }
+.vs-circle .vi-cap { width: 16px; height: 24px; border-radius: 8px; top: 34px; margin-left: -8px; }
+.vs-circle .vi-arc { width: 34px; height: 34px; top: 38px; margin-left: -17px; border-width: 2px; }
+.vs-circle .vi-stem { width: 2px; height: 8px; top: 76px; margin-left: -1px; }
+.vs-main { font-size: 52rpx; color: #A32A29; margin-top: 30rpx; }
+.vs-sub { font-size: 26rpx; color: #6B665C; margin-top: 10rpx; }
+.vs-ring {
+  width: 68px; height: 68px; border-radius: 50%; margin-top: 24rpx;
+  border: 5px solid #FBE3DF; border-top-color: #D94234; border-right-color: #D94234;
+  display: flex; align-items: center; justify-content: center;
+}
+.vs-count { font-size: 40rpx; color: #A32A29; }
+/* ⚠️ 计划补正 3：两个「大按钮」按设计稿撑满一行（各占一半、文字居中） */
+.vs-actions { display: flex; width: 100%; box-sizing: border-box; padding: 0 30rpx; margin-top: 36rpx; }
+.vs-btn {
+  flex: 1; text-align: center;
+  height: 58px; line-height: 58px; padding: 0 28rpx; margin: 0 8rpx;
+  border-radius: 8px; background: #FFFFFF; border: 1px solid #E3DAC0;
+  font-size: 26rpx; color: #6B665C;
+}
