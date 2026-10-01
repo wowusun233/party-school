@@ -349,8 +349,10 @@
 }
 .voice-row.on.reading  { background: #F1ECDD; }
 .voice-row.on.listening { background: #FBE3DF; border: 1px solid #A32A29; }
-.voice-row.on.listening .vt-main, .voice-row.on.listening .vi-cap,
-.voice-row.on.listening .vi-arc, .voice-row.on.listening .vi-stem { color: #A32A29; }
+.voice-row.on.listening .vt-main { color: #A32A29; }
+.voice-row.on.listening .vi-cap,
+.voice-row.on.listening .vi-stem { background: #A32A29; }
+.voice-row.on.listening .vi-arc { border-color: #A32A29; border-top-color: transparent; }
 .voice-row.on.fixing, .voice-row.on.waiting { background: #FBF0DC; border: 1px solid #B8741A; }
 .voice-row.on.revealed { background: #EBF1EB; }
 .voice-text { flex: 1; display: flex; flex-direction: column; justify-content: center;
