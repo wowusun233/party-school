@@ -10,7 +10,7 @@
 
 import pytest
 
-from app.api.v1.asr import _friendly, _http_status
+from app.api.v1.asr import _friendly, _http_status, _request_error_text
 
 
 def test_audio_empty_says_no_sound_received():
@@ -58,3 +58,35 @@ def test_unknown_code_still_returns_something_readable():
 )
 def test_http_status_mapping(code, status):
     assert _http_status(code) == status
+
+
+# ── 传输层异常(httpx.RequestError)→ 人话 ────────────────────────────────────
+# 为什么单独钉这里(2026-10-01 真机):
+#     用户两条语音链路都弹「无法连接语音识别服务(ConnectError),请检查服务器网络」,
+#     实测真因是 [SSL: CERTIFICATE_VERIFY_FAILED](加速器/代理做 HTTPS 拦截,
+#     自签根证书不在 Python 的 CA 清单里)—— 跟"网络不通"完全是两码事,
+#     旧文案把排查方向直接带偏。httpx 会把 SSL 错误也包成 ConnectError,故必须分流。
+
+
+def test_cert_verify_failure_points_at_proxy_not_network():
+    class E(Exception):
+        pass
+
+    msg = _request_error_text(
+        E(
+            "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+            "unable to get local issuer certificate"
+        )
+    )
+    assert "证书" in msg and "加速器" in msg
+    assert "无法连接" not in msg  # 旧文案会把排查带偏
+
+
+def test_connect_timeout_says_timeout():
+    msg = _request_error_text(type("E", (Exception,), {})("ConnectTimeout: timed out"))
+    assert "超时" in msg
+
+
+def test_generic_request_error_keeps_old_wording():
+    msg = _request_error_text(type("E", (Exception,), {})("Connection refused"))
+    assert "无法连接" in msg

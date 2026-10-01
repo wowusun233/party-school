@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # 排查用开关:true 才把上传的音频留一份到 backend/asr_debug/,
     # 启动时自动清理 24 小时前的。默认 false = 零落盘(用完即弃)。
     ASR_KEEP_AUDIO_FOR_DEBUG: bool = False
+    # 可选:自定义 CA 证书路径(用了会做 HTTPS 拦截的加速器/代理时才需要)。
+    # 留空 = 用 Python 自带的证书清单;填了就走这个 bundle,
+    # 不必为了跑通而关掉证书校验(关校验 = 中间人可以随便看密钥)。
+    ASR_CA_BUNDLE: str = ""
 
     model_config = {
         "env_file": ".env",

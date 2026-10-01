@@ -210,6 +210,25 @@ def _keep_audio_for_debug(raw: bytes, filename: str, voice_format: str) -> None:
         print(f"[ASR] 调试留存失败(已忽略): {exc}")
 
 
+def _request_error_text(exc: Exception) -> str:
+    """把 httpx 的 RequestError 转成人话。
+
+    ⚠️ httpx 会把 **SSL 证书错误**也包成 ConnectError,所以不能一律说"无法连接" ——
+       实测加速器/代理做 HTTPS 拦截时就报 CERTIFICATE_VERIFY_FAILED,
+       说"网络不通"会把排查的人直接带偏(2026-10-01 真机)。
+    """
+    low = str(exc).lower()
+    if "certificate_verify_failed" in low or "certificate verify failed" in low:
+        return (
+            "语音服务不可用:TLS 证书校验失败(通常是加速器/代理在做 HTTPS 拦截)。"
+            "请关闭加速器,或把 asr.tencentcloudapi.com 设为直连;"
+            "也可以在后端配置 ASR_CA_BUNDLE 指向代理的根证书"
+        )
+    if "timeout" in low:
+        return "语音服务不可用:连接腾讯云超时,请稍后重试"
+    return f"无法连接语音识别服务({type(exc).__name__}),请检查服务器网络"
+
+
 async def recognize(
     raw: bytes,
     filename: str = "",
@@ -258,11 +277,16 @@ async def recognize(
 
     _keep_audio_for_debug(raw, filename, fmt)
     started = time.monotonic()
+    # 留空 = 不传 verify(httpx 默认用 Python 自带证书清单),行为与以前完全一致;
+    # 仅当配置了 ASR_CA_BUNDLE 才走自定义根证书(加速器/代理做 HTTPS 拦截时用)。
+    client_kwargs: dict = {"timeout": REQUEST_TIMEOUT}
+    if settings.ASR_CA_BUNDLE:
+        client_kwargs["verify"] = settings.ASR_CA_BUNDLE
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        async with httpx.AsyncClient(**client_kwargs) as client:
             resp = await client.post(ENDPOINT, content=body, headers=headers)
     except httpx.RequestError as exc:
-        raise AsrError(f"无法连接语音识别服务({type(exc).__name__}),请检查服务器网络", 502)
+        raise AsrError(_request_error_text(exc), 502)
 
     try:
         data = resp.json()
