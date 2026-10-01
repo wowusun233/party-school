@@ -54,6 +54,12 @@ module.exports = Behavior({
 
     beginRecord() {
       if (this.beforeVoiceStart) this.beforeVoiceStart()
+      // ⚠️ Task 22(真机 2026-10-01 20:26:AI 助手也弹「录音失败,请重试」):录音器是
+      //    `wx.getRecorderManager()` **单例** —— 语音答题那边一次失败/被系统打断留下的
+      //    "仍在录"状态,会让这里(以及之后每一次)start() 直接 operateRecorder:fail。
+      //    所以 AI 助手这条路开录前也要自愈(与 behaviors/voice-quiz.js 的 armRecord 同款)。
+      //    守卫"方法存在"是因为旧替身(测试里的窄假实现)没有它 —— 自愈本身不能再成为崩溃点。
+      if (asr.resetRecorder) asr.resetRecorder()
       asr.startRecord({
         onStart: () => this.setData({ recording: true }),
         onDone: (res) => this.handleRecorded(res),

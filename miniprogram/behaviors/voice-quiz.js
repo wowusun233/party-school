@@ -140,7 +140,7 @@ module.exports = Behavior({
     },
 
     /**
-     * ⚠️ Task 21:开录(**带一次自动重试**)。
+     * ⚠️ Task 21:开录(**带一次自动重试**)。Task 22:每次开录前先让录音器自愈。
      * 真机上"刚播完就抢音频通道"偶发 `operateRecorder:fail` 是常态 —— 一次失败直接弹
      * 「录音失败,请重试」体验太差,所以第一次失败**不提示**,只再等一轮 RECORD_ARM_MS
      * 重试一次;两次都失败才提示 + dispatch(error) 收尾(不许卡在 listening)。
@@ -148,6 +148,12 @@ module.exports = Behavior({
      */
     armRecord(retry = 0) {
       clearTimeout(this._arm)
+      // ⚠️ Task 22(真机 20:26:语音答题与 AI 助手**同时**弹「录音失败」):录音器是
+      //    `wx.getRecorderManager()` 单例,一次失败/被系统打断会留下"仍在录"的状态,之后
+      //    每次 start() 都 operateRecorder:fail。所以每次开录前先解开它(不这么做,重试
+      //    只是在撞同一堵墙)。放在缓冲之前:reset 里那次 stop 的迟到回调能在这段缓冲里
+      //    落地,不会窜到新一轮录音上。
+      asr.resetRecorder()
       this._arm = setTimeout(() => {
         // 缓冲期间用户已经松手 / 退出语音模式:这次不算,别录
         if (!this.data.voicePress) return
@@ -170,6 +176,9 @@ module.exports = Behavior({
             // ⚠️ Task 21:第一次失败**静默重试一次**(不弹提示) —— 用户不该为一次偶发失败买单
             if (retry === 0) {
               console.log('[voice-quiz] 按住说话录音失败,自动重试一次:', msg)
+              // ⚠️ Task 22:重试**之前**先把卡住的单例解开(armRecord 里还会再解一次,
+              //    重复调用是安全的)—— 只重试不自愈等于原地再撞一次。
+              asr.resetRecorder()
               this.armRecord(1)
               return
             }
@@ -313,6 +322,8 @@ module.exports = Behavior({
     /** 授权通过后才走到这里:等缓冲,再真的开录(缓冲期间用户可能已退出/跳题) */
     beginWindow() {
       clearTimeout(this._arm)
+      // ⚠️ Task 22:与按住说话那条路同一个自愈(自动听也是同一个录音器单例)
+      asr.resetRecorder()
       this._arm = setTimeout(() => {
         if (this.data.voicePhase !== 'listening') return   // 期间用户已退出/跳题
         // ⚠️ 计划缺口(已补):upload() 读的 this._lastFile 在原稿里没人赋值 —— 本次录音的文件
@@ -402,11 +413,18 @@ module.exports = Behavior({
         onDone(res) {
           asr.cleanupFile(filePath)
           const text = (res && res.text) || ''
-          const parsed = parseAnswer(text, self.voiceOptions ? self.voiceOptions() : [])
+          // ⚠️ Task 22:题型要**显式**告诉 parseAnswer —— 单选题听到多个字母时它不再瞎猜
+          //    (以前交给状态机 slice(0,1) 会默默选 A,见 utils/voice-answer.js 第 5 步)。
+          const parsed = parseAnswer(text, self.voiceOptions ? self.voiceOptions() : [],
+            self.voiceQtype ? self.voiceQtype() : 'single_choice')
           // ⚠️ Task 15(真机反馈「我说了c，结果它没有帮我选择，还重新读题」):识别原文原来在这里
           //    被**直接丢掉**,只派发解析结果 —— 用户看不到"它听成了什么",也就无从判断
           //    是"没识别"还是"听错了"。成功的、以及没听清(解析不出)的两种情况下都要留着原文。
-          self.setData({ voiceHeard: text })
+          // ⚠️ Task 22(真机 20:23 那张「没听清，再说一遍」):录音起来了但**识别结果为空** ——
+          //    空文本不能再默默写进去,否则界面上什么都不说,用户与我们都分不清
+          //    "没录到声音"(failNoAudio:（没有录到声音）)与"听到了但没听懂"(（没听到声音）)。
+          //    有文本时**保持原文不变**,绝不覆盖。
+          self.setData({ voiceHeard: text || '（没听到声音）' })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
         },
         onFail() {

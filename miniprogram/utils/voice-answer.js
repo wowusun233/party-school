@@ -4,6 +4,11 @@
  * 输出:{ kind, indexes, command }
  *   kind: option(单选一个) / options(多选多个) / remove(从已选里减) / command(指令) / unknown
  *   ⚠️ 指令优先于选项:否则「下一题」里的字可能被当成选项。
+ * @param {string} text 识别到的原文
+ * @param {Array} options 选项 [{ key:'A', text:'...' }]
+ * @param {string} [qtype] 'single_choice'(默认) / 'multi_choice' / 'true_false'
+ *   ⚠️ Task 22:题型必须由调用方显式给 —— 单选题听到多个字母**绝不能**替用户选第一个
+ *   (见 parseAnswer 第 5 步);不传时按最保守的单选题处理。
  */
 
 const CN_NUM = { 一: 0, 二: 1, 两: 1, 三: 2, 四: 3, 五: 4, 六: 5 }
@@ -91,9 +96,11 @@ function pickTrueFalse(s, options) {
   return null
 }
 
-function parseAnswer(text, options) {
+function parseAnswer(text, options, qtype) {
   const s = normalize(text)
   if (!s) return { kind: 'unknown', indexes: [], command: null }
+  // 题型:不传就当单选题(保守 —— 宁可"没听清"重念,也不替用户决定答案)
+  const multi = String(qtype || '') === 'multi_choice'
 
   // 1) 指令优先(去掉 X 这种带参数的除外)
   for (const [command, words] of COMMANDS) {
@@ -122,7 +129,15 @@ function parseAnswer(text, options) {
   // 5) 选项(多选就是多个)
   const idx = pickIndexes(s)
   if (idx.length === 1) return { kind: 'option', indexes: idx, command: null }
-  if (idx.length > 1) return { kind: 'options', indexes: idx, command: null }
+  if (idx.length > 1) {
+    // ⚠️ Task 22(真机 2026-10-01 20:26,用户):AI 助手输入框里出现「ABCD.」—— 一次字母语音
+    //    会被整串识别成多个字母。单选题原来把多字母交给状态机 `slice(0, 1)` → **默默选 A**,
+    //    用户说了 ABCD 却发现自己选了 A,而且没有任何提示。
+    //    单选题只认"恰好一个选项":多个字母一律 unknown,让状态机按"没听清"重念题目。
+    //    多选题**不受影响**(组合答案本来就该是多个)。
+    if (multi) return { kind: 'options', indexes: idx, command: null }
+    return { kind: 'unknown', indexes: [], command: null }
+  }
 
   return { kind: 'unknown', indexes: [], command: null }
 }

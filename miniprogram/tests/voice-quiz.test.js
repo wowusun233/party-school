@@ -229,6 +229,12 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     hooks.onDone && hooks.onDone({ text: '西区', filePath: '' })
     is(host.data.voiceHeard, '西区', '解析不出来时 voiceHeard 也保留原文')
 
+    // ⚠️ Task 22(真机 2026-10-01 20:23 那张截图「没听清，再说一遍」):录音起来了但
+    //    **识别结果为空**。以前空文本照样写进 voiceHeard(等于界面上什么都不说),用户与 Lead
+    //    都分不清"没录到声音"还是"听错了"。空识别必须有话说,且有文本时**绝不覆盖**原文。
+    hooks.onDone && hooks.onDone({ text: '', filePath: '' })
+    is(host.data.voiceHeard, '（没听到声音）', '空识别 -> voiceHeard = （没听到声音）(与"没录到"区分开)')
+
     // 识别服务失败:不能留着上一次的原文(用户会以为那就是这一次听到的)
     hooks.onFail && hooks.onFail()
     if (host.data.voiceHeard && host.data.voiceHeard !== '西区' && /失败/.test(host.data.voiceHeard)) {
@@ -1176,7 +1182,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
 
     delete require.cache[asrPath]
     const realAsrBase21 = require('../utils/asr')
-    let auth21 = null, startCalls21 = 0, lastRecHooks21 = null
+    let auth21 = null, startCalls21 = 0, lastRecHooks21 = null, resetCalls21 = 0
     const fakeAsr21 = Object.assign({}, realAsrBase21, {
       ensureRecordAuth: (h) => { auth21 = h || {} },      // 手动放行:时机由测试掌握
       startRecord: (h) => { startCalls21++; lastRecHooks21 = h || {} },
@@ -1184,6 +1190,11 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       transcribe: () => {},
       cleanupFile: () => {},
     })
+    // ⚠️ Task 22:自愈调用要能被观察到。**只在真实现有这个方法时**才装计数器 ——
+    //    否则假 asr 比真实现宽,又会把"asr 根本没有 resetRecorder"这种 bug 盖住(Task 4c 的教训)。
+    if (typeof realAsrBase21.resetRecorder === 'function') {
+      fakeAsr21.resetRecorder = () => { resetCalls21++; realAsrBase21.resetRecorder() }
+    }
     const extra21 = Object.keys(fakeAsr21).filter((k) => !(k in realAsrBase21))
     if (!extra21.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
     else bad('假 asr 多出真 asr 没有的方法: ' + extra21.join(','))
@@ -1217,16 +1228,21 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     // ── ① 第一次失败 → 自动重试(且不弹提示):同一轮按住内只重试一次
     {
       const host = makeHost21()
-      startCalls21 = 0; toasts21.length = 0; ttsStops21 = 0
+      startCalls21 = 0; toasts21.length = 0; ttsStops21 = 0; resetCalls21 = 0
       host.onVoicePressStart()
       auth21 && auth21.onGranted()
       await sleep21(ARM21)
       is(startCalls21, 1, '缓冲到点先开录第一次')
+      // ⚠️ Task 22:开录前必须先自愈一次 —— wx.getRecorderManager() 是单例,
+      //    上一次失败/被系统打断留下的"仍在录"状态会让这次 start() 直接 fail。
+      is(resetCalls21 >= 1, true, '⚠️ 开录前先 asr.resetRecorder()(清掉卡住的单例状态)')
       const firstHooks21 = lastRecHooks21
       if (lastRecHooks21 && typeof lastRecHooks21.onError === 'function') {
         lastRecHooks21.onError('录音失败，请重试')          // 真机 operateRecorder:fail
         is(startCalls21, 1, '第一次失败不当场抢着再开录(要再等一轮缓冲)')
         is(toasts21.length, 0, '第一次失败不该直接弹提示(还在重试)')
+        // ⚠️ Task 22:重试**之前**也要先自愈 —— 只重试不自愈等于再撞一次同一堵墙
+        is(resetCalls21 >= 2, true, '⚠️ 失败后重试前也先 asr.resetRecorder()(先解开卡住的单例再重试)')
         await sleep21(ARM21)                               // 等第二次的缓冲
         is(startCalls21, 2, '⚠️ 第一次失败后自动重试了一次(startCalls=2)')
         is(toasts21.length, 0, '重试期间仍然不许弹提示')

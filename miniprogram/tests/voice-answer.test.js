@@ -30,10 +30,15 @@ eq(parseAnswer('第2个', SINGLE), { kind: 'option', indexes: [1], command: null
 eq(parseAnswer('2', SINGLE), { kind: 'option', indexes: [1], command: null }, '阿拉伯数字 2')
 eq(parseAnswer('二', SINGLE), { kind: 'option', indexes: [1], command: null }, '中文数字 二')
 
-console.log('C. 多选题:多个选项')
-eq(parseAnswer('A和C', SINGLE), { kind: 'options', indexes: [0, 2], command: null }, 'A和C')
-eq(parseAnswer('第一个和第三个', SINGLE), { kind: 'options', indexes: [0, 2], command: null }, '序数词相加')
-eq(parseAnswer('A、C、D', SINGLE), { kind: 'options', indexes: [0, 2, 3], command: null }, '顿号分隔')
+console.log('C. 多选题:多个选项(⚠️ Task 22 起必须显式传 qtype=multi_choice)')
+// ⚠️ Task 22:题型必须由调用方**显式**告诉 parseAnswer —— 判断题型的代价是"默默选 A"
+//    (见下面 I 段)。不传 qtype 时按最保守的单选题处理。
+eq(parseAnswer('A和C', SINGLE, 'multi_choice'),
+  { kind: 'options', indexes: [0, 2], command: null }, 'A和C')
+eq(parseAnswer('第一个和第三个', SINGLE, 'multi_choice'),
+  { kind: 'options', indexes: [0, 2], command: null }, '序数词相加')
+eq(parseAnswer('A、C、D', SINGLE, 'multi_choice'),
+  { kind: 'options', indexes: [0, 2, 3], command: null }, '顿号分隔')
 
 console.log('D. 从已选中减掉')
 eq(parseAnswer('去掉C', SINGLE), { kind: 'remove', indexes: [2], command: null }, '去掉C')
@@ -94,6 +99,19 @@ eq(parseAnswer('诶', FOUR).indexes, [0], '"诶" -> A')
 eq(parseAnswer('see', FOUR).indexes, [2], '"see" -> C(英文读音)')
 eq(parseAnswer('西区', FOUR).kind, 'unknown', '⚠️ 只有整句就一个字才兜底,"西区"这种不能瞎猜')
 eq(parseAnswer('选西', FOUR).kind, 'unknown', '「选西」不是单个音节,同样不兜底')
+
+console.log('I. Task 22:单选题听到多个字母 —— 不许瞎猜')
+// ⚠️ 真机(2026-10-01 20:26,用户):AI 助手输入框里出现「ABCD.」—— 说明一次字母语音会被
+//    整串识别成多个字母。单选题遇到多字母原来是 `slice(0, 1)` **默默选 A**:
+//    用户说了 ABCD,界面却把 A 标成答案,而且没有任何提示 —— 这比"没听清"危险得多。
+//    只要题型不是多选,多字母一律 unknown(让状态机按"没听清"重念,绝不替用户决定)。
+eq(parseAnswer('ABCD', FOUR).kind, 'unknown', '⚠️ 单选听到 ABCD 不能默默选 A')
+eq(parseAnswer('ABCD', FOUR).indexes, [], 'unknown 时不带任何选项下标(不落答案)')
+eq(parseAnswer('A和C', FOUR).kind, 'unknown', '单选听到 A和C 也不猜')
+eq(parseAnswer('A', FOUR).indexes, [0], '单选听到 A 照常')
+// 多选题**不受影响**(这才是"不瞎猜"与"多选照常"的分界):
+eq(parseAnswer('A和C', FOUR, 'multi_choice').indexes, [0, 2], '多选 A和C 仍然正常')
+eq(parseAnswer('ABCD', FOUR, 'multi_choice').kind, 'options', '多选听到 ABCD 仍是多个选项')
 
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)

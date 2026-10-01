@@ -9,6 +9,8 @@
  * 几个刻意的决定(都有护栏测试盯着,tests/asr.test.js):
  *  1) **录音器是模块级单例**:wx.getRecorderManager() 重复创建会串台、回调错乱;
  *     但**回调每次 startRecord 覆盖** —— 谁在录音,谁的 onDone 生效。
+ *     ⚠️ Task 22:单例也意味着"一次失败会传染给所有入口"（真机上语音答题与 AI 助手一起挂）。
+ *     所以每次开录前 / 失败后重试前都调 resetRecorder() 自愈,并丢掉它那次 stop 的迟到回调。
  *  2) **录音参数是硬契约**:腾讯云一句话识别上限 60s,16k 单声道识别率最好。
  *     把采样率改成 44100、声道改成 2 不会报错,只会"悄悄变差",所以钉进测试。
  *  3) **取消录音必须丢弃结果**:手指滑出按钮、来电话中断都走 stopRecord(true),
@@ -59,6 +61,10 @@ const MAX_LEN_DEFAULT = 300
 // 模块级单例:recorder 只创建一次;session 记录"当前这次录音"的回调与取消标记
 let recorder = null
 let session = null
+// ⚠️ Task 22:resetRecorder() 发出的那次 stop() 的回调是**迟到**的 —— 真机上往往要等下一轮
+//    录音都已经 start() 了它才到。用这个标记把它认出来丢掉,免得它冒充新一轮录音的结果
+//    (那会让用户"一按住就被告知没有录到声音")。
+let pendingResetStop = false
 
 /** 小程序内取 apiBase(与 services/api.js 同一套兜底规则);单测环境没有 getApp 就走 config。 */
 function apiBase() {
@@ -112,15 +118,26 @@ function ensureRecorder() {
   recorder = wx.getRecorderManager()
   // 只注册一次:每次都按 session 分发,避免历史上"上一个页面的回调还在响"
   recorder.onStart(() => {
+    // ⚠️ Task 22:平台按 stop → start 的顺序回调,所以 onStart 到了就说明上一次
+    //    resetRecorder 的迟到 onStop 不会再来 —— 解开标记,别让"自愈"吞掉这一轮自己的结果。
+    pendingResetStop = false
     if (session && session.handlers.onStart) session.handlers.onStart()
   })
   recorder.onStop((res) => {
+    // ⚠️ Task 22:resetRecorder() 那次 stop 的迟到回调**不属于当前这一轮**录音,直接丢掉。
+    //    只有"当前这一轮自己请求过 stop"才放行(否则会误伤停止录音拿到的结果)。
+    if (pendingResetStop && !(session && session.stopRequested)) {
+      pendingResetStop = false
+      return
+    }
+    pendingResetStop = false
     const s = session
     session = null                      // 先清,避免回调里又 startRecord 时被打断
     if (!s || s.discard) return         // 取消:结果丢弃,不上传
     if (s.handlers.onDone) s.handlers.onDone(res || {})
   })
   recorder.onError((err) => {
+    pendingResetStop = false            // 出错了就没有"迟到的 onStop"可言(见 resetRecorder)
     const s = session
     session = null
     // 原始 errMsg 是排查"真机上录不了音"的唯一线索(界面上只给人话),
@@ -142,8 +159,33 @@ function startRecord(hooks) {
 
 /** 结束录音。discard = true 表示取消(手指滑出/中断),结果丢弃、不上传。 */
 function stopRecord(discard) {
-  if (session && discard) session.discard = true
+  if (session) {
+    // ⚠️ Task 22:标记"这次 stop 是本轮自己请求的" —— onStop 用它把自己和
+    //    resetRecorder 的迟到回调区分开(见 ensureRecorder 里的 onStop)。
+    session.stopRequested = true
+    if (discard) session.discard = true
+  }
   if (recorder) recorder.stop()
+}
+
+/**
+ * ⚠️ Task 22(真机 2026-10-01 20:26,用户):语音答题与 AI 助手**同时**弹「录音失败,请重试」。
+ *   两条路用的是**同一个** `wx.getRecorderManager()` 单例:一次失败 / 被系统打断(来电话、
+ *   其它 App/语音输入法占用麦克风)会留下"仍在录"的状态,之后每次 `start()` 都
+ *   `operateRecorder:fail` —— 表现就是"按住了,但它说录音失败"。
+ *   所以自愈必须做在 asr 这一层:**每次开录前**、**失败后重试前**各调一次,把单例解开。
+ *   即使没在录音也安全(可重复调用 —— 反正下一次开录前都会调)。
+ */
+function resetRecorder() {
+  try {
+    const r = ensureRecorder()
+    // 这次 stop 的回调(若有)属于**上一段**录音:标记它,别让它冒充新一轮的结果
+    pendingResetStop = true
+    if (r && r.stop) r.stop()
+  } catch (e) {
+    // 拿不到录音器(单测/极老基础库):没有 stop 就没有迟到回调,标记也别设
+  }
+  session = null                        // 清掉"在录"标志(isRecording() 随之变 false)
 }
 
 /** 是否正在录音(页面用来决定按钮态;不看 session 是因为 stop 之后回调还没到)。 */
@@ -241,6 +283,7 @@ module.exports = {
   recordErrorText,
   startRecord,
   stopRecord,
+  resetRecorder,
   isRecording,
   ensureRecordAuth,
   transcribe,

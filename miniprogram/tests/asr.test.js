@@ -301,6 +301,43 @@ console.log('D. recordErrorText —— 录音器本身报错时给用户看什�
     else bad('上传的 format 没有跟着后缀走: ' + JSON.stringify(call.formData))
   }
 
+  console.log('J. Task 22 录音器自愈:resetRecorder(单例"卡住"要能自己解开)')
+  {
+    // 现场(2026-10-01 20:26,用户):语音答题与 AI 助手**同时**弹「录音失败,请重试」——
+    //   两条路用的是同一个 wx.getRecorderManager() 单例:一次失败/被系统打断会留下
+    //   "仍在录"的状态,之后每次 start() 都 operateRecorder:fail(手机麦克风被别的会话占用
+    //   也是同一表现)。所以自愈必须做在 asr 这一层,而不是某一个页面里。
+    const stub = makeWxStub()
+    const asr = freshAsr(stub)
+    const stopBefore = stub.recorder.stopCalls
+    asr.resetRecorder()
+    if (stub.recorder.stopCalls > stopBefore) ok('resetRecorder 会 stop 一次(清掉卡住的单例状态)')
+    else bad('resetRecorder 没有调 stop():卡住的录音器清不掉')
+    if (asr.isRecording() === false) ok('resetRecorder 之后 isRecording() = false(在录标志清掉)')
+    else bad('resetRecorder 没有清掉"在录"标志')
+
+    // 它会在"每次开录前"被调用 —— 没在录的时候也必须安全、可重复
+    let threw = null
+    try { asr.resetRecorder(); asr.resetRecorder() } catch (e) { threw = e }
+    if (!threw) ok('resetRecorder 可以安全重复调用(没在录也不抛错)')
+    else bad('重复调用 resetRecorder 抛错: ' + (threw && threw.message))
+
+    // ⚠️ reset 里那次 stop() 的 onStop 是**迟到**的:它属于上一段(卡住的)录音,
+    //    绝不能冒充下一轮录音的结果 —— 否则用户一按住就被告知"没有录到声音"。
+    const stub2 = makeWxStub()
+    const asr2 = freshAsr(stub2)
+    let done = null
+    asr2.resetRecorder()                                     // 迟到的 onStop 由此产生
+    asr2.startRecord({ onDone: (info) => { done = info } })  // 紧接着开始新一轮
+    stub2.recorder.cb.stop({ tempFilePath: 'wxfile://stale.mp3', duration: 100 })  // 迟到的那次
+    if (done === null) ok('resetRecorder 那次 stop 的迟到 onStop 不会冒充新一轮录音的结果')
+    else bad('迟到的 onStop 冒充了新一轮录音: ' + JSON.stringify(done))
+    stub2.recorder.cb.start()                                // 新一轮真的录起来了
+    stub2.recorder.cb.stop({ tempFilePath: 'wxfile://real.mp3', duration: 1600 })
+    if (done && done.tempFilePath === 'wxfile://real.mp3') ok('新一轮自己的 onStop 照常交付(自愈不吞真结果)')
+    else bad('新一轮的 onStop 被自愈逻辑吞掉了: ' + JSON.stringify(done))
+  }
+
   console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
   process.exit(failed ? 1 : 0)
 })()
