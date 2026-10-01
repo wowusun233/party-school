@@ -20,6 +20,8 @@ const INITIAL = {
 
 const WINDOW_MS = 5000      // 固定作答窗
 const FIX_MS = 3000         // 3 秒纠错窗
+// 播完音到真正开录之间的缓冲 —— 真机上刚播完就抢音频通道会 operateRecorder:fail
+const RECORD_ARM_MS = 250
 
 function st(s, over) { return Object.assign({}, s, over) }
 
@@ -152,4 +154,4 @@ function handleCommand(s, event) {
   }
 }
 
-module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS }
+module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS }

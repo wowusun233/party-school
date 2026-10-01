@@ -19,12 +19,10 @@
 const tts = require('../utils/tts')
 const asr = require('../utils/asr')
 const { parseAnswer } = require('../utils/voice-answer')
-const { reduce, WINDOW_MS, FIX_MS } = require('../utils/voice-quiz-core')
+const { reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS } = require('../utils/voice-quiz-core')
 
 const IDLE_TICK_MS = 20000  // waiting 20 秒提醒一次
 const SHOW_STEM_KEY = 'voiceQuizShowStem'
-// ⚠️ Task 9:播完音到真正开录之间的缓冲 —— 真机上刚播完就抢音频通道会 operateRecorder:fail
-const RECORD_ARM_MS = 250
 
 module.exports = Behavior({
   data: {
@@ -261,14 +259,4 @@ module.exports = Behavior({
     voiceQtype() { return 'single_choice' },
     voiceMode2() { return 'practice' },
   },
-})
-
-// ⚠️ Task 9:导出对象**就是** Behavior 定义本身(顶层字段必须全是框架认的,见 definitions.test.js 的 A 段),
-//    所以把缓冲时长挂在函数对象自带的 __proto__ 上(`Behavior.__proto__ === Function.prototype`)——
-//    既让测试能钉住 250 这个契约值,又不给定义加任何顶层字段(`Object.keys` 仍为空)。
-Object.defineProperty(module.exports, 'RECORD_ARM_MS', {
-  value: RECORD_ARM_MS,
-  enumerable: false,
-  writable: false,
-  configurable: true,
 })

@@ -9,7 +9,7 @@ global.wx = global.wx || {
 global.Behavior = global.Behavior || ((def) => def)
 
 const path = require('path')
-const { reduce, INITIAL } = require('../utils/voice-quiz-core')
+const { reduce, INITIAL, RECORD_ARM_MS } = require('../utils/voice-quiz-core')
 
 let passed = 0, failed = 0
 function ok(m) { passed++; console.log('  ok   ' + m) }
@@ -608,14 +608,15 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     is(host.data.voicePhase, 'listening', 'readEnd 后停在 listening(录音窗阶段)')
 
     // ⚠️ 硬要求③:授权后不立刻开录,先留 RECORD_ARM_MS 缓冲(真机上刚播完音抢音频通道
-    //    容易 operateRecorder:fail)。这里按契约钉住 250 这个值,再证明"那一刻真的还没开录"。
-    is(def.RECORD_ARM_MS, 250, 'RECORD_ARM_MS = 250(给扬声器让出音频通道)')
+    //    容易 operateRecorder:fail)。契约值就在 utils/voice-quiz-core.js,和 WINDOW_MS/FIX_MS 放一起 ——
+    //    别再挂到 Behavior 导出对象上(顶层字段只许框架认得的那几个,见 definitions.test.js A 段)。
+    is(RECORD_ARM_MS, 250, 'RECORD_ARM_MS = 250(给扬声器让出音频通道)')
     auth && auth.onGranted()
     if (started === 0) ok('授权通过后不当场开录:先等 RECORD_ARM_MS 缓冲')
     else bad('授权一通过就抢着开录了(没有缓冲)')
-    const waitMs = (typeof def.RECORD_ARM_MS === 'number' ? def.RECORD_ARM_MS : 250) + 50
+    const waitMs = (typeof RECORD_ARM_MS === 'number' ? RECORD_ARM_MS : 250) + 50
     await new Promise((r) => setTimeout(r, waitMs))
-    if (started === 1) ok('缓冲结束(>' + def.RECORD_ARM_MS + 'ms)才真的开录')
+    if (started === 1) ok('缓冲结束(>' + RECORD_ARM_MS + 'ms)才真的开录')
     else bad('缓冲之后仍然没开录音: started=' + started)
 
     // ⚠️ 硬要求②:startRecord 必须带 onError —— asr.js:129 只在回调存在时才转发,
