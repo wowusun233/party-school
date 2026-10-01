@@ -1,0 +1,90 @@
+/**
+ * 语音答案解析(纯函数,零依赖,可单测)。
+ * 输入:「B」「我选第二个」「A和C」「去掉C」「下一题」……
+ * 输出:{ kind, indexes, command }
+ *   kind: option(单选一个) / options(多选多个) / remove(从已选里减) / command(指令) / unknown
+ *   ⚠️ 指令优先于选项:否则「下一题」里的字可能被当成选项。
+ */
+
+const CN_NUM = { 一: 0, 二: 1, 两: 1, 三: 2, 四: 3, 五: 4, 六: 5 }
+
+const COMMANDS = [
+  ['next', ['下一题', '下一个', '下一项', '跳过', '不会', '不知道']],
+  ['repeat', ['再说一遍', '再念一遍', '再说一次', '重念', '重复', '没听清']],
+  ['quit', ['退出', '结束', '不答了', '不做了', '停了']],
+  ['reveal', ['查看对错', '对答案', '看答案', '看对错']],
+  ['retry', ['重答', '重做', '再来一次', '再答一次']],
+  ['confirm', ['确认', '对了', '好了', '就这样', '没问题']],
+  ['redo', ['重选', '清空', '重新选', '都去掉']],
+]
+
+function normalize(text) {
+  return String(text == null ? '' : text)
+    .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\s,，。、！？!?.；;：:'"“”‘’（）()【】\[\]]/g, '')
+    .toLowerCase()
+}
+
+/** 从一段文字里抽出选项下标:字母 a-d / 数字 1-4 / 中文一二三四 / 序数词「第二个」 */
+function pickIndexes(s) {
+  const out = []
+  const re = /(第)?([a-d]|[1-4]|[一二两三四])/g
+  let m
+  while ((m = re.exec(s)) !== null) {
+    const t = m[2]
+    let idx = -1
+    if (/[a-d]/.test(t)) idx = t.charCodeAt(0) - 97
+    else if (/[1-4]/.test(t)) idx = Number(t) - 1
+    else idx = CN_NUM[t]
+    if (idx >= 0 && out.indexOf(idx) === -1) out.push(idx)
+  }
+  return out.sort((a, b) => a - b)
+}
+
+/** 判断题:按选项文案匹配(「正确/错误」),不写死下标 */
+function pickTrueFalse(s, options) {
+  const texts = (options || []).map((o) => normalize(o && o.text))
+  const find = (kw) => texts.findIndex((t) => t.indexOf(kw) >= 0)
+  if (/^(对|正确|是的|是|√|✓)$/.test(s)) {
+    const i = find('正确')
+    if (i >= 0) return [i]
+  }
+  if (/^(错|错误|不对|×|✗)$/.test(s)) {
+    const i = find('错误')
+    if (i >= 0) return [i]
+  }
+  return null
+}
+
+function parseAnswer(text, options) {
+  const s = normalize(text)
+  if (!s) return { kind: 'unknown', indexes: [], command: null }
+
+  // 1) 指令优先(去掉 X 这种带参数的除外)
+  for (const [command, words] of COMMANDS) {
+    for (const w of words) {
+      if (s === w || s.indexOf(w) >= 0) return { kind: 'command', indexes: [], command }
+    }
+  }
+
+  // 2) 「去掉 C / 取消第二个」
+  const removeRe = /(去掉|取消|不要|删掉)(.+)/
+  const rm = s.match(removeRe)
+  if (rm) {
+    const idx = pickIndexes(rm[2])
+    if (idx.length) return { kind: 'remove', indexes: idx, command: null }
+  }
+
+  // 3) 判断题
+  const tf = pickTrueFalse(s, options)
+  if (tf) return { kind: 'option', indexes: tf, command: null }
+
+  // 4) 选项(多选就是多个)
+  const idx = pickIndexes(s)
+  if (idx.length === 1) return { kind: 'option', indexes: idx, command: null }
+  if (idx.length > 1) return { kind: 'options', indexes: idx, command: null }
+
+  return { kind: 'unknown', indexes: [], command: null }
+}
+
+module.exports = { parseAnswer, normalize }
