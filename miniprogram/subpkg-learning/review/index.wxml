@@ -30,6 +30,13 @@
       <text class="vt-main">{{reviewMainText}}</text>
       <text class="vt-sub">{{reviewSubText}}</text>
     </view>
+    <!-- Task 11:「跳过」入口必须在**念卡片正文**时也能看见。
+         原来带「下一项」胶囊的语音行在微测验弹层内(本文件下方 quiz-mask 里),念卡片时不在屏幕上,
+         开场白却写着「说『下一项』可以跳过」= 说了做不到。这两个胶囊挂在常驻入口行上,
+         只在 `reviewVoiceMode && voiceCardReading`(正在取/念卡片正文)时露出。
+         ⚠️ 必须 catchtap:整行是 bindtap="onToggleReviewVoice",冒泡上去会把语音复习整个退出 -->
+    <text class="voice-pill" wx:if="{{reviewVoiceMode && voiceCardReading}}" catchtap="onReviewOpenSource">去读原文</text>
+    <text class="voice-pill" wx:if="{{reviewVoiceMode && voiceCardReading}}" catchtap="onReviewSkipCard">下一项</text>
     <text class="voice-pill" wx:if="{{reviewVoiceMode}}" catchtap="onToggleReviewVoice">退出</text>
   </view>
 

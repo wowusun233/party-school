@@ -33,7 +33,9 @@ eq(withSrc[0].source_id, 42, 'source_id 透传')
 eq(withSrc[0].text, '中华人民共和国宪法修正案', '没有摘要时朗读稿只有标题(不能出现多余的句号)')
 
 console.log('C. 卡片:念标题没用,要能取到正文')
-eq(cardIntroText('中华人民共和国宪法修正案'), '要点卡片：中华人民共和国宪法修正案。下面读正文，说「下一项」可以跳过。', '开场白点题')
+// ⚠️ Task 11:念卡片正文期间**没有录音窗** —— 开场白再写「说『下一项』可以跳过」就是说了做不到。
+//    跳过入口改成屏幕上常驻的那条入口行(`review/index.wxml` 的 voice-review-entry)上的胶囊。
+eq(cardIntroText('中华人民共和国宪法修正案'), '要点卡片：中华人民共和国宪法修正案。正在朗读正文，想跳过就点屏幕上的「下一项」。', '开场白不再承诺语音可跳过')
 eq(pickBodyText({ body_text: '<p>第一条　中华人民共和国是工人阶级领导的、以工农联盟为基础的人民民主专政的社会主义国家。</p>' }),
   '第一条　中华人民共和国是工人阶级领导的、以工农联盟为基础的人民民主专政的社会主义国家。', '取 body_text 并去标签')
 eq(pickBodyText({ body: '正文在 body 字段' }), '正文在 body 字段', '退回 body 字段')
@@ -41,7 +43,7 @@ eq(pickBodyText({}), '', '没有正文时返回空串(调用方据此跳过,而�
 eq(pickBodyText({ content: '<div>正文在 content 字段</div>' }), '正文在 content 字段', '退回 content 字段(与 content-detail 同一口径)')
 eq(pickBodyText({ body_text: '甲&nbsp;乙' }), '甲 乙', '&nbsp; 变普通空格')
 eq(pickBodyText(null), '', 'content 为空也不炸')
-eq(cardIntroText(''), '要点卡片：。下面读正文，说「下一项」可以跳过。', '没有标题也不炸(不产生 undefined)')
+eq(cardIntroText(''), '要点卡片：。正在朗读正文，想跳过就点屏幕上的「下一项」。', '没有标题也不炸(不产生 undefined)')
 
 console.log('B. 完成总结')
 eq(summarize({ total: 6, right: 4, wrong: 2, mastered: 1 }),

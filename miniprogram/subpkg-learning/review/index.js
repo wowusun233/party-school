@@ -3,6 +3,10 @@ const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
 const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../../utils/voice-review')
+// ⚠️ Task 11:voiceTeardown 是 behavior 的方法，页面要覆写(清 voiceCardReading)就得能转调它本身。
+//    这里保持**字面量** require —— tests/definitions.test.js 正是靠扫 `require('...behaviors/...')`
+//    才把 behaviors/voice-quiz.js 纳入「顶层字段白名单」检查(Task 4 记录里的"绕测"是反面教材)。
+const voiceQuiz = require('../../behaviors/voice-quiz')
 
 const GROUP_LABEL = { overdue: '已逾期', today: '今天到期', upcoming: '未来 3 天' }
 const GROUP_ORDER = ['overdue', 'today', 'upcoming']
@@ -36,10 +40,10 @@ function markOptions(options, selectedKeys, correctAnswer, questionType, showRig
 }
 
 Page({
-  // 本页是 Page(不是 Component)，按项目既有惯例用字面量 require 挂 behavior：
+  // 本页是 Page(不是 Component)，按项目既有惯例挂 behavior：
   //   care-mode      —— 只给 careMode / careRootClass 绑一个初始值(applyCare 仍由 onShow 显式调);
   //   voice-quiz     —— 直接导出 Behavior 本身(纯逻辑在 utils/voice-quiz-core.js)。
-  behaviors: [require('../../behaviors/care-mode'), require('../../behaviors/voice-quiz')],
+  behaviors: [require('../../behaviors/care-mode'), voiceQuiz],
 
   onShow() {
     careModeUtil.applyCare(this)
@@ -71,6 +75,7 @@ Page({
     // ── 语音复习(队列流水线)：入口行 + 队列游标 + 状态文案 ──────────────
     reviewVoiceMode: false,   // 语音复习进行中
     reviewPaused: false,      // 暂停过(从文章返回 / 手动退出)—— 入口行显示「继续…」
+    voiceCardReading: false,  // Task 11:正在取/念卡片正文(入口行据此露出「去读原文 / 下一项」)
     reviewIndex: 0,           // 当前项(暂停续播靠它，不丢进度)
     reviewScript: [],         // buildQueueScript 的产物
     reviewMainText: '开始语音复习',
@@ -333,7 +338,10 @@ Page({
       voicePhase: 'reading',
       voiceHint: '读完自动开始听 5 秒',
       voicePick: [],
-      voiceRetryCount: 0
+      voiceRetryCount: 0,
+      // Task 11:每次开始/续播都从"没在念卡片正文"起 —— 免得上一轮留下的 true 让
+      // 「去读原文 / 下一项」胶囊挂在微测验上(reviewReadCard 进入时才置 true)。
+      voiceCardReading: false
     })
     this.syncReviewRow()
     this.reviewPlayCurrent()
@@ -343,8 +351,20 @@ Page({
   pauseReviewVoice() {
     if (!this.data.reviewVoiceMode) return
     this.voiceTeardown()
-    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true })
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true, voiceCardReading: false })
     this.syncReviewRow()
+  },
+
+  /**
+   * 覆写 behavior 的收尾：停播放 / 丢录音 / 关屏幕常亮**照旧**，额外把
+   * 「正在念卡片正文」标记清掉(Task 11:胶囊是 `reviewVoiceMode && voiceCardReading`，
+   * 标记不清就会挂到下一项/下一轮上)。
+   * ⚠️ Page 的 methods 覆盖 behavior 的同名方法、没有 super，所以只能转调它自己的实现
+   * (顶层 `voiceQuiz` 拿到的就是 Behavior 定义对象，方法在 `.methods` 里)。
+   */
+  voiceTeardown(alsoSetData = true) {
+    voiceQuiz.methods.voiceTeardown.call(this, alsoSetData)
+    this.setData({ voiceCardReading: false })
   },
 
   /** 读当前项：卡片 = 取正文分块朗读(见 reviewReadCard)；微测验 = 题干 + 选项(读完进 5 秒录音窗) */
@@ -395,7 +415,8 @@ Page({
     // 否则会把上一项的正文插播到当前项上(同 Task 6「翻页后念的是翻页前那一题」的坑)。
     this._cardSeq = (this._cardSeq || 0) + 1
     const seq = this._cardSeq
-    this.setData({ voiceHint: '正在取正文…' })
+    // Task 11:取正文期间就置上 —— 用户此刻最想跳过(网络慢的时候尤其)
+    this.setData({ voiceHint: '正在取正文…', voiceCardReading: true })
     this.syncReviewRow()
     let text = ''
     try {
@@ -448,6 +469,8 @@ Page({
 
   /** 队列往前走一项：微测验先交卷(把**最终**选择交上去、念一句对错)，再往下走 */
   reviewGoNext() {
+    // Task 11:离开这一项 = 不再念它的正文(有正文念完 / 没正文 / 取正文失败三条分支都汇到这里)
+    this.setData({ voiceCardReading: false })
     const item = this.reviewItem()
     if (item && item.type === 'quiz' && !this._quizSubmitted) { this.submitCurrentQuiz(); return }
     this.reviewMoveOn()
@@ -524,6 +547,28 @@ Page({
     tts.stopAll()
     this.setData({ voicePhase: 'reading', voicePick: [] })
     this.reviewGoNext()
+  },
+
+  /**
+   * Task 11:念卡片正文期间(入口行上的胶囊)的「下一项」。
+   * ⚠️ 念正文时没有录音窗(说「下一项」没人听),这里就是屏幕上唯一的跳过入口 ——
+   *    原来它只存在于微测验弹层里,念卡片时根本不可见(开场白却承诺"语音可以跳过")。
+   */
+  onReviewSkipCard() {
+    if (!this.data.reviewVoiceMode) return
+    // 正文是几分钟的长音频：先掐掉再走，否则旧声音会念到下一项头上
+    // (同 runActions 里 'next' 的处理)。
+    tts.stopAll()
+    this.setData({ voiceCardReading: false })
+    this.reviewGoNext()
+  },
+
+  /** Task 11:念卡片正文期间的「去读原文」：同一个动作、同一套收尾(见 voiceOpenSource) */
+  onReviewOpenSource() {
+    if (!this.data.reviewVoiceMode) return
+    tts.stopAll()
+    this.setData({ voiceCardReading: false })
+    this.voiceOpenSource()
   },
 
   /**
