@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "设置",
+  "navigationBarBackgroundColor": "#C41E2B",
+  "navigationBarTextStyle": "white",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  }
+}

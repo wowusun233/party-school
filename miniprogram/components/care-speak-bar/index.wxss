@@ -1,0 +1,56 @@
+/* 悬浮胶囊。关怀模式下没有 tabBar,所以永远贴底。
+   左右 12px 与 care-mode.wxss 的 .care.has-speak-bar 占位值对齐。
+   底边距 = 4px + 安全区:基本贴在 Home Indicator 上沿(移动关怀版也是这个位置)。
+   ⚠️ 别去掉 env(safe-area-inset-bottom) —— 去掉后胶囊会压进系统上滑手势区,老人上滑返回时容易误触。
+   (演进:26px → 10px → 4px,前两次挪动幅度太小,真机上几乎看不出差别。) */
+.speak-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 4px;
+  bottom: calc(4px + env(safe-area-inset-bottom));
+  z-index: 20;
+  height: 56px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #FFFDF5;
+  border: 1px solid #B08D57;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(120, 95, 50, 0.20);
+  font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
+}
+
+.speak-bar-hover { opacity: 0.85; }
+
+/* 播放中:整条转红底。图标用 stop.png(本身就是白字形),不需要额外 filter */
+.speak-bar.playing {
+  background: #A32A29;
+  border-color: #A32A29;
+}
+
+.speak-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+}
+
+.speak-text {
+  font-size: 20px;
+  letter-spacing: 2px;
+  color: #A32A29;
+}
+
+.speak-bar.playing .speak-text { color: #FFFDF5; }
+
+/* 只占右半边:左边让给「AI助手」(仅关怀版首页底部)。
+   左边从 50%+5px 起、右边留 12px → 宽度自然是 50%-17px，中间 10px 间隙。
+   ⚠️ 这一条只是"语义上的声明"，**真正生效的是 wxml 里的内联 style**
+      （`style="{{compact ? 'left: calc(50% + 5px);' : ''}}"`）。
+      原因：改 class 依赖 wxss 重新编译，实测在开发者工具里出现过"组件 wxss 没热更新、
+      胶囊仍是满宽把 AI 按钮盖住"。内联 style 优先级最高、且随 wxml 走，不会被缓存掉。
+      两处都留着（这一条给阅读代码的人看意图）。 */
+.speak-bar.compact { left: calc(50% + 5px); right: 12px; }
+

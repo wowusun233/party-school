@@ -1,0 +1,145 @@
+.container {
+  padding: 20rpx;
+  min-height: 100vh;
+  background: #F6F1DE;
+}
+
+/* Stats */
+.stats-card {
+  display: flex;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 30rpx 20rpx;
+  margin-bottom: 20rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+}
+
+.stat-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.stat-num {
+  font-size: 44rpx;
+  font-weight: 700;
+  color: #24211C;
+}
+
+.stat-num.passed {
+  color: #3F7A4F;
+}
+
+.stat-label {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-top: 6rpx;
+}
+
+.stat-divider {
+  width: 1rpx;
+  background: #EDE6CE;
+}
+
+/* Results List */
+.result-card {
+  margin-bottom: 16rpx;
+  padding: 24rpx;
+}
+
+.result-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.result-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #24211C;
+  flex: 1;
+}
+
+.result-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-top: 1rpx solid #F6F1DE;
+  border-bottom: 1rpx solid #F6F1DE;
+  margin-bottom: 12rpx;
+}
+
+.result-score-wrap {
+  display: flex;
+  align-items: baseline;
+}
+
+.result-score {
+  font-size: 42rpx;
+  font-weight: 700;
+}
+
+.result-score.passed {
+  color: #3F7A4F;
+}
+
+.result-score.failed {
+  color: #D94234;
+}
+
+.result-max {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-left: 4rpx;
+}
+
+/* 通过/未通过标签统一走 app.wxss 的 .tag 体系 */
+
+.result-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.result-time {
+  font-size: 26rpx;
+  color: #9A948A;
+}
+
+.result-arrow {
+  font-size: 26rpx;
+  color: #D94234;
+}
+
+/* Empty */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 160rpx 0;
+}
+
+.empty-icon {
+  font-size: 80rpx;
+  margin-bottom: 20rpx;
+}
+
+.empty-text {
+  font-size: 32rpx;
+  color: #9A948A;
+  margin-bottom: 10rpx;
+}
+
+.empty-hint {
+  font-size: 26rpx;
+  color: #CFC8B8;
+}
+
+.loading-wrap {
+  text-align: center;
+  padding: 100rpx;
+  color: #9A948A;
+}

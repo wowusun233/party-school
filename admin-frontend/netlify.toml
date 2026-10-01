@@ -1,0 +1,18 @@
+[build]
+  command = "vite build"
+  publish = "dist"
+
+# ⚠️ 顺序重要:API 反代必须写在 SPA 回退之前,否则会被 /* 规则截胡
+
+# API 反向代理:浏览器请求 /api/* 时由 Netlify 转发到后端隧道
+[[redirects]]
+  from = "/api/*"
+  to = "https://aware-pharmacology-turn-motion.trycloudflare.com/api/:splat"
+  status = 200
+  force = true
+
+# SPA 前端路由回退(放最后)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

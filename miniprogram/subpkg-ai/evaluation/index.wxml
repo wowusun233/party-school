@@ -1,0 +1,125 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="AI评估报告" />
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载评估报告...</text>
+  </view>
+
+  <view class="error-state" wx:elif="{{error}}">
+    <text class="error-icon">!</text>
+    <text class="error-text">{{error}}</text>
+    <button class="retry-btn" bindtap="loadLatestEvaluation">重新加载</button>
+  </view>
+
+  <block wx:elif="{{evaluation}}">
+    <!-- ═══════════ 关怀模式:超大分数 + 等级 + 雷达图 + 一行一条建议 ═══════════
+         不放「听评估报告」按钮 —— 底部胶囊已承担朗读,避免重复入口。 -->
+    <block wx:if="{{careMode}}">
+      <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}" style="text-align: center;">
+        <view class="big-label">综合评估</view>
+        <view class="big-num">{{totalScore}}<text class="big-unit">分</text></view>
+        <view class="care-level">{{scoreLevel}}</view>
+      </view>
+
+      <view class="big-card {{speakIndex === 1 ? 'speaking' : ''}}" wx:if="{{dimensions.length > 0}}">
+        <view class="big-label">六维能力</view>
+        <canvas type="2d" class="care-radar" id="radarChart"></canvas>
+      </view>
+
+      <view class="big-card {{speakIndex === 2 ? 'speaking' : ''}}" wx:if="{{suggestions.length > 0}}">
+        <view class="big-label">改进建议</view>
+        <view class="care-sug" wx:for="{{suggestions}}" wx:key="index">{{item.title || item.content || item}}</view>
+      </view>
+    </block>
+
+    <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+    <block wx:else>
+    <!-- Hero Score Card -->
+    <view class="hero-card">
+      <view class="hero-bg"></view>
+      <view class="hero-content">
+        <view class="hero-score-ring">
+          <view class="ring-bg">
+            <text class="ring-score">{{totalScore}}</text>
+            <text class="ring-unit">分</text>
+          </view>
+          <view class="ring-arc" style="background: conic-gradient({{scoreColor}} 0deg {{totalScore * 3.6}}deg, #EDE6CE {{totalScore * 3.6}}deg 360deg)"></view>
+        </view>
+        <text class="hero-level">{{scoreLevel}}</text>
+        <text class="hero-date" wx:if="{{evaluation.evaluation_date || evaluation.created_at}}">{{evaluation.evaluation_date || evaluation.created_at}}</text>
+      </view>
+    </view>
+
+    <!-- Radar Chart -->
+    <view class="card radar-card" wx:if="{{dimensions.length > 0}}">
+      <view class="card-header">
+        <text class="card-title">多维能力雷达图</text>
+      </view>
+      <view class="radar-wrap">
+        <canvas type="2d" class="radar-canvas" id="radarChart"></canvas>
+      </view>
+      <view class="eval-basis">
+        <text class="basis-title">评估依据</text>
+        <text class="basis-text">基于近90天学习数据：学习频率、任务完成率、练习得分、正式考试成绩、学习持续性等多维度综合分析</text>
+      </view>
+    </view>
+
+    <!-- Dimension Scores -->
+    <view class="card dim-card" wx:if="{{dimensions.length > 0}}">
+      <view class="card-header">
+        <text class="card-title">维度详情</text>
+      </view>
+      <view class="dim-item" wx:for="{{dimensions}}" wx:key="name">
+        <view class="dim-top">
+          <text class="dim-label">{{item.name}}</text>
+          <text class="dim-pct" style="color: {{item.color}}">{{item.percent}}%</text>
+        </view>
+        <view class="dim-track">
+          <view class="dim-fill" style="width: {{item.percent}}%; background: {{item.color}}"></view>
+        </view>
+      </view>
+    </view>
+
+    <!-- Comments -->
+    <view class="card comment-card" wx:if="{{comments.length > 0}}">
+      <view class="card-header">
+        <text class="card-title">综合评语</text>
+      </view>
+      <view class="comment-box" wx:for="{{comments}}" wx:key="index" wx:for-item="c">
+        <text class="comment-text">{{c}}</text>
+      </view>
+    </view>
+
+    <!-- Suggestions -->
+    <view class="card suggest-card" wx:if="{{suggestions.length > 0}}">
+      <view class="card-header">
+        <text class="card-title">改进建议</text>
+      </view>
+      <view class="suggest-item" wx:for="{{suggestions}}" wx:key="index">
+        <view class="suggest-num">{{index + 1}}</view>
+        <text class="suggest-text">{{item.title || item.content || item}}</text>
+      </view>
+    </view>
+
+    <!-- Actions -->
+    <view class="btns" wx:if="{{!isHistoryView}}">
+      <button class="btn-primary" bindtap="onGenerateReport">生成新报告</button>
+      <button class="btn-outline" bindtap="onViewHistory">查看历史报告</button>
+    </view>
+    <view class="btns" wx:else>
+      <button class="btn-outline" bindtap="onViewHistory">返回历史列表</button>
+      <button class="btn-danger" bindtap="onDeleteReport">删除这份报告</button>
+    </view>
+    </block>
+  </block>
+
+  <view class="empty-state" wx:elif="{{!loading && !error && !evaluation}}">
+    <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+    <text class="empty-title">暂无评估报告</text>
+    <text class="empty-desc">完成学习任务和考试后，AI将为您生成综合素质评估报告</text>
+    <button class="btn-primary" bindtap="onGenerateReport">生成我的报告</button>
+  </view>
+
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+  <care-ai-sheet />
+</view>

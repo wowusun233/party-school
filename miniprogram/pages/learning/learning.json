@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "学习中心",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "ai-float": "/components/ai-float/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  },
+  "enablePullDownRefresh": true
+}

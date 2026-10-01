@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "评估历史",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  },
+  "enablePullDownRefresh": true
+}

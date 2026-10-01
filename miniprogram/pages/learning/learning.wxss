@@ -1,0 +1,381 @@
+/* ── 今日复习入口（艾宾浩斯间隔复习）────────────── */
+.review-entry {
+  display: flex;
+  align-items: center;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-left: 4rpx solid #D94234;
+  border-radius: 8rpx;
+  padding: 24rpx 26rpx;
+  margin-bottom: 20rpx;
+}
+
+.review-entry-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-entry-title {
+  font-size: 30rpx;
+  color: #24211C;
+  letter-spacing: 2rpx;
+}
+
+.review-entry-sub {
+  font-size: 24rpx;
+  color: #9A948A;
+  margin-top: 6rpx;
+}
+
+.review-entry-badge {
+  min-width: 40rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  text-align: center;
+  border-radius: 20rpx;
+  background: #D94234;
+  color: #FFFFFF;
+  font-size: 24rpx;
+  padding: 0 10rpx;
+  margin-left: 12rpx;
+}
+
+.review-entry-arrow {
+  font-size: 34rpx;
+  color: #CFC8B8;
+  margin-left: 12rpx;
+}
+
+.search-bar {
+  margin-bottom: 20rpx;
+}
+
+.search-input-wrap {
+  display: flex;
+  align-items: center;
+  background: #fff;
+  border-radius: 40rpx;
+  padding: 16rpx 24rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+}
+
+/* 放大镜用纯 CSS 画：项目里没有搜索图标资源，之前把「搜索」二字当图标用，
+   和 placeholder 连在一起就成了「搜索 搜索学习内容…」 */
+.search-icon {
+  position: relative;
+  width: 28rpx;
+  height: 28rpx;
+  border: 3rpx solid #9A948A;
+  border-radius: 50%;
+  margin-right: 16rpx;
+  flex-shrink: 0;
+}
+
+.search-icon::after {
+  content: '';
+  position: absolute;
+  right: -9rpx;
+  bottom: -5rpx;
+  width: 14rpx;
+  height: 3rpx;
+  border-radius: 2rpx;
+  background: #9A948A;
+  transform: rotate(45deg);
+}
+
+.search-input {
+  flex: 1;
+  font-size: 30rpx;
+  color: #24211C;
+}
+
+/* Tab Bar */
+.tab-bar {
+  display: flex;
+  background: #fff;
+  border-radius: 12rpx;
+  margin-bottom: 20rpx;
+  padding: 6rpx;
+}
+
+.tab-item {
+  flex: 1;
+  text-align: center;
+  padding: 16rpx 0;
+  font-size: 30rpx;
+  color: #6B665C;
+  border-radius: 10rpx;
+  transition: all 0.3s;
+}
+
+.tab-item.active {
+  background: #D94234;
+  color: #fff;
+  font-weight: 500;
+}
+
+/* ============ Task Cards ============ */
+.task-card {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 20rpx;
+  border-radius: 16rpx;
+  box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.05);
+  margin-bottom: 20rpx;
+  border-left: 6rpx solid #D94234;
+}
+.task-card.optional-card {
+  border-left-color: #3E6B8C;
+}
+
+.task-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Header row */
+.task-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 8rpx;
+}
+
+.task-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #24211C;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 12rpx;
+}
+
+.task-badges {
+  display: flex;
+  align-items: center; /* 不用默认的 stretch：否则同排标签会被拉到最高那个的高度，文字看起来就没居中 */
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+/* 必修/选修、已完成统一走 app.wxss 的 .tag 体系，页面不再自定义尺寸 */
+
+/* Description */
+.task-desc {
+  font-size: 26rpx;
+  color: #857F74;
+  margin-bottom: 10rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.5;
+}
+
+/* Meta row: org + dates */
+.task-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14rpx;
+}
+
+.task-meta-left {
+  display: flex;
+  align-items: center;
+}
+
+.task-org-icon {
+  font-size: 24rpx;
+  margin-right: 6rpx;
+}
+
+.task-org {
+  font-size: 26rpx;
+  color: #857F74;
+}
+
+.task-dates {
+  font-size: 24rpx;
+  color: #BDB6A7;
+}
+
+/* Progress section */
+.task-progress-section {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10rpx;
+}
+
+.progress-bar-wrap {
+  width: 100%;
+  height: 8rpx;
+  background: #EDE6CE;
+  border-radius: 0;
+  overflow: hidden;
+  margin-bottom: 8rpx;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #E18D8A 0%, #D73829 100%);
+  border-radius: 0;
+  transition: width 0.4s ease;
+}
+
+.progress-bar-fill.done {
+  background: #3F7A4F;
+}
+
+.progress-info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.progress-label {
+  font-size: 24rpx;
+  color: #9A948A;
+}
+
+.progress-pct {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #D94234;
+}
+
+/* Deadline */
+.task-deadline-row {
+  display: flex;
+  align-items: center;
+  padding-top: 10rpx;
+  border-top: 1rpx solid #EDE6CE;
+}
+
+.deadline-icon {
+  font-size: 24rpx;
+  margin-right: 6rpx;
+}
+
+.deadline-text {
+  font-size: 24rpx;
+  color: #D94234;
+}
+
+/* Arrow */
+.task-arrow-wrap {
+  display: flex;
+  align-items: center;
+  padding-right: 16rpx;
+  flex-shrink: 0;
+}
+
+.task-arrow-icon {
+  font-size: 44rpx;
+  color: #CFC8B8;
+  font-weight: 300;
+}
+
+/* ============ Content Cards (Public) ============ */
+.content-card {
+  display: flex;
+  align-items: flex-start;
+}
+
+.content-thumb {
+  width: 200rpx;
+  height: 140rpx;
+  border-radius: 12rpx;
+  margin-right: 20rpx;
+  flex-shrink: 0;
+  background: #EDE6CE;
+}
+
+.content-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.content-title {
+  font-size: 32rpx;
+  font-weight: 500;
+  color: #24211C;
+  margin-bottom: 8rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.content-desc {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-bottom: 12rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.content-meta {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+/* 只留布局：尺寸/配色统一走 app.wxss 的 .tag 体系 */
+.content-type-tag {margin-right: 12rpx; }
+
+.content-extra {
+  font-size: 24rpx;
+  color: #9A948A;
+  margin-right: 12rpx;
+}
+
+.content-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.content-status {
+  font-size: 24rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 6rpx;
+}
+
+.content-status.pending {
+  background: #F6E8C9;
+  color: #9A6111;
+}
+
+.content-status.in_progress {
+  background: #EAF0F4;
+  color: #3E6B8C;
+}
+
+.content-status.completed {
+  background: #EBF1EB;
+  color: #3F7A4F;
+}
+
+.content-deadline {
+  font-size: 24rpx;
+  color: #D94234;
+}
+
+/* ============ Empty State — uses global .empty-state from app.wxss ============ */
+
+/* ============ Loading ============ */
+.loading-more {
+  text-align: center;
+  padding: 30rpx;
+  color: #9A948A;
+  font-size: 28rpx;
+}

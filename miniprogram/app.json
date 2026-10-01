@@ -1,0 +1,84 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/learning/learning",
+    "pages/exams/exams",
+    "pages/profile/profile",
+    "pages/login/index",
+    "pages/settings/index"
+  ],
+  "subPackages": [
+    {
+      "root": "subpkg-learning",
+      "pages": [
+        "content-detail/index",
+        "search/index",
+        "task-detail/index",
+        "records/index",
+        "review/index"
+      ]
+    },
+    {
+      "root": "subpkg-exam",
+      "pages": [
+        "test-start/index",
+        "test-taking/index",
+        "test-result/index",
+        "results/index"
+      ]
+    },
+    {
+      "root": "subpkg-ai",
+      "pages": [
+        "recommendations/index",
+        "evaluation/index",
+        "evaluation-history/index",
+        "agent/index"
+      ]
+    }
+  ],
+  "window": {
+    "backgroundTextStyle": "light",
+    "navigationStyle": "custom",
+    "navigationBarTextStyle": "black",
+    "navigationBarBackgroundColor": "#C41E2B",
+    "navigationBarTitleText": "数智党校",
+    "backgroundColor": "#f5f5f5"
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#666666",
+    "selectedColor": "#C41E2B",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "images/tab/home.png",
+        "selectedIconPath": "images/tab/home-active.png"
+      },
+      {
+        "pagePath": "pages/learning/learning",
+        "text": "学习",
+        "iconPath": "images/tab/learning.png",
+        "selectedIconPath": "images/tab/learning-active.png"
+      },
+      {
+        "pagePath": "pages/exams/exams",
+        "text": "考试",
+        "iconPath": "images/tab/exam.png",
+        "selectedIconPath": "images/tab/exam-active.png"
+      },
+      {
+        "pagePath": "pages/profile/profile",
+        "text": "我的",
+        "iconPath": "images/tab/profile.png",
+        "selectedIconPath": "images/tab/profile-active.png"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
+}

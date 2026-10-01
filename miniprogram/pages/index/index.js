@@ -1,0 +1,414 @@
+const api = require('../../services/api')
+const userStore = require('../../stores/userStore')
+const { formatTime, formatDate } = require('../../utils/util')
+const config = require('../../config/index')
+const careModeUtil = require('../../utils/care-mode')
+const speak = require('../../utils/speak-text')
+const tts = require('../../utils/tts')
+
+function resolveUrl(path) {
+  if (!path || typeof path !== 'string') return ''
+  if (/^https?:\/\//i.test(path)) return path
+  if (/^\/uploads\//i.test(path)) {
+    const baseUrl = config.apiBase.replace(/\/api\/v1\/?$/, '')
+    return baseUrl + path
+  }
+  return ''
+}
+
+function cleanAvatarUrl(url) {
+  if (!url || typeof url !== 'string') return ''
+  if (url.startsWith('http') || url.startsWith('/uploads/')) return resolveUrl(url)
+  return ''
+}
+
+function formatTaskDate(dateStr) {
+  if (!dateStr) return ''
+  // Handle ISO / YYYY-MM-DD / YYYY-MM-DDTHH:mm:ss
+  const match = dateStr.match(/^(\d{4}-\d{2}-\d{2})/)
+  return match ? match[1] : dateStr
+}
+
+Page({
+  behaviors: [require('../../behaviors/care-mode')],
+  data: {
+    userInfo: null,
+    tasks: [],
+    recommendations: [],
+    stats: {
+      totalLearning: 0,
+      completedTests: 0,
+      avgScore: 0
+    },
+    loading: true,
+    greeting: '',
+    isLoggedIn: false,  // track login state independently from userInfo
+    // ── 关怀模式首页 ──
+    statusBarHeight: 20,   // 关怀版首页不渲染 nav-bar,渐变区自己撑状态栏高度
+    careUserName: '',
+    careReviewDue: 0,
+    careDateText: '',
+    speakText: '',
+    // ── 关怀设置弹窗 ──
+    settingsOpen: false,
+    settingSnapshot: null,          // 打开弹窗时的档位快照,「取消」时还原
+    fontLabels: careModeUtil.FONT_LABELS,
+    rateLabels: careModeUtil.RATE_LABELS,
+    careGrid: [
+      { key: 'score',    part: 4, icon: '/images/care/score.png',    text: '成绩' },
+      { key: 'record',   part: 5, icon: '/images/care/record.png',   text: '记录' },
+      { key: 'eval',     part: 6, icon: '/images/care/eval.png',     text: '评估' },
+      { key: 'me',       part: 7, icon: '/images/care/me.png',       text: '我的' },
+      { key: 'settings', part: 8, icon: '/images/care/settings.png', text: '关怀设置' },
+      { key: 'call',     part: 9, icon: '/images/care/call.png',     text: '呼叫', sos: true }
+    ],
+    // ── 按模块朗读(第三期) ──
+    // 朗读顺序 0 问候 → 1 学习 → 2 考试 → 3 复习 → 4..9 宫格(与 careGrid 的 part 对应)
+    speakParts: [],
+    speakIndex: -1
+  },
+
+  onLoad() {
+    const hour = new Date().getHours()
+    let greeting = '早上好'
+    if (hour >= 12 && hour < 18) greeting = '下午好'
+    else if (hour >= 18) greeting = '晚上好'
+    const token = wx.getStorageSync('accessToken')
+    // 关怀版首页不渲染 nav-bar,红色渐变区自己撑状态栏高度
+    let statusBarHeight = 20
+    try {
+      statusBarHeight = wx.getWindowInfo().statusBarHeight || 20
+    } catch (e) {
+      // 取不到就用兜底值
+    }
+    this.setData({ greeting, isLoggedIn: !!token, statusBarHeight })
+    if (token) this.loadData()
+  },
+
+  /** 关怀版首页:问候信息 + 待复习数 + 播报文案 */
+  loadCareHome(token) {
+    const now = new Date()
+    const patch = {
+      careDateText: (now.getMonth() + 1) + '月' + now.getDate() + '日',
+      careUserName: '',
+      careReviewDue: 0,
+      speakText: ''
+    }
+    // 注意:读 patch 而不是 this.data —— patch 还没 setData 回页面
+    const finish = () => {
+      // 按模块朗读:顺序与页面从上到下、从左到右一致
+      const modules = {
+        score: '成绩，查看历次考试成绩。',
+        record: '记录，查看学习记录。',
+        eval: '评估，查看综合评估报告。',
+        me: '我的，查看个人信息。',
+        settings: '关怀设置，调整字号和朗读语速。',
+        call: '呼叫，一键拨打管理员电话。'
+      }
+      const texts = [
+        speak.homeText({
+          greeting: this.data.greeting,
+          userName: patch.careUserName,
+          reviewDue: patch.careReviewDue
+        }),
+        '学习，点这里进入学习中心。',
+        '考试，点这里进入考试中心。',
+        patch.careReviewDue > 0
+          ? '复习，今天有' + patch.careReviewDue + '项内容要复习。'
+          : '复习，今天没有到期的复习。'
+      ]
+      this.data.careGrid.forEach((g) => { if (modules[g.key]) texts.push(modules[g.key]) })
+      patch.speakParts = texts.filter(Boolean).map((t) => ({ text: t }))
+      this.setData(patch)
+    }
+    if (!token) {
+      finish()
+      return
+    }
+    api.getProfile()
+      .then((p) => {
+        patch.careUserName = (p && (p.real_name || p.username)) || ''
+        return api.getReviewSummary()
+      })
+      .then((r) => {
+        patch.careReviewDue = ((r && r.due_today) || 0) + ((r && r.overdue) || 0)
+      })
+      .catch(() => {
+        // 接口失败就按"没有待复习"渲染,播报文案由纯函数兜底,不会念出半句话
+      })
+      .then(finish)
+  },
+
+  /** 关怀版首页所有入口的统一分发 */
+  onCareGridTap(e) {
+    const key = e.currentTarget.dataset.key
+    const TAB = {
+      learning: '/pages/learning/learning',
+      exams: '/pages/exams/exams',
+      me: '/pages/profile/profile'
+    }
+    const PAGE = {
+      review: '/subpkg-learning/review/index',
+      score: '/subpkg-exam/results/index',
+      record: '/subpkg-learning/records/index',
+      eval: '/subpkg-ai/evaluation/index'
+    }
+    if (TAB[key]) { wx.switchTab({ url: TAB[key] }); return }
+    if (PAGE[key]) { wx.navigateTo({ url: PAGE[key] }); return }
+    if (key === 'settings') { this.openCareSettings(); return }
+    if (key === 'call') this.onCallAdmin()
+  },
+
+  // ── 关怀设置弹窗(字号 / 语速) ────────────────────────────────
+  // 原实现住在已删除的消息页里,这里按移动的「设置」对话框重建。
+
+  /** 打开弹窗:先快照当前档位,「取消」时据此还原 */
+  openCareSettings() {
+    const s = careModeUtil.getCareState()
+    this.setData({
+      settingsOpen: true,
+      settingSnapshot: { fontScale: s.fontScale, speechRate: s.speechRate }
+    })
+  },
+
+  closeCareSettings() {
+    this.setData({ settingsOpen: false, settingSnapshot: null })
+  },
+
+  /** 字号档位:实时生效(老人当场就能看到字变大) */
+  onFontTap(e) {
+    const level = Number(e.currentTarget.dataset.level)
+    careModeUtil.setFontScale(level)
+    careModeUtil.applyCare(this)
+    tts.stopAll()
+  },
+
+  /** 语速档位:写入后下次朗读生效 */
+  onRateTap(e) {
+    const level = Number(e.currentTarget.dataset.level)
+    careModeUtil.setSpeechRate(level)
+    this.setData({ careSpeechRate: level })
+    tts.stopAll()
+  },
+
+  /** 试听:用当前语速念一句示例 */
+  onTryVoice() {
+    tts.play('您好，这是关怀模式的语音示例。字号和语速都可以在上方调整。', {
+      onError: (msg) => wx.showToast({ title: msg || '语音服务暂不可用', icon: 'none' })
+    })
+  },
+
+  /** 取消:还原到打开弹窗时的档位 */
+  onCancelSettings() {
+    const snap = this.data.settingSnapshot
+    tts.stopAll()
+    if (snap) {
+      careModeUtil.setFontScale(snap.fontScale)
+      careModeUtil.setSpeechRate(snap.speechRate)
+      careModeUtil.applyCare(this)
+    }
+    this.closeCareSettings()
+  },
+
+  /** 保存设置:档位在点击时已实时写入,这里只负责关闭 */
+  onSaveSettings() {
+    tts.stopAll()
+    this.closeCareSettings()
+  },
+
+  /** 一键呼叫管理员(号码来自后端 CONTACT_PHONE,未配置时明确提示) */
+  onCallAdmin() {
+    api.getContact()
+      .then((res) => {
+        const phone = (res && res.phone) || ''
+        if (!phone) {
+          wx.showModal({
+            title: '温馨提示',
+            content: '暂未配置联系电话，请联系党组织工作人员。',
+            showCancel: false,
+            confirmText: '知道了'
+          })
+          return
+        }
+        wx.makePhoneCall({ phoneNumber: phone })
+      })
+      .catch(() => {
+        wx.showModal({
+          title: '温馨提示',
+          content: '暂时无法获取联系电话，请稍后再试或联系党组织工作人员。',
+          showCancel: false,
+          confirmText: '知道了'
+        })
+      })
+  },
+
+  /** 关怀版:打开 AI 助手面板(打字版) */
+  onOpenCareAi() {
+    const sheet = this.selectComponent('#careAiSheet')
+    if (sheet) sheet.open()
+  },
+
+  /**
+   * 让页面上两个 AI 组件重新读 careMode。
+   *  必须调：首页那个「标准版」按钮**不切页**（只 applyCare），
+   *    所以组件的 pageLifetimes.show 不会触发，careMode 会停在旧值 ——
+   *    表现为"退出关怀模式后标准版的悬浮球不出现"（反方向同样有问题）。
+   */
+  syncAiComponents() {
+    const float = this.selectComponent('#aiFloat')
+    if (float && float.refreshCare) float.refreshCare()
+    const sheet = this.selectComponent('#careAiSheet')
+    if (sheet && sheet.refreshCare) sheet.refreshCare()
+  },
+
+  /** 退出关怀模式:与入口对称,回到「我的」(入口就在那里) */
+  onExitCare() {
+    careModeUtil.setCareMode(false)
+    careModeUtil.applyCare(this)
+    this.syncAiComponents()
+    wx.showToast({ title: '已切回标准模式', icon: 'none' })
+    setTimeout(() => {
+      wx.switchTab({ url: '/pages/profile/profile' })
+    }, 300)
+  },
+
+  onShow() {
+    careModeUtil.applyCare(this)
+    const token = wx.getStorageSync('accessToken')
+    this.setData({ isLoggedIn: !!token })
+    if (this.data.careMode) {
+      // 关怀模式:首页本身就是宫格,不再跳走
+      this.loadCareHome(token)
+      return
+    }
+    careModeUtil.syncTabBar(this, 'index')
+    // Always refresh when tab becomes visible and logged in
+    if (token) this.loadData()
+  },
+
+  // 头像文件在服务器上缺失时（接口返回 404）回退到默认头像，避免头像框空着
+  onAvatarError() {
+    this.setData({ 'userInfo.avatar_url': '' })
+  },
+
+  async refreshTasks() {
+    try {
+      const [tasksRes, recsRes, profileRes] = await Promise.allSettled([
+        api.getMyTasks({ page_size: 5 }),
+        api.getRecommendations(),
+        api.getProfile()
+      ])
+      const updates = {}
+      if (tasksRes.status === 'fulfilled') {
+        const taskData = tasksRes.value
+        const tasks = (taskData.items || taskData.data || taskData || []).map(t => ({
+          ...t,
+          start_date: formatTaskDate(t.start_date),
+          end_date: formatTaskDate(t.end_date)
+        }))
+        updates.tasks = tasks
+      }
+      if (recsRes.status === 'fulfilled') {
+        const recData = recsRes.value
+        updates.recommendations = (recData.recommendations || recData.items || recData.data || recData || []).map(r => ({ ...r, coverUrl: resolveUrl(r.cover_image_url || r.cover_url || r.thumbnail || '') || '' }))
+      }
+      if (profileRes.status === 'fulfilled') {
+        const profile = profileRes.value
+        if (profile.avatar_url) profile.avatar_url = resolveUrl(profile.avatar_url) + '?t=' + Date.now()
+        updates.userInfo = profile
+        updates.isLoggedIn = true
+        userStore.setUser(profile)
+        updates.stats = {
+          totalLearning: profile.total_learning_minutes || 0,
+          completedTests: profile.completed_tests || 0,
+          avgScore: profile.avg_score || 0
+        }
+      }
+      this.setData(updates)
+    } catch (e) {
+      // Silent
+    }
+  },
+
+  async loadData() {
+    const token = wx.getStorageSync('accessToken')
+    if (!token) {
+      this.setData({ loading: false, isLoggedIn: false })
+      return
+    }
+    try {
+      wx.showNavigationBarLoading()
+      const [profileRes, tasksRes, recsRes] = await Promise.allSettled([
+        api.getProfile(),
+        api.getMyTasks({ page_size: 5 }),
+        api.getRecommendations()
+      ])
+
+      const updates = {}
+
+      if (profileRes.status === 'fulfilled') {
+        const p = profileRes.value
+        p.avatar_url = cleanAvatarUrl(p.avatar_url) || '/images/default-avatar.png'
+        updates.userInfo = p
+        updates.isLoggedIn = true
+        userStore.setUser(p)
+
+        updates.stats = {
+          totalLearning: p.total_learning_minutes || 0,
+          completedTests: p.completed_tests || 0,
+          avgScore: p.avg_score || 0
+        }
+      }
+
+      if (tasksRes.status === 'fulfilled') {
+        const taskData = tasksRes.value
+        const tasks = (taskData.items || taskData.data || taskData || []).map(t => ({
+          ...t,
+          start_date: formatTaskDate(t.start_date),
+          end_date: formatTaskDate(t.end_date)
+        }))
+        updates.tasks = tasks
+      }
+
+      if (recsRes.status === 'fulfilled') {
+        const recData = recsRes.value
+        updates.recommendations = (recData.recommendations || recData.items || recData.data || recData || []).map(r => ({ ...r, coverUrl: resolveUrl(r.cover_image_url || r.cover_url || r.thumbnail || '') || '' }))
+      }
+
+      updates.loading = false
+      this.setData(updates)
+    } catch (e) {
+      this.setData({ loading: false })
+    } finally {
+      wx.hideNavigationBarLoading()
+    }
+  },
+
+  onTaskTap(e) {
+    const id = e.currentTarget.dataset.id
+    wx.navigateTo({ url: `/subpkg-learning/task-detail/index?task_id=${id}` })
+  },
+
+  onRecTap(e) {
+    const id = e.currentTarget.dataset.id
+    if (id) {
+      wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${id}` })
+    }
+  },
+
+  onMoreTasks() {
+    wx.switchTab({ url: '/pages/learning/learning' })
+  },
+
+  onMoreRecs() {
+    wx.navigateTo({ url: '/subpkg-ai/recommendations/index' })
+  },
+
+  onGoLogin() {
+    wx.switchTab({ url: '/pages/profile/profile' })
+  },
+
+  onPullDownRefresh() {
+    this.loadData().finally(() => wx.stopPullDownRefresh())
+  }
+})

@@ -1,0 +1,646 @@
+const api = require('../../services/api')
+const { streamNdjson } = require('../../utils/stream')
+const tts = require('../../utils/tts')
+const careModeUtil = require('../../utils/care-mode')
+
+Page({
+  behaviors: [require('../../behaviors/care-mode')],
+  data: {
+    testId: '',
+    attemptId: '',
+    mode: '',          // 'practice' or '' (normal exam)
+    questions: [],
+    currentIndex: 0,
+    currentQuestion: null,
+    answers: {},       // { questionId: answerValue }
+    markedQuestions: {},// { questionId: true } — has been answered
+    reviewMarks: {},   // { questionId: true } — marked for review (long press)
+    revealed: {},      // { questionId: true } — 自主练习已核对过对错（核对后锁定该题）
+    // AI 解析底部弹层
+    sheetShow: false,
+    sheetText: '',
+    sheetLoading: false,
+    sheetStreaming: false,
+    sheetHasBank: false,
+    sheetFailed: false,
+    remainingSeconds: 0,
+    timerText: '',
+    submitting: false,
+    showNavigator: false,
+    questionCount: 0,
+    answeredCount: 0,
+    scrollTop: 0,
+  },
+
+  timerInterval: null,
+  analysisConn: null, // AI 解析的流式连接（关闭弹层时中断）
+
+  onLoad(options) {
+    const mode = options.mode || ''
+    this.setData({ mode })
+
+    if (mode === 'practice') {
+      this.loadPracticeQuestions()
+      return
+    }
+
+    const testId = options.test_id
+    const attemptId = options.attempt_id
+    if (testId && attemptId) {
+      this.setData({ testId, attemptId })
+      this.loadQuestions()
+    }
+  },
+
+  // ===== Practice Mode =====
+  async loadPracticeQuestions() {
+    try {
+      const res = await api.getRandomQuestions(100)
+      const rawQuestions = res.data || res || []
+      const questions = rawQuestions.map(q => {
+        const optionMap = q.options || {}
+        // 练习专用接口会返回 correct_answer / analysis，用于「查看对错」
+        const correctKeys = String(q.correct_answer || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+        return {
+          ...q,
+          question_type: q.question_type || 'single_choice',
+          stem: q.stem || '',
+          options: Object.keys(optionMap).map(k => ({ key: k, text: optionMap[k] })),
+          _options: Object.keys(optionMap).map(k => ({
+            key: k,
+            text: optionMap[k],
+            _selected: false,
+            _isCorrect: correctKeys.indexOf(k) > -1,
+          })),
+        }
+      })
+      this.setData({
+        questions,
+        questionCount: questions.length,
+        currentQuestion: questions[0] || null,
+      })
+      this.maybeAutoRead()
+    } catch (e) {
+      wx.showToast({ title: '加载题目失败', icon: 'none' })
+    }
+  },
+
+  onUnload() {
+    this.stopTimer()
+    this.closeAnalysis()
+    tts.stopAll()   // 关怀模式读题语音:离开页面必须停止
+  },
+
+  onHide() {
+    // Keep timer running in background
+  },
+
+  onShow() {
+    careModeUtil.applyCare(this)
+    if (this.data.remainingSeconds > 0 && !this.timerInterval) {
+      this.startTimer()
+    }
+  },
+
+  async loadQuestions() {
+    try {
+      // Get questions from globalData (passed by test-start page via startTest response)
+      const app = getApp()
+      const examData = app.globalData.currentExam
+
+      let questions = []
+      let remainingSeconds = 0
+
+      if (examData && String(examData.attemptId) === String(this.data.attemptId) && examData.questions && examData.questions.length > 0) {
+        questions = examData.questions
+        if (examData.duration_minutes) {
+          const now = Date.now()
+          const startTime = new Date(examData.start_time).getTime()
+          const endTime = startTime + examData.duration_minutes * 60 * 1000
+          remainingSeconds = Math.max(0, Math.floor((endTime - now) / 1000))
+        }
+      }
+
+      // Fallback: if globalData not available (e.g. page reloaded), try starting a fresh attempt
+      if (!questions.length) {
+        try {
+          const startRes = await api.startTest(this.data.testId)
+          const attempt = startRes.data || startRes
+          if (attempt.questions && attempt.questions.length > 0) {
+            questions = attempt.questions
+            this.setData({ attemptId: String(attempt.attempt_id || attempt.id) })
+            if (attempt.duration_minutes) {
+              const now = Date.now()
+              const startTime = new Date(attempt.start_time).getTime()
+              const endTime = startTime + attempt.duration_minutes * 60 * 1000
+              remainingSeconds = Math.max(0, Math.floor((endTime - now) / 1000))
+            }
+          }
+        } catch (e) {
+          // startTest failed (e.g. max attempts) — try loading from attempts API
+          const res = await api.getAttempts(this.data.testId)
+          const attempts = res.items || res.data || res || []
+          const attempt = attempts.find(a => String(a.id) === String(this.data.attemptId))
+          if (attempt && attempt.questions) {
+            questions = attempt.questions
+          }
+        }
+      }
+
+      if (!questions.length) {
+        wx.showToast({ title: '加载试题失败，请返回重试', icon: 'none' })
+        this.setData({ loading: false })
+        return
+      }
+
+      // Normalize question format and pre-compute _options for WXML rendering
+      questions = questions.map(q => ({
+        ...q,
+        question_type: q.question_type || q.type || 'single_choice',
+        stem: q.stem || q.content || q.question || '',
+        options: (q.options || q.choices || []).map(o => ({ ...o, _selected: false })),
+        _options: (q.options || q.choices || []).map(o => ({ ...o, _selected: false })),
+        score: q.score || 0
+      }))
+
+      this.setData({
+        questions,
+        questionCount: questions.length,
+        currentQuestion: questions[0],
+        remainingSeconds,
+        timerText: this.formatTimer(remainingSeconds)
+      })
+      this.maybeAutoRead()
+
+      if (remainingSeconds > 0) {
+        this.startTimer()
+      }
+    } catch (e) {
+      wx.showToast({ title: '加载试题失败', icon: 'none' })
+    }
+  },
+
+  shuffleArray(arr) {
+    const a = [...arr]
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]]
+    }
+    return a
+  },
+
+  // Timer
+  startTimer() {
+    this.stopTimer()
+    this.timerInterval = setInterval(() => {
+      let remaining = this.data.remainingSeconds - 1
+      if (remaining <= 0) {
+        remaining = 0
+        this.stopTimer()
+        this.autoSubmit()
+      }
+      this.setData({
+        remainingSeconds: remaining,
+        timerText: this.formatTimer(remaining)
+      })
+    }, 1000)
+  },
+
+  stopTimer() {
+    if (this.timerInterval) {
+      clearInterval(this.timerInterval)
+      this.timerInterval = null
+    }
+  },
+
+  formatTimer(seconds) {
+    const h = Math.floor(seconds / 3600)
+    const m = Math.floor((seconds % 3600) / 60)
+    const s = seconds % 60
+    if (h > 0) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    }
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  },
+
+  shuffleArray(arr) {
+    const a = [...arr]
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]]
+    }
+    return a
+  },
+
+  // Auto-submit when time is up
+  async autoSubmit() {
+    wx.showModal({
+      title: '时间到',
+      content: '考试时间已到，系统将自动提交。',
+      showCancel: false,
+      success: () => {
+        this.submitTest()
+      }
+    })
+  },
+
+  // Question Navigation
+  onPrevQuestion() {
+    if (this.data.currentIndex > 0) {
+      const index = this.data.currentIndex - 1
+      this.setData({
+        currentIndex: index,
+        currentQuestion: this.data.questions[index]
+      })
+      this.scrollToTop()
+      this.maybeAutoRead()
+    }
+  },
+
+  onNextQuestion() {
+    if (this.data.currentIndex < this.data.questions.length - 1) {
+      const index = this.data.currentIndex + 1
+      this.setData({
+        currentIndex: index,
+        currentQuestion: this.data.questions[index]
+      })
+      this.scrollToTop()
+      this.maybeAutoRead()
+    }
+  },
+
+  onJumpQuestion(e) {
+    const index = parseInt(e.currentTarget.dataset.index)
+    this.setData({
+      currentIndex: index,
+      currentQuestion: this.data.questions[index],
+      showNavigator: false
+    })
+    // Scroll question area to top
+    this.scrollToTop()
+    this.maybeAutoRead()
+  },
+
+  // ── 关怀模式:自动读题 ────────────────────────────────────────────────
+
+  /** 切题后自动朗读题干(仅关怀模式且开启自动读题时) */
+  maybeAutoRead() {
+    if (!this.data.careMode || !this.data.careAutoRead) return
+    const q = this.data.currentQuestion
+    if (!q) return
+    const text = q.stem || q.content || q.question || ''
+    if (!text) return
+    this.readStem(text)
+  },
+
+  readStem(text) {
+    tts.stopAll()   // 打断上一题的语音
+    tts.play(text, {
+      onError: () => {},   // 朗读失败静默处理,不打断答题
+    })
+  },
+
+  /** 手动重读当前题目 */
+  onReplayStem() {
+    const q = this.data.currentQuestion
+    if (!q) return
+    const text = q.stem || q.content || q.question || ''
+    if (text) this.readStem(text)
+  },
+
+  onToggleReviewMark(e) {
+    const index = parseInt(e.currentTarget.dataset.index)
+    const question = this.data.questions[index]
+    if (!question) return
+    const reviewMarks = { ...this.data.reviewMarks }
+    if (reviewMarks[question.id]) {
+      delete reviewMarks[question.id]
+    } else {
+      reviewMarks[question.id] = true
+    }
+    this.setData({ reviewMarks })
+  },
+
+  scrollToTop() {
+    // Trigger scroll via data + next tick reset to allow re-trigger
+    this.setData({ scrollTop: this.data.scrollTop === 0 ? 1 : 0 })
+  },
+
+  toggleNavigator() {
+    this.setData({ showNavigator: !this.data.showNavigator })
+  },
+
+  // 自主练习：核对当前题（对错 + 正确答案 + 解析），核对后锁定该题
+  onRevealAnswer() {
+    const question = this.data.currentQuestion
+    if (!question || this.data.mode !== 'practice') return
+
+    const ans = this.data.answers[question.id]
+    const correctKeys = String(question.correct_answer || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+    // 兜底：后端若未返回答案（例如服务未更新），不要显示「回答错误，正确答案：」这种空话
+    if (!correctKeys.length) {
+      wx.showToast({ title: '这道题暂未返回答案，请稍后再试', icon: 'none' })
+      return
+    }
+    const userKeys = Array.isArray(ans) ? ans.map(String) : (ans ? [String(ans)] : [])
+    const isCorrect = correctKeys.length > 0 &&
+      userKeys.length === correctKeys.length &&
+      userKeys.every(k => correctKeys.indexOf(k) > -1)
+
+    const correctTexts = (question.options || [])
+      .filter(opt => correctKeys.indexOf(String(opt.key || opt.value)) > -1)
+      .map(opt => opt.text || opt.label || opt.content || '')
+
+    const updated = {
+      ...question,
+      _options: (question.options || []).map(opt => ({
+        ...opt,
+        _isCorrect: correctKeys.indexOf(String(opt.key || opt.value)) > -1,
+      })),
+      _isCorrect: isCorrect,
+      _resultText: isCorrect
+        ? '回答正确'
+        : '回答错误，正确答案：' + (correctTexts.join('、') || correctKeys.join('、')),
+    }
+    const questions = this.data.questions.map(q => (q.id === question.id ? updated : q))
+
+    this.setData({
+      revealed: { ...this.data.revealed, [question.id]: true },
+      questions,
+      currentQuestion: updated,
+    })
+  },
+
+  // ── AI 解析：底部弹层 + 流式（后端按题缓存，同一题第二次秒回） ──────────
+  onAiAnalysis() {
+    const question = this.data.currentQuestion
+    if (!question) return
+    this.startAnalysis(question.id)
+  },
+
+  startAnalysis(questionId) {
+    this.closeAnalysis() // 先断开上一次
+    this.analysisQid = questionId // 供「重新生成」使用
+    this.setData({
+      sheetShow: true,
+      sheetText: '',
+      sheetLoading: true,
+      sheetStreaming: false,
+      sheetHasBank: false,
+      sheetFailed: false,
+    })
+
+    const conn = streamNdjson({
+      url: '/ai/question-analysis/stream',
+      data: { question_id: questionId },
+      onDelta: (text) => {
+        this.setData({
+          sheetText: this.data.sheetText + text,
+          sheetLoading: false,
+          sheetStreaming: true,
+        })
+      },
+      onDone: (payload) => {
+        this.setData({
+          sheetStreaming: false,
+          sheetLoading: false,
+          sheetHasBank: !!(payload && payload.has_bank_analysis),
+        })
+      },
+      onError: (err) => {
+        // 流式失败（网络异常 / 接口不可用）→ 退一步用非流式接口再试一次
+        this.setData({ sheetStreaming: false })
+        this.fallbackAnalysis(questionId, (err && err.message) || '')
+      },
+    })
+
+    this.analysisConn = conn
+    // 老基础库不支持分块：回退非流式接口
+    if (conn.unsupported) this.fallbackAnalysis(questionId)
+  },
+
+  onAiAnalysisRetry() {
+    if (this.analysisQid) this.startAnalysis(this.analysisQid)
+  },
+
+  async fallbackAnalysis(questionId, errorMessage) {
+    try {
+      const res = await api.getQuestionAnalysis(questionId)
+      const text = (res && res.analysis) || ''
+      this.setData({
+        sheetText: text,
+        sheetLoading: false,
+        sheetStreaming: false,
+        sheetFailed: !text,
+        sheetHasBank: !!(res && res.has_bank_analysis),
+      })
+      if (!text) wx.showToast({ title: 'AI 暂时没给出解析，请稍后再试', icon: 'none' })
+    } catch (err) {
+      this.setData({ sheetLoading: false, sheetStreaming: false, sheetFailed: true })
+      if (errorMessage) wx.showToast({ title: errorMessage, icon: 'none' })
+    }
+  },
+
+  onCloseSheet() {
+    this.closeAnalysis()
+    this.setData({ sheetShow: false })
+  },
+
+  onCopySheet() {
+    if (!this.data.sheetText) return
+    wx.setClipboardData({
+      data: this.data.sheetText,
+      success: () => wx.showToast({ title: '已复制', icon: 'none' }),
+    })
+  },
+
+  closeAnalysis() {
+    if (this.analysisConn) {
+      try {
+        this.analysisConn.abort()
+      } catch (err) {
+        // 忽略：请求可能已经结束
+      }
+      this.analysisConn = null
+    }
+  },
+
+  // Answer Handling
+  onAnswerTap(e) {
+    const question = this.data.currentQuestion
+    if (!question) return
+
+    // 练习模式：已经核对过对错的题不允许再改答案
+    if (this.data.mode === 'practice' && this.data.revealed[question.id]) return
+
+    const value = e.currentTarget.dataset.value
+    if (!value) {
+      console.log('[onAnswerTap] no value, dataset:', e.currentTarget.dataset)
+      return
+    }
+    // Ensure value is a plain string
+    const answerKey = String(value)
+
+    const qType = question.question_type || question.type
+    let newAnswers = { ...this.data.answers }
+
+    if (qType === 'multi_choice' || qType === 'multi') {
+      const current = [...(newAnswers[question.id] || [])]
+      const idx = current.indexOf(answerKey)
+      if (idx > -1) {
+        current.splice(idx, 1)
+      } else {
+        current.push(answerKey)
+      }
+      newAnswers[question.id] = current
+    } else {
+      newAnswers[question.id] = answerKey
+    }
+    console.log('[onAnswerTap] question:', question.id, 'type:', qType, 'answer:', newAnswers[question.id])
+
+    // Update question's selection state — pre-compute _selected on each option for WXML
+    const isMulti = qType === 'multi_choice' || qType === 'multi'
+    const ans = newAnswers[question.id]
+    const updatedQuestion = {
+      ...question,
+      _options: (question.options || []).map(opt => ({
+        ...opt,
+        _selected: isMulti
+          ? (Array.isArray(ans) && ans.includes(opt.key || opt.value))
+          : (ans === (opt.key || opt.value))
+      }))
+    }
+    const questions = this.data.questions.map(q =>
+      q.id === question.id ? updatedQuestion : q
+    )
+
+    const answeredCount = Object.values(newAnswers).filter(v =>
+      Array.isArray(v) ? v.length > 0 : (v !== undefined && v !== null && v !== '')
+    ).length
+
+    this.setData({
+      answers: newAnswers,
+      questions,
+      currentQuestion: questions.find(q => q.id === question.id),
+      markedQuestions: { ...this.data.markedQuestions, [question.id]: true },
+      answeredCount
+    })
+
+    // Only save per-answer for formal exams
+    if (this.data.mode !== 'practice') {
+      this.saveAnswer(question.id, newAnswers[question.id])
+    }
+  },
+
+  async saveAnswer(questionId, answerValue) {
+    try {
+      const userAnswer = Array.isArray(answerValue) ? answerValue.join(',') : String(answerValue)
+      console.log('[saveAnswer]', { questionId, answerValue, userAnswer, testId: this.data.testId, attemptId: this.data.attemptId })
+      const res = await api.submitAnswer(this.data.testId, this.data.attemptId, {
+        question_id: questionId,
+        user_answer: userAnswer
+      })
+      console.log('[saveAnswer] response:', res)
+    } catch (e) {
+      console.error('[saveAnswer] FAILED:', e)
+      wx.showToast({ title: '保存答案失败: ' + (e.message || '网络错误'), icon: 'none' })
+    }
+  },
+
+  // Check if an option is selected
+  isOptionSelected(question, optionValue) {
+    const answer = this.data.answers[question.id]
+    if (!answer) return false
+    const qType = question.question_type || question.type
+    if (qType === 'multi_choice' || qType === 'multi') {
+      return Array.isArray(answer) && answer.includes(optionValue)
+    }
+    return answer === optionValue
+  },
+
+  getOptionLabel(index) {
+    return String.fromCharCode(65 + index) // A, B, C, D...
+  },
+
+  // Submit Test / Practice
+  onConfirmSubmit() {
+    const unanswered = this.data.questionCount - this.data.answeredCount
+
+    if (this.data.mode === 'practice') {
+      wx.showModal({
+        title: '提交练习',
+        content: unanswered > 0 ? `还有 ${unanswered} 题未作答，确定提交吗？` : `已答完 ${this.data.questionCount} 题，确定提交吗？`,
+        success: (res) => { if (res.confirm) this.submitPractice() }
+      })
+      return
+    }
+
+    wx.showModal({
+      title: '确认交卷',
+      content: unanswered > 0 ? `还有 ${unanswered} 题未作答，确定要提交吗？` : '确定要提交试卷吗？',
+      success: (res) => { if (res.confirm) this.submitTest() }
+    })
+  },
+
+  async submitPractice() {
+    if (this.data.submitting) return
+    this.setData({ submitting: true })
+    try {
+      const formatted = {}
+      Object.keys(this.data.answers).forEach(qid => {
+        const v = this.data.answers[qid]
+        formatted[qid] = Array.isArray(v) ? v.join(',') : String(v)
+      })
+      const questionIds = this.data.questions.map(q => q.id)
+      const result = await api.submitPractice({ answers: formatted, question_ids: questionIds })
+      const r = result.data || result
+      const app = getApp()
+      app.globalData.practiceResult = r
+      this.setData({ submitting: false })
+      wx.redirectTo({ url: '/subpkg-exam/test-result/index?mode=practice' })
+    } catch (e) {
+      this.setData({ submitting: false })
+      wx.showToast({ title: '提交失败: ' + (e.message || ''), icon: 'none' })
+    }
+  },
+
+  async submitTest() {
+    if (this.data.submitting) return
+    this.setData({ submitting: true })
+    try {
+      await api.submitTest(this.data.testId, this.data.attemptId)
+      this.stopTimer()
+      wx.redirectTo({
+        url: `/subpkg-exam/test-result/index?test_id=${this.data.testId}&attempt_id=${this.data.attemptId}`
+      })
+    } catch (e) {
+      this.setData({ submitting: false })
+      const errMsg = e.message || '提交失败'
+      if (errMsg.includes('已提交') || errMsg.includes('无法重复')) {
+        this.stopTimer()
+        wx.redirectTo({ url: `/subpkg-exam/test-result/index?test_id=${this.data.testId}&attempt_id=${this.data.attemptId}` })
+      } else {
+        wx.showModal({ title: '提交失败', content: errMsg + '\n\n请重试，或返回后重新进入', showCancel: false })
+      }
+    }
+  },
+
+  // Prevent accidental back
+  onBackPress() {
+    wx.showModal({
+      title: '确认离开',
+      content: '离开考试页面将可能导致数据丢失，确定要离开吗？',
+      success: (res) => {
+        if (res.confirm) {
+          wx.navigateBack()
+        }
+      }
+    })
+  }
+})

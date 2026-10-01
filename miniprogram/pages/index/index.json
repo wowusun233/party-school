@@ -1,0 +1,10 @@
+{
+  "navigationBarTitleText": "数智党校",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "care-speak-bar": "/components/care-speak-bar/index",
+    "care-ai-sheet": "/components/care-ai-sheet/index",
+    "ai-float": "/components/ai-float/index"
+  },
+  "enablePullDownRefresh": true
+}

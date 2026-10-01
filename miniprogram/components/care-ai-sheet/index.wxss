@@ -1,0 +1,163 @@
+/* 关怀版 AI 助手面板。字号整体放大 —— 关怀版用户视力退化是前提。
+   机器人脸与 ai-float / content-detail 同一份纯 CSS 画法（组件样式隔离，只能各画一份）。 */
+.cs-robot { position: relative; width: 80px; height: 80px; border-radius: 50%; background: #D94234; flex: 0 0 auto; }
+.cs-an { position: absolute; left: 34px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: #FFFFFF; }
+.cs-fa { position: absolute; left: 15px; top: 19px; width: 50px; height: 38px; border-radius: 12px;
+         background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.cs-ey { display: flex; gap: 7px; margin-bottom: 4px; }
+.cs-e { width: 9px; height: 15px; border-radius: 50%/40%; background: #A82A20; }
+.cs-mo { width: 14px; height: 4px; border-radius: 40%; background: #A82A20; }
+
+.cs-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(36,33,28,.4); z-index: 42; }
+.cs-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 82%; z-index: 43;
+  background: #FFFDF5; border-radius: 26px 26px 0 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 -8px 30px rgba(60,50,30,.22);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.cs-head { flex: 0 0 auto; padding: 18px 20px 14px; display: flex; align-items: center; gap: 14px;
+           border-bottom: 1px solid #EFE7D2; }
+.cs-who { flex: 1; }
+.cs-name { font-size: 26px; }
+.cs-role { font-size: 15px; color: #9A948A; margin-top: 4px; }
+.cs-x { width: 38px; height: 38px; border-radius: 50%; background: #F1ECDD; color: #6B665C;
+        display: flex; align-items: center; justify-content: center; font-size: 19px; }
+
+/* ⚠️ min-height:0 必须写 —— flex 子项默认 min-height:auto,对话一长会把底部输入框顶出可视区,
+   被 .cs-sheet 的 overflow:hidden 裁掉,表现就是"输入框不见了"(标准版踩过两次)。 */
+.cs-body { flex: 1; min-height: 0; padding: 18px 20px; box-sizing: border-box; }
+.cs-msg { background: #F4EFE0; border-radius: 14px; padding: 16px 18px; font-size: 20px;
+          line-height: 1.8; margin-bottom: 14px; max-width: 92%; word-break: break-all; }
+.cs-msg.me { background: #D94234; color: #FFFDF5; margin-left: auto; }
+.cs-acts { display: flex; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; }
+.cs-act { background: #FFFDF5; border: 2px solid #A32A29; color: #A32A29; border-radius: 999px;
+          padding: 11px 20px; font-size: 19px; white-space: nowrap; }
+
+.cs-foot { flex: 0 0 auto; border-top: 1px solid #EFE7D2; padding: 14px 20px 10px; }
+.cs-quick { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.cs-q { flex: 1 1 calc(50% - 5px); min-width: 0; height: 58px; border-radius: 12px;
+        background: #F6E8C9; color: #8A5410; font-size: 21px; white-space: nowrap;
+        border: 1px solid #E4D2AC;
+        display: flex; align-items: center; justify-content: center; }
+.cs-q.wide { flex: 1 1 100%; }
+/* 语音/打字 + 常用问题 的切换行:两颗小胶囊靠右。
+   主路径是「按住 说话」,所以切换一律做成次要样式(不跟主按钮抢注意力);
+   ⚠️ 原来这里是一条满宽浅色条(靠 align-self 右对齐,而 .cs-foot 不是 flex 容器,
+      其实并没生效),现在改成一行 flex 里放两颗胶囊,位置才是真的可控。 */
+.cs-switchrow { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
+.cs-modeswitch {
+  padding: 6px 14px; border-radius: 15px;
+  background: #F1ECDD; color: #6B665C; font-size: 15px;
+}
+/* 整宽「按住 说话」(设计文档 §3):80px 高 / 26px 字 —— 老人一眼看得懂、按得住。
+   党建红渐变(与底部「AI助手」入口同色),录音中**反色**:米黄底 + 红字 + 2px 红描边。 */
+.cs-hold {
+  height: 80px; border-radius: 14px; margin-bottom: 4px;
+  background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
+  color: #FFFDF5; font-size: 26px; letter-spacing: 2px;
+  box-shadow: 0 4px 12px rgba(163,42,41,.3);
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+}
+.cs-hold.rec {
+  background: #F6E8C9; color: #A32A29;
+  border: 2px solid #A32A29; box-shadow: none;
+}
+/* 生成中:与发送键的 .off 同语义(灰掉、不可点) */
+.cs-hold.off { background: #E5DCC4; color: #B0A88F; box-shadow: none; }
+/* 话筒图标:纯 CSS 画(机器脸也是这么画的),不引图片资源。
+   ⚠️ 颜色**写死三份**而不是用 currentColor —— WXSS 对 currentColor 的支持随基础库版本浮动,
+      录音反色时图标消失是最难查的一类问题,宁可啰嗦。 */
+.cs-hold-icon { position: relative; width: 26px; height: 30px; flex: 0 0 auto; }
+.cs-hold-cap {
+  position: absolute; left: 50%; top: 2px; width: 11px; height: 18px;
+  margin-left: -5.5px; border-radius: 5.5px; background: #FFFDF5;
+}
+.cs-hold-arc {
+  position: absolute; left: 50%; top: 6px; width: 22px; height: 22px;
+  margin-left: -11px; box-sizing: border-box;
+  border: 2px solid #FFFDF5; border-top-color: transparent; border-radius: 50%;
+}
+.cs-hold-stem {
+  position: absolute; left: 50%; top: 26px; width: 2px; height: 4px;
+  margin-left: -1px; background: #FFFDF5;
+}
+/* 录音中反色:米黄底 + 红字红描边 → 图标也变红 */
+.cs-hold.rec .cs-hold-cap { background: #A32A29; }
+.cs-hold.rec .cs-hold-arc { border-color: #A32A29; border-top-color: transparent; }
+.cs-hold.rec .cs-hold-stem { background: #A32A29; }
+/* 生成中灰掉:图标跟着变灰 */
+.cs-hold.off .cs-hold-cap { background: #B0A88F; }
+.cs-hold.off .cs-hold-arc { border-color: #B0A88F; border-top-color: transparent; }
+.cs-hold.off .cs-hold-stem { background: #B0A88F; }
+.cs-hold-text { white-space: nowrap; }
+
+/* ── 识别结果的"待确认"条(语音模式下输入框是隐藏的,结果得有地方显示) ──
+   设计文档定的交互:语音会错(尤其方言口音),先让用户看清了再发。
+   「重说」清空重录,「发送」直接走既有 onSend。 */
+.cs-pending {
+  border: 2px dashed #A32A29; border-radius: 14px;
+  background: #FFFDF5; padding: 14px 16px 12px;
+}
+.cs-pending-tag {
+  display: inline-block; padding: 2px 10px; border-radius: 11px;
+  background: #FBE3DF; color: #A32A29; font-size: 15px;
+}
+.cs-pending-text {
+  margin: 10px 0 12px; font-size: 24px; line-height: 1.5; color: #241F1A;
+  word-break: break-all;
+}
+.cs-pending-actions { display: flex; gap: 12px; }
+.cs-pending-btn {
+  flex: 1; height: 60px; border-radius: 12px; font-size: 22px;
+  border: 2px solid #A32A29; color: #A32A29; background: #FFFDF5;
+  display: flex; align-items: center; justify-content: center;
+}
+.cs-pending-btn.primary {
+  border: none; color: #FFFDF5;
+  background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
+  box-shadow: 0 4px 12px rgba(163,42,41,.3);
+}
+
+.cs-inputrow { display: flex; gap: 10px; align-items: center; }
+.cs-input { flex: 1; height: 60px; border-radius: 12px; background: #F4EFE0; border: 1px solid #E0D6BC;
+            padding: 0 16px; font-size: 20px; }
+/* 发送键写「发送」不写箭头 —— 箭头对老人是符号,两个字才看得懂 */
+.cs-send { width: 112px; height: 60px; border-radius: 12px; flex: 0 0 auto;
+           background: linear-gradient(160deg, #C24B41 0%, #D33727 100%); color: #FFFDF5;
+           font-size: 22px; letter-spacing: 3px; box-shadow: 0 4px 12px rgba(163,42,41,.3);
+           display: flex; align-items: center; justify-content: center; }
+.cs-send.off { background: #E5DCC4; color: #B0A88F; box-shadow: none; }
+
+/* ═══════════ 悬浮球 ═══════════
+   关怀版也要球:AI 带你跳页之后靠它回到对话(对齐移动"跟过去的小窗")。
+   尺寸比标准版大(64px),老人手指粗、点得准更重要。
+   ⚠️ movable-area 必须显式写 width/height —— 不设时默认 10×10,球会被裁掉(标准版踩过)。
+   ⚠️ area 要 pointer-events:none 透传,否则整页点不动;只给球本身恢复 auto。 */
+.cs-area {
+  position: fixed; left: 0; top: 0; width: 100%; height: 100%;
+  z-index: 41; pointer-events: none;
+}
+.cs-ball { width: 64px; height: 64px; pointer-events: auto; }
+.cs-ball-face { position: relative; width: 64px; height: 64px; border-radius: 50%;
+                background: #D94234; border: 3px solid #FFFDF5;
+                box-shadow: 0 6px 18px rgba(217,66,52,.42); }
+.cs-ball-an { position: absolute; left: 27px; top: 6px; width: 10px; height: 10px;
+              border-radius: 50%; background: #FFFFFF; }
+.cs-ball-fa { position: absolute; left: 11px; top: 15px; width: 42px; height: 31px; border-radius: 10px;
+              background: #FFFFFF; display: flex; flex-direction: column;
+              align-items: center; justify-content: center; }
+.cs-ball-ey { display: flex; gap: 5.5px; margin-bottom: 3px; }
+.cs-ball-e { width: 7px; height: 12px; border-radius: 50%/40%; background: #A82A20; }
+.cs-ball-mo { width: 12px; height: 3px; border-radius: 40%; background: #A82A20; }
+
+/* 球右上角的小 ✕ —— 与标准版一致。关怀版也做,不然两个模式的球行为不一样。
+   比标准版大一点(24px),老人手指粗。 */
+.cs-ball-x {
+  position: absolute; right: 0; top: 0;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: #FFFDF5; border: 1px solid #E3DAC0; color: #A32A29;
+  font-size: 13px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 1px 4px rgba(60,50,30,.25);
+}

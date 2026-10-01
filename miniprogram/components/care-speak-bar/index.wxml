@@ -1,0 +1,13 @@
+<!-- 单格悬浮胶囊:整条就是一个按钮。
+     三态:语音播报(待播) / 暂停播报(播放中,红底) / 继续播报(暂停后,记住位置) -->
+<view
+  class="speak-bar {{compact ? 'compact' : ''}} {{playing ? 'playing' : ''}}"
+  style="{{compact ? 'left: calc(50% + 5px);' : ''}}"
+  wx:if="{{visible}}"
+  bindtap="onToggle"
+  hover-class="speak-bar-hover"
+  hover-stay-time="80"
+>
+  <image class="speak-icon" src="{{playing ? '/images/care/pause.png' : (paused ? '/images/care/play_red.png' : '/images/care/speak.png')}}" mode="aspectFit" />
+  <text class="speak-text">{{playing ? '暂停播报' : (paused ? '继续播报' : '语音播报')}}</text>
+</view>

@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "答题中",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index"
+  },
+  "disableScroll": true
+}

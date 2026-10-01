@@ -1,0 +1,118 @@
+<!-- 关怀版 AI 助手（打字版 + 悬浮球）。
+     全部包在 wx:if="{{careMode}}" 里 —— 关怀版专用,标准模式走 components/ai-float。 -->
+<block wx:if="{{careMode}}">
+  <!-- ⚠️ 悬浮球:AI 带你跳页之后,靠它回到对话(用户要求,对齐移动那个"跟过去的小窗")。
+       ⚠️ movable-area 必须显式写宽高 —— 不设时默认只有 10px × 10px,
+          球的坐标在几百 px 之外,会被整个裁掉、看不见(标准版踩过)。 -->
+  <movable-area class="cs-area" wx:if="{{!open && !dismissed}}">
+    <movable-view class="cs-ball" direction="all" damping="30"
+                  x="{{ballX}}" y="{{ballY}}"
+                  bindchange="onBallMove" bindtouchend="onBallEnd">
+      <view class="cs-ball-face" bindtap="open">
+        <view class="cs-ball-an"></view>
+        <view class="cs-ball-fa">
+          <view class="cs-ball-ey"><view class="cs-ball-e"></view><view class="cs-ball-e"></view></view>
+          <view class="cs-ball-mo"></view>
+        </view>
+      </view>
+      <!-- 小 ✕:与标准版一致(它也有)。⚠️ 用 catchtap,否则会同时触发球的 open -->
+      <view class="cs-ball-x" catchtap="onDismissBall">✕</view>
+    </movable-view>
+  </movable-area>
+
+  <block wx:if="{{open}}">
+    <view class="cs-mask" bindtap="onClose"></view>
+    <view class="cs-sheet">
+      <view class="cs-head">
+        <view class="cs-robot">
+          <view class="cs-an"></view>
+          <view class="cs-fa">
+            <view class="cs-ey"><view class="cs-e"></view><view class="cs-e"></view></view>
+            <view class="cs-mo"></view>
+          </view>
+        </view>
+        <view class="cs-who">
+          <view class="cs-name">AI助手</view>
+          <view class="cs-role">{{sending ? '正在回答…' : '想问我什么？点下面的大按钮就行'}}</view>
+        </view>
+        <view class="cs-x" bindtap="onClose">✕</view>
+      </view>
+
+      <scroll-view class="cs-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
+        <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="cs-msg-{{idx}}">
+          <view class="cs-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+          <!-- 跳转按钮:后端已 sanitize(最多 2 个、文字最多 8 字),前端仍会再校验路径 -->
+          <view class="cs-acts" wx:if="{{item.actions.length > 0}}">
+            <view class="cs-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="path"
+                  data-path="{{act.path}}" data-params="{{act.params}}"
+                  bindtap="onActionTap">{{act.label}} →</view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="cs-foot">
+        <!-- 常用问句:点一下就发,一个字不用打。
+             ⚠️ 每个文案不超过 6 字 —— 并排两个时每个约 150px 宽,21px 宋体一行放得下 7 字左右,
+                超了就折行(第一版设计稿写 8 字,折了)。nowrap 兜底。 -->
+        <!-- ⚠️ 快捷问句的显示规则(**只有一条**,别再往里加 draft 之类的条件):
+               · 没聊过 → 一直展开(老人首屏"点一下就行");
+               · 聊过之后 → 默认收起,把 414px 让给回答;但**永远留一颗胶囊可以切回来**。
+             ⚠️ 踩过的坑:第一版按钮和胶囊的条件里都写了 `!draft`,于是"在输入框敲了一个字"
+                会让两个同时消失 —— 那一刻没有任何入口能把按钮调回来(发送后才恢复)。
+                根因是把"打字机里有字"和"语音识别出的待确认文本"当成了同一件事。
+             4 个 58px 大按钮 + 语音条会吃掉 420px,把 82% 高的面板里的回答挤到只剩两行(真机实测)。 -->
+        <view class="cs-quick" wx:if="{{quickOpen || messages.length === 0}}">
+          <view class="cs-q wide" data-q="今天该干什么" bindtap="onQuick">今天该干什么</view>
+          <view class="cs-q" data-q="我的成绩" bindtap="onQuick">我的成绩</view>
+          <view class="cs-q" data-q="我的评估" bindtap="onQuick">我的评估</view>
+          <view class="cs-q" data-q="我的记录" bindtap="onQuick">我的记录</view>
+        </view>
+        <!-- 输入区:语音优先(设计文档 §3 —— 老人打字慢,"按住说话"才是主路径),
+             右上角一个切换:被拒授权、或不想说话时能切回打字,不让任何一个用户彻底没法用。
+             ⚠️ 必须绑 bindtouchcancel:手指滑出按钮**不会**触发 touchend,
+                不处理就会"一直录着"(设计文档点名的坑)。
+             ⚠️ 录音中小✕/遮罩关闭面板同样要停录音并丢弃(见 index.js 的 onClose)。 -->
+        <!-- 切换行:两颗小胶囊右对齐。
+             胶囊的显示条件是"按钮当前被收起 或 正被手动展开" → `quickOpen || messages.length > 0`
+             (化简过了:按钮的取反是 `!quickOpen && messages.length > 0`,再并上 quickOpen 就是它)。
+             这样**任何时刻都有入口可以来回切**,不会出现"按钮没了、胶囊也没有"的死路。
+             标签跟着开关变:展开后显示「收起」,否则「常用问题」。 -->
+        <view class="cs-switchrow">
+          <view class="cs-modeswitch" wx:if="{{quickOpen || messages.length > 0}}"
+                bindtap="onToggleQuick">{{quickOpen ? '收起' : '常用问题'}}</view>
+          <view class="cs-modeswitch" bindtap="onToggleVoiceMode">{{voiceMode ? '打字输入' : '按住 说话'}}</view>
+        </view>
+
+        <block wx:if="{{voiceMode}}">
+          <!-- 录音中 / 待机:整宽「按住 说话」 -->
+          <view class="cs-hold {{recording ? 'rec' : ''}} {{sending ? 'off' : ''}}"
+                wx:if="{{recording || !draft}}"
+                bindtouchstart="onMicStart" bindtouchend="onMicEnd" bindtouchcancel="onMicCancel">
+            <view class="cs-hold-icon">
+              <view class="cs-hold-cap"></view>
+              <view class="cs-hold-arc"></view>
+              <view class="cs-hold-stem"></view>
+            </view>
+            <text class="cs-hold-text">{{recording ? '松开 结束' : '按住 说话'}}</text>
+          </view>
+          <!-- 识别完成:先显示成"待确认",看清了再发(设计文档定的交互)。
+               ⚠️ 语音模式下输入框是隐藏的 —— 不做这一块,识别结果就"看不见",
+                  用户会以为没识别成功。 -->
+          <view class="cs-pending" wx:else>
+            <view class="cs-pending-tag">待确认</view>
+            <view class="cs-pending-text">{{draft}}</view>
+            <view class="cs-pending-actions">
+              <view class="cs-pending-btn" bindtap="onDiscardDraft">重说</view>
+              <view class="cs-pending-btn primary" bindtap="onSend">发送</view>
+            </view>
+          </view>
+        </block>
+        <view class="cs-inputrow" wx:else>
+          <input class="cs-input" value="{{draft}}" placeholder="也可以在这里打字问我"
+                 confirm-type="send" bindinput="onInput" bindconfirm="onSend" />
+          <view class="cs-send {{draft ? '' : 'off'}}" bindtap="onSend">发送</view>
+        </view>
+      </view>
+    </view>
+  </block>
+</block>

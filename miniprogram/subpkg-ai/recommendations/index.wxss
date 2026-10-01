@@ -1,0 +1,52 @@
+.container { padding: 24rpx; background: #F6F1DE; min-height: 100vh; }
+
+.loading-wrap { text-align: center; padding: 200rpx 0; color: #9A948A; font-size: 30rpx; }
+
+/* Card */
+.rec-card {
+  background: #fff; border-radius: 20rpx; overflow: hidden;
+  margin-bottom: 24rpx; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.05);
+}
+.rec-card:active { opacity: 0.95; transform: scale(0.99); }
+
+/* Cover */
+.rec-cover-wrap {
+  position: relative; width: 100%; height: 340rpx; background: #EDE6CE;
+}
+.rec-cover { width: 100%; height: 100%; }
+.rec-cover-placeholder {
+  width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, #F2EFE8, #E9E4DA);
+}
+.placeholder-icon { font-size: 72rpx; }
+.rec-type-badge {
+  position: absolute; top: 16rpx; left: 16rpx;
+  font-size: 24rpx; padding: 6rpx 16rpx; border-radius: 20rpx;
+  background: rgba(0,0,0,0.5); color: #fff; font-weight: 500;
+}
+
+/* Body */
+.rec-body { padding: 24rpx 28rpx 28rpx; }
+.rec-title {
+  font-size: 34rpx; font-weight: 600; color: #24211C;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; margin-bottom: 10rpx; line-height: 1.4;
+}
+.rec-reason {
+  font-size: 26rpx; color: #857F74; line-height: 1.6;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; margin-bottom: 12rpx;
+}
+.rec-meta { display: flex; align-items: center; }
+
+/* Error */
+.error-state { display: flex; flex-direction: column; align-items: center; padding: 200rpx 0; }
+.error-icon { font-size: 80rpx; margin-bottom: 20rpx; }
+.error-text { font-size: 30rpx; color: #9A948A; margin-bottom: 30rpx; }
+.retry-btn { background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%); color: #fff; border-radius: 40rpx; font-size: 30rpx; padding: 16rpx 48rpx; border: none; }
+
+/* Empty */
+.empty-state { display: flex; flex-direction: column; align-items: center; padding: 160rpx 0; text-align: center; }
+.empty-icon { font-size: 100rpx; margin-bottom: 24rpx; }
+.empty-title { font-size: 34rpx; font-weight: 600; color: #24211C; margin-bottom: 12rpx; }
+.empty-desc { font-size: 28rpx; color: #9A948A; line-height: 1.6; padding: 0 40rpx; }

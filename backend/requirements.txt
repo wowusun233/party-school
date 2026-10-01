@@ -1,0 +1,26 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy[asyncio]==2.0.36
+# asyncmy is ONLY needed when DATABASE_URL points at MySQL. It has no prebuilt
+# Windows wheel and would have to be compiled with Visual C++ Build Tools, so it
+# is disabled here to keep the default SQLite setup installable everywhere.
+# Using MySQL? Uncomment the line below before installing.
+# asyncmy==0.2.9
+alembic==1.14.1
+pydantic==2.10.4
+pydantic-settings==2.7.1
+pyjwt==2.10.1
+argon2-cffi==23.1.0
+openai==1.60.0
+openpyxl==3.1.5
+sqlglot==25.34.0
+python-multipart==0.0.19
+httpx==0.28.1
+pytest==8.3.4
+pytest-asyncio==0.25.0
+aiosqlite==0.20.0
+
+# 关怀模式:语音合成(朗读全文 / 自动读题)。edge-tts 依赖 aiohttp,运行时需联网访问微软 TTS 接口。
+# 国内安装请用镜像:pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+edge-tts==7.2.8
+aiohttp==3.14.3

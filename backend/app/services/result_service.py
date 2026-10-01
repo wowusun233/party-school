@@ -1,0 +1,544 @@
+"""Test result service — attempt start, answer submission, grading, and results."""
+
+import random
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.core.exceptions import BadRequestException, ForbiddenException, NotFoundException
+from app.core.pagination import PaginationParams, paginate
+from app.models.exam_paper import ExamPaper, PaperQuestion, PaperStatusEnum
+from app.models.question import Question
+from app.models.test import Test, TestStatusEnum
+from app.models.test_result import (
+    ResultStatusEnum,
+    TestAnswer,
+    TestResult,
+)
+from app.repositories.base import BaseRepository
+
+
+# ── Internal helpers ────────────────────────────────────────────────────────────
+
+
+def _normalize_options(raw: Any) -> list[dict[str, str]]:
+    """Normalize question options to [{key, text}] format regardless of DB storage."""
+    if isinstance(raw, dict):
+        return [{"key": k, "text": v} for k, v in raw.items()]
+    if isinstance(raw, list):
+        result = []
+        for o in raw:
+            if isinstance(o, dict):
+                result.append(o)
+            elif isinstance(o, str):
+                result.append({"key": o, "text": o})
+        return result
+    return []
+
+
+def _shuffled_option_keys(question: Any) -> str | None:
+    """生成打乱后的选项键顺序(如 "C,A,D,B"),用于选项乱序。
+
+    只重排展示顺序、不改变选项键本身,因此判分逻辑无需任何改动。
+    判断题等仅两个选项的题保持原序(正确/错误语义上有序,打乱会让考生困惑)。
+    """
+    raw = question.options
+    keys: list[str] = []
+    if isinstance(raw, dict):
+        keys = list(raw.keys())
+    elif isinstance(raw, list):
+        keys = [
+            (o.get("key") if isinstance(o, dict) else o) for o in raw
+        ]
+        keys = [k for k in keys if k]
+    if len(keys) <= 2:
+        return None
+
+    shuffled = keys[:]
+    random.shuffle(shuffled)
+    if shuffled == keys:
+        # 极小概率与原顺序相同 —— 轮转一位,确保确实打乱
+        shuffled = shuffled[1:] + shuffled[:1]
+    return ",".join(shuffled)
+
+
+def _compare_answer(user_answer: str, correct_answer: str, question_type: str, options: Any = None) -> bool:
+    """Compare user answer with correct answer based on question type.
+
+    For true-false questions with letter-keyed options (A/B → 正确/错误),
+    the user submits the option key but the DB stores the Chinese text — we
+    need to map through the options to compare correctly.
+    """
+    if question_type == "true_false":
+        if options and isinstance(options, dict):
+            option_keys = list(options.keys())
+            # If options use letter keys (A, B), map user's key to the meaning
+            if option_keys and option_keys[0] in ('A', 'B', 'C', 'D'):
+                user_val = options.get(user_answer, user_answer)
+                return str(user_val).strip() == str(correct_answer).strip()
+        # Fallback: direct comparison (both sides are Chinese text)
+        return str(user_answer).strip() == str(correct_answer).strip()
+
+    if question_type == "multi_choice":
+        # Multi-choice: handle both comma-separated ("A,B,D") and concatenated ("ABD") formats
+        def _parse_multi(ans: str) -> set[str]:
+            ans = str(ans).strip()
+            if "," in ans or "，" in ans:
+                return set(a.strip() for a in ans.replace("，", ",").split(",") if a.strip())
+            else:
+                # No comma: treat each character as an option key
+                return set(ch for ch in ans if ch.strip())
+        user_set = _parse_multi(user_answer)
+        correct_set = _parse_multi(correct_answer)
+        return user_set == correct_set
+    else:
+        # Single choice: exact match (both use option keys like A/B/C/D)
+        return user_answer.strip().lower() == correct_answer.strip().lower()
+
+
+# ── Public API ──────────────────────────────────────────────────────────────────
+
+
+async def start_attempt(
+    db: AsyncSession,
+    test_id: int,
+    user_id: int,
+) -> dict[str, Any]:
+    """Start a new test attempt.
+
+    Validates the test is published and within its time window, checks
+    max_attempts, creates a TestResult, and returns questions (without answers).
+    """
+    # Validate test
+    test = await BaseRepository.get_by_id(db, Test, test_id)
+    if test is None:
+        raise NotFoundException("考试不存在")
+
+    if test.status != TestStatusEnum.published:
+        raise BadRequestException("考试未发布，无法开始答题")
+
+    now = datetime.now(timezone.utc)
+    # SQLite stores naive datetimes — make them tz-aware for comparison
+    tz = timezone.utc
+    test_start = test.start_time.replace(tzinfo=tz) if test.start_time else None
+    test_end = test.end_time.replace(tzinfo=tz) if test.end_time else None
+    if test_start and now < test_start:
+        raise BadRequestException("考试尚未开始")
+    if test_end and now > test_end:
+        raise BadRequestException("考试已结束")
+
+    # Check attempt limits
+    attempt_count_result = await db.execute(
+        select(func.count(TestResult.id)).where(
+            TestResult.test_id == test_id,
+            TestResult.user_id == user_id,
+        )
+    )
+    attempt_count = attempt_count_result.scalar() or 0
+    if attempt_count >= test.max_attempts:
+        raise BadRequestException(f"已达到最大考试次数（{test.max_attempts}次）")
+
+    # 载入本次可发放的试卷候选(超星式随机发放)
+    paper_options = (
+        selectinload(ExamPaper.paper_questions).selectinload(PaperQuestion.question)
+    )
+    if test.paper_group_id:
+        # 平行卷组:取组内非归档卷
+        papers_result = await db.execute(
+            select(ExamPaper)
+            .options(paper_options)
+            .where(
+                ExamPaper.paper_group_id == test.paper_group_id,
+                ExamPaper.status != PaperStatusEnum.archived,
+            )
+            .order_by(ExamPaper.set_index)
+        )
+        candidates = list(papers_result.scalars().all())
+        if not candidates:
+            raise NotFoundException("试卷组内没有可用试卷")
+    elif test.paper_ids:
+        # 直接指定的多张平行卷
+        papers_result = await db.execute(
+            select(ExamPaper)
+            .options(paper_options)
+            .where(
+                ExamPaper.id.in_(test.paper_ids),
+                ExamPaper.status != PaperStatusEnum.archived,
+            )
+        )
+        by_id = {p.id: p for p in papers_result.scalars().all()}
+        candidates = [by_id[pid] for pid in test.paper_ids if pid in by_id]
+        if not candidates:
+            raise NotFoundException("考试指定的试卷均不可用")
+    else:
+        paper_result = await db.execute(
+            select(ExamPaper).options(paper_options).where(ExamPaper.id == test.paper_id)
+        )
+        single = paper_result.scalar_one_or_none()
+        if single is None:
+            raise NotFoundException("试卷不存在")
+        candidates = [single]
+
+    # 优先发该生本次考试未领过的卷(重考换卷);超过套数时随机兜底(与超星一致)
+    used_result = await db.execute(
+        select(TestResult.paper_id).where(
+            TestResult.test_id == test_id,
+            TestResult.user_id == user_id,
+            TestResult.paper_id.isnot(None),
+        )
+    )
+    used_ids = {row[0] for row in used_result}
+    unused = [p for p in candidates if p.id not in used_ids]
+    paper = random.choice(unused) if unused else random.choice(candidates)
+
+    # Create result(记录随机分配到的试卷快照,供判分与重考换卷使用)
+    attempt_number = attempt_count + 1
+    test_result = TestResult(
+        test_id=test_id,
+        user_id=user_id,
+        paper_id=paper.id,
+        attempt_number=attempt_number,
+        start_time=now,
+        max_score=float(paper.total_score),
+        status=ResultStatusEnum.in_progress,
+    )
+    db.add(test_result)
+    await db.flush()
+
+    # Build questions response (no answers)
+    # 乱序防作弊(超星式):题目顺序按考生打乱;选项顺序按考生打乱并记入答题记录。
+    #
+    # 乱序设置在【试卷】上而非考试上：平行卷每套独立随机抽题（题目不同），
+    # 同一套内再按考生打乱顺序（顺序不同），两者叠加才是完整的一人一卷。
+    # 考试继承所领试卷的设置，见 paper.shuffle_questions / shuffle_options。
+    paper_questions = sorted(paper.paper_questions, key=lambda x: x.sort_order)
+    if paper.shuffle_questions:
+        random.shuffle(paper_questions)
+
+    questions = []
+    for idx, pq in enumerate(paper_questions):
+        if pq.question:
+            option_order = (
+                _shuffled_option_keys(pq.question) if paper.shuffle_options else None
+            )
+            options = _normalize_options(pq.question.options)
+            if option_order:
+                by_key = {o["key"]: o for o in options}
+                options = [by_key[k] for k in option_order.split(",") if k in by_key]
+
+            questions.append({
+                "id": pq.question.id,
+                "question_type": pq.question.question_type.value
+                if hasattr(pq.question.question_type, "value")
+                else pq.question.question_type,
+                "stem": pq.question.stem,
+                "options": options,
+                "sort_order": idx,
+            })
+
+            # Prepare an answer placeholder(记录本次的顺序,供判分后回顾一致展示)
+            answer = TestAnswer(
+                result_id=test_result.id,
+                question_id=pq.question.id,
+                score_awarded=0,
+                sort_order=idx,
+                option_order=option_order,
+            )
+            db.add(answer)
+
+    await db.commit()
+
+    end_time_limit = None
+    if paper.duration_minutes:
+        from datetime import timedelta
+
+        end_time_limit = now + timedelta(minutes=paper.duration_minutes)
+
+    return {
+        "attempt_id": test_result.id,
+        "test_title": test.title,
+        "duration_minutes": paper.duration_minutes,
+        "start_time": now,
+        "end_time_limit": end_time_limit,
+        "paper_id": paper.id,
+        "paper_title": paper.title,
+        "questions": questions,
+    }
+
+
+async def submit_answer(
+    db: AsyncSession,
+    attempt_id: int,
+    question_id: int,
+    user_answer: str,
+) -> dict[str, Any]:
+    """Submit or update an answer for a single question within an attempt."""
+    # Find or create answer
+    result = await db.execute(
+        select(TestAnswer).where(
+            TestAnswer.result_id == attempt_id,
+            TestAnswer.question_id == question_id,
+        )
+    )
+    answer = result.scalar_one_or_none()
+
+    if answer is None:
+        # Check attempt exists
+        test_result = await BaseRepository.get_by_id(db, TestResult, attempt_id)
+        if test_result is None:
+            raise NotFoundException("答题记录不存在")
+        if test_result.status != ResultStatusEnum.in_progress:
+            raise BadRequestException("已提交的考试无法修改答案")
+
+        answer = TestAnswer(
+            result_id=attempt_id,
+            question_id=question_id,
+            user_answer=user_answer,
+        )
+        db.add(answer)
+    else:
+        answer.user_answer = user_answer
+
+    await db.flush()
+
+    # Auto-grade: get question to compare
+    question = await BaseRepository.get_by_id(db, Question, question_id)
+    if question:
+        is_correct = _compare_answer(
+            user_answer,
+            question.answer,
+            question.question_type.value
+            if hasattr(question.question_type, "value")
+            else question.question_type,
+            options=question.options,
+        )
+        answer.is_correct = is_correct
+
+        # Get score from paper_question: 优先结果行的试卷快照(平行卷),旧数据回退 Test.paper_id
+        tr_result = await db.execute(
+            select(TestResult.test_id, TestResult.paper_id, Test)
+            .join(Test, Test.id == TestResult.test_id)
+            .where(TestResult.id == attempt_id)
+        )
+        tr_row = tr_result.one_or_none()
+        paper_id = None
+        if tr_row:
+            paper_id = tr_row[1] or (tr_row[2].paper_id if tr_row[2] else None)
+
+        if paper_id:
+            pq_result = await db.execute(
+                select(PaperQuestion).where(
+                    PaperQuestion.paper_id == paper_id,
+                    PaperQuestion.question_id == question_id,
+                )
+            )
+            pq = pq_result.scalar_one_or_none()
+        else:
+            pq = None
+
+        answer.score_awarded = (pq.score if pq and pq.score else question.score) if is_correct else 0.0
+
+    await db.commit()
+    await db.refresh(answer)
+
+    return {
+        "id": answer.id,
+        "question_id": question_id,
+        "is_correct": answer.is_correct,
+        "message": "答案已保存",
+    }
+
+
+async def submit_attempt(
+    db: AsyncSession,
+    attempt_id: int,
+) -> TestResult:
+    """Finalize a test attempt: calculate total score, determine pass/fail."""
+    test_result = await BaseRepository.get_by_id(db, TestResult, attempt_id)
+    if test_result is None:
+        raise NotFoundException("答题记录不存在")
+
+    if test_result.status != ResultStatusEnum.in_progress:
+        raise BadRequestException("该试卷已提交，无法重复提交")
+
+    # Calculate total score
+    score_result = await db.execute(
+        select(func.sum(TestAnswer.score_awarded)).where(
+            TestAnswer.result_id == attempt_id
+        )
+    )
+    total_score = float(score_result.scalar() or 0)
+
+    # Get paper pass score: 优先结果行的试卷快照(平行卷),旧数据回退 Test.paper_id
+    paper = None
+    if test_result.paper_id:
+        paper = await BaseRepository.get_by_id(db, ExamPaper, test_result.paper_id)
+    elif test_result.test_id:
+        test = await BaseRepository.get_by_id(db, Test, test_result.test_id)
+        if test and test.paper_id:
+            paper = await BaseRepository.get_by_id(db, ExamPaper, test.paper_id)
+
+    pass_score = float(paper.pass_score) if paper else 0.0
+    is_passed = total_score >= pass_score
+
+    test_result.total_score = total_score
+    test_result.is_passed = is_passed
+    test_result.status = ResultStatusEnum.submitted
+    test_result.submit_time = datetime.now(timezone.utc)
+
+    await db.commit()
+    # Reload with eager-loaded relationships for Pydantic serialization
+    reload_result = await db.execute(
+        select(TestResult)
+        .options(
+            selectinload(TestResult.test),
+            selectinload(TestResult.answers).selectinload(TestAnswer.question),
+        )
+        .where(TestResult.id == attempt_id)
+    )
+    return reload_result.scalar_one()
+
+
+async def get_attempt_result(
+    db: AsyncSession,
+    attempt_id: int,
+    user_id: int,
+) -> dict[str, Any]:
+    """Return the full result for an attempt, including answer details.
+
+    Only includes correct answers if the attempt is submitted.
+    """
+    test_result = await db.execute(
+        select(TestResult)
+        .options(
+            selectinload(TestResult.test),
+            selectinload(TestResult.answers).selectinload(TestAnswer.question),
+        )
+        .where(TestResult.id == attempt_id)
+    )
+    test_result = test_result.scalar_one_or_none()
+    if test_result is None:
+        raise NotFoundException("答题记录不存在")
+
+    # Authorization
+    if test_result.user_id != user_id:
+        raise ForbiddenException("无权查看他人的答题记录")
+
+    is_submitted = test_result.status in (
+        ResultStatusEnum.submitted,
+        ResultStatusEnum.graded,
+    )
+
+    answers = []
+    for ans in sorted(test_result.answers, key=lambda x: x.sort_order):
+        answer_data = {
+            "id": ans.id,
+            "question_id": ans.question_id,
+            "user_answer": ans.user_answer,
+            "is_correct": ans.is_correct if is_submitted else None,
+            "score_awarded": float(ans.score_awarded) if is_submitted and ans.score_awarded else 0.0,
+        }
+
+        if is_submitted and ans.question:
+            # Normalize correct_answer for true_false: if answer is Chinese text (正确/错误)
+            # but options use letter keys (A/B), convert to key so frontend can match
+            correct_ans = ans.question.answer
+            if ans.question_type == "true_false" and ans.question.options:
+                opts = ans.question.options
+                if isinstance(opts, dict):
+                    keys = list(opts.keys())
+                    if keys and keys[0] in ('A', 'B', 'C', 'D'):
+                        # Find which option text matches the answer
+                        for k, v in opts.items():
+                            if str(v).strip() == str(correct_ans).strip():
+                                correct_ans = k
+                                break
+            answer_data["correct_answer"] = correct_ans
+            answer_data["analysis"] = ans.question.analysis
+            answer_data["stem"] = ans.stem
+            answer_data["question_type"] = ans.question_type
+            answer_data["options"] = ans.options
+            # Normalize true-false display: if user answered via option key (A/B),
+            # convert to Chinese text for readable review
+            if ans.question.question_type.value == "true_false" if hasattr(ans.question.question_type, "value") else ans.question.question_type == "true_false":
+                opts = ans.question.options if isinstance(ans.question.options, dict) else {}
+                if opts:
+                    keys = list(opts.keys())
+                    if keys and keys[0] in ('A', 'B', 'C', 'D'):
+                        # Map user answer key to Chinese text
+                        answer_data["user_answer_display"] = opts.get(ans.user_answer, ans.user_answer)
+                        answer_data["correct_answer_display"] = opts.get(ans.question.answer, ans.question.answer)
+
+        answers.append(answer_data)
+
+    return {
+        "id": test_result.id,
+        "test_id": test_result.test_id,
+        "test_title": test_result.test.title if test_result.test else "",
+        "attempt_number": test_result.attempt_number,
+        "start_time": test_result.start_time,
+        "submit_time": test_result.submit_time,
+        "total_score": float(test_result.total_score) if test_result.total_score else 0.0,
+        "max_score": float(test_result.max_score) if test_result.max_score else 0.0,
+        "is_passed": test_result.is_passed,
+        "status": test_result.status.value
+        if hasattr(test_result.status, "value")
+        else test_result.status,
+        "answers": answers,
+    }
+
+
+async def get_my_results(
+    db: AsyncSession,
+    user_id: int,
+    params: PaginationParams,
+) -> dict[str, Any]:
+    """Return a paginated list of a user's own test results."""
+    from app.models.user import User
+    query = (
+        select(TestResult)
+        .options(
+            selectinload(TestResult.test),
+            selectinload(TestResult.user).selectinload(User.organization),
+            selectinload(TestResult.answers).selectinload(TestAnswer.question),
+        )
+        .where(TestResult.user_id == user_id)
+        .order_by(TestResult.created_at.desc())
+    )
+
+    return await paginate(
+        db=db,
+        query=query,
+        page=params.page,
+        page_size=params.page_size,
+    )
+
+
+async def get_test_results(
+    db: AsyncSession,
+    test_id: int,
+    params: PaginationParams,
+) -> dict[str, Any]:
+    """Admin view: return all results for a given test."""
+    from app.models.user import User
+    from app.models.organization import Organization
+    query = (
+        select(TestResult)
+        .options(
+            selectinload(TestResult.test),
+            selectinload(TestResult.user).selectinload(User.organization),
+            selectinload(TestResult.answers).selectinload(TestAnswer.question),
+        )
+        .where(TestResult.test_id == test_id)
+        .order_by(TestResult.total_score.desc())
+    )
+
+    return await paginate(
+        db=db,
+        query=query,
+        page=params.page,
+        page_size=params.page_size,
+    )

@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "考试详情",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  }
+}

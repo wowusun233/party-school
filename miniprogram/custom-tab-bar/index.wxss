@@ -1,0 +1,123 @@
+/* tabBar 组件在 page 之外渲染，字体必须显式声明，不会继承 page 的宋体。
+   ⚠️ 第二条选择器是保命的:自定义 tabBar 的宿主节点由基础库生成,
+   不同基础库版本下的节点名不一致(wx-page / page-container 之类),
+   组件样式隔离 + 后代选择器都依赖它能匹配上 —— 匹配不上时整条
+   position: fixed 就会失效，tabBar 会掉回文档流、跑到页面顶部。 */
+wx-page .tab-bar,
+.tab-bar {
+  /* ⚠️ 必须自己钉在底部:微信只为「原生 tabBar」预留固定区域,
+     自定义 tabBar 组件是挂在页面容器里的普通节点 —— 不写 position: fixed,
+     它就会以文档流的形式渲染在最前面,把整页内容顶下去、整页布局互相压叠
+     (症状:页面最上面出现一整屏空白 + tab 项被 justify-content: center 拉开,
+     间隔几十像素散在整页上,底部反而没有 tabBar)。
+     层级:压住页面内容与 nav-bar(同为 50 时后渲染的赢),低于各页弹窗遮罩(100+)。 */
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
+  display: flex;
+  background: #F6F1DE;
+  border-top: 1rpx solid #E3DAC0;
+  padding-bottom: constant(safe-area-inset-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
+  font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
+}
+
+/* 高度用 px 而不是 rpx：微信预留给 tabBar 的区域是固定 50px，用 rpx 在大屏机型上会偏高被裁切 */
+.tab-item {
+  flex: 1;
+  height: 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #6B665C; /* 原为 #6B665C666(9 位十六进制,非法)→ 整条声明被丢弃 */
+}
+
+/* 选中色沿用原来的 tabBar.selectedColor */
+.tab-item.active {
+  color: #D94234;
+}
+
+/* ── 中间那格:AI 助手(浮起圆钮) ──────────────────────────────
+   机器脸是纯 CSS 画的(与文章详情页的 AI 助教同一份画法)。
+   ⚠️ 定位参照必须是**格子**而不是整条 .tab-bar:
+      .tab-bar 带 padding-bottom: env(safe-area-inset-bottom)(iPhone 上 34px),
+      绝对定位的 bottom 会相对"含安全区的总高度"算,圆钮会整体下沉一个安全区的高度(踩过)。
+   ⚠️ 圆钮里的机器人脸用 flex 居中,不要手算 left/top:
+      小程序 view 默认 content-box,带 4px 边框时内容盒是 58 不是 50,
+      按 border-box 算坐标会让脸偏左 4px、偏下 2px(踩过)。 */
+.tab-item.ai { position: relative; overflow: visible; }
+
+.ai-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #D94234;
+  border: 4px solid #F6F1DE;
+  box-shadow: 0 4px 12px rgba(217, 66, 52, 0.35);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 天线点 */
+.ai-antenna {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  margin-bottom: 3px;
+}
+
+/* 脸板 */
+.ai-face {
+  width: 36px;
+  height: 28px;
+  border-radius: 9px;
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.ai-eyes { display: flex; gap: 5px; margin-bottom: 3px; }
+
+.ai-eye {
+  width: 6px;
+  height: 10px;
+  border-radius: 50%/40%;
+  background: #A82A20;
+}
+
+.ai-mouth {
+  width: 11px;
+  height: 3px;
+  border-radius: 40%;
+  background: #A82A20;
+}
+
+.ai-text { color: #A32A29; }
+
+.tab-icon {
+  width: 27px;
+  height: 27px;
+  margin-bottom: 1px;
+}
+
+.tab-text {
+  /* 原生 tabBar 是 10px；宋体在 10px 下笔画太细几乎看不清，提到 11px（50px 高度还放得下） */
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+/* 关怀模式没有 tabBar(整条不渲染,见 index.wxml 的 wx:if),
+   原来那套 .tab-bar.care 大字样式已随消息页一起删除。 */

@@ -1,0 +1,128 @@
+<view class="agent-page {{careRootClass}}">
+  <nav-bar title="AI 助教" />
+
+  <!-- 作用域提示：让学员知道它知道什么 -->
+  <view class="scope-bar">
+    <text class="scope-text" wx:if="{{scope}}">正在基于《{{scope}}》回答</text>
+    <text class="scope-text" wx:else>通用问答</text>
+  </view>
+
+  <scroll-view class="chat-scroll" scroll-y scroll-into-view="{{scrollIntoView}}" scroll-with-animation>
+    <!-- 空态：直接给三个可点的问题（不再解释能力范围，顶部作用域提示已说明） -->
+    <view class="empty-guide" wx:if="{{messages.length === 0}}">
+      <view class="quick-ask" wx:for="{{quickAsks}}" wx:key="*this" data-text="{{item}}" bindtap="onPickSuggestion">
+        <text>{{item}}</text>
+      </view>
+    </view>
+
+    <!-- 消息列表 -->
+    <view class="msg-row {{item.role}}" wx:for="{{messages}}" wx:key="id" id="msg-{{item.id}}">
+      <view class="bubble {{item.role}} {{item.failed ? 'failed' : ''}}">
+        <text class="bubble-text">{{item.content}}</text>
+        <text class="cursor" wx:if="{{item.streaming}}">▌</text>
+        <text class="stopped" wx:if="{{item.stopped}}">· 已停止</text>
+      </view>
+
+      <!-- AI 消息的操作区（生成中不显示） -->
+      <block wx:if="{{item.role === 'assistant' && !item.streaming && !item.failed}}">
+        <view class="msg-tools">
+          <!-- 复制：纯 CSS 的双层方框图标 -->
+          <view class="copy-icon" data-content="{{item.content}}" bindtap="onCopy">
+            <view class="copy-back"></view>
+            <view class="copy-front"></view>
+          </view>
+        </view>
+
+        <!-- 更多问题：独立区块（不是一行小字） -->
+        <view class="more-bar" data-index="{{index}}" bindtap="onToggleFollowups">
+          <view class="more-bar-left">
+            <view class="more-bar-icon"></view>
+            <text class="more-bar-text">更多问题</text>
+          </view>
+          <text class="more-bar-action">{{item.followupsOpen ? '收起 ▲' : '展开 ▼'}}</text>
+        </view>
+
+        <!-- 推荐追问：点开才向后端要（省 token） -->
+        <view class="followups" wx:if="{{item.followupsOpen}}">
+          <view class="followups-tip" wx:if="{{item.followupsLoading}}">
+            <text>正在想你可能想问什么…</text>
+          </view>
+          <block wx:elif="{{item.followups.length}}">
+            <view
+              class="followup-item"
+              wx:for="{{item.followups}}"
+              wx:for-item="q"
+              wx:for-index="qi"
+              wx:key="*this"
+              data-text="{{q}}"
+              bindtap="onPickSuggestion"
+            >
+              <text>{{q}}</text>
+            </view>
+          </block>
+          <view class="followups-tip" wx:else>
+            <text>暂时没有推荐问题</text>
+          </view>
+        </view>
+      </block>
+    </view>
+
+    <view class="scroll-pad"></view>
+  </scroll-view>
+
+  <!-- 停止按钮：只要还有字在往外显示就一直可用（含只剩动画的阶段） -->
+  <view class="stop-bar" wx:if="{{sending}}">
+    <view class="stop-btn" bindtap="onStopStream">◉ 停止生成</view>
+  </view>
+
+  <!-- 输入栏:两种形态,**高度一致**(切换时底栏不跳)。
+       打字态 = 输入框 + 计数器 + 话筒切换键 + 发送;语音态 = 键盘图标 + 整条「按住 说话」。
+       ⚠️ 话筒键只是**切换键**(点它不录音);真正录音是按住那一条。
+       ⚠️ sending 时两种形态一起禁用:生成中不许录音。 -->
+  <view class="input-bar">
+    <block wx:if="{{voiceMode}}">
+      <view class="chat-kb" bindtap="onToggleVoiceMode">
+        <view class="chat-kb-row">
+          <view class="chat-kb-dot"></view>
+          <view class="chat-kb-dot"></view>
+          <view class="chat-kb-dot"></view>
+        </view>
+        <view class="chat-kb-bar"></view>
+      </view>
+      <view class="chat-hold {{recording ? 'rec' : ''}} {{sending ? 'off' : ''}}"
+            bindtouchstart="onMicStart" bindtouchend="onMicEnd" bindtouchcancel="onMicCancel">
+        <view class="chat-hold-mic">
+          <view class="chm-cap"></view>
+          <view class="chm-arc"></view>
+          <view class="chm-stem"></view>
+        </view>
+        <text class="chat-hold-text">{{recording ? '松开 结束' : '按住 说话'}}</text>
+      </view>
+    </block>
+    <block wx:else>
+      <input
+        class="chat-input"
+        value="{{input}}"
+        focus="{{inputFocus}}"
+        placeholder="就这份材料提问…"
+        maxlength="{{maxLen}}"
+        confirm-type="send"
+        bindinput="onInput"
+        bindconfirm="onSend"
+        disabled="{{sending}}"
+      />
+      <text class="counter">{{input.length}}/{{maxLen}}</text>
+      <view class="chat-mic {{sending ? 'disabled' : ''}}" bindtap="onToggleVoiceMode">
+        <view class="mic-cap"></view>
+        <view class="mic-arc"></view>
+        <view class="mic-stem"></view>
+      </view>
+      <view class="send-btn {{input && !sending ? '' : 'disabled'}}" bindtap="onSend">{{sending ? '生成中' : '发送'}}</view>
+    </block>
+  </view>
+
+  <view class="agent-foot">
+    <text class="foot-note">AI 生成内容仅供参考，以教材原文为准</text>
+    <text class="foot-clear" wx:if="{{messages.length > 0}}" bindtap="onNewTopic">开启新话题</text>
+  </view>
+</view>

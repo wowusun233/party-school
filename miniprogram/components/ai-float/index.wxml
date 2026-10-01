@@ -1,0 +1,100 @@
+<!-- 关怀模式不显示 AI 悬浮窗：老人不需要，且语音播报已覆盖同类需求 -->
+<block wx:if="{{!careMode}}">
+
+  <!-- ① 底部对话面板 -->
+  <block wx:if="{{open}}">
+    <view class="af-mask" bindtap="onClose"></view>
+    <view class="af-sheet">
+      <view class="af-head">
+        <view class="af-robot s">
+          <view class="af-antenna"></view>
+          <view class="af-face">
+            <view class="af-eyes"><view class="af-eye"></view><view class="af-eye"></view></view>
+            <view class="af-mouth"></view>
+          </view>
+        </view>
+        <view class="af-who">
+          <view class="af-name">AI助手</view>
+          <view class="af-role">AI 智能助理</view>
+        </view>
+        <view class="af-x" bindtap="onClose">✕</view>
+      </view>
+
+      <scroll-view class="af-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
+        <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="af-msg-{{idx}}">
+          <view class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+          <!-- 跳转按钮：由后端在正文之后单独发出（不在正文里放标记）。
+               最多 2 个、文字最多 8 字，都是后端 sanitize 过的；前端仍会再校验路径。 -->
+          <view class="af-acts" wx:if="{{item.actions.length > 0}}">
+            <view class="af-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="path"
+                  data-path="{{act.path}}" data-params="{{act.params}}"
+                  bindtap="onActionTap" hover-class="af-act-hover">{{act.label}} →</view>
+          </view>
+        </view>
+        <!-- 建议问题:空对话时当引导,有对话后当"再问点什么"(移动也是这么做的) -->
+        <view class="af-chips" wx:if="{{!sending}}">
+          <view class="af-chip" wx:for="{{suggestions}}" wx:key="*this"
+                data-q="{{item}}" bindtap="onPickSuggestion">{{item}}</view>
+        </view>
+      </scroll-view>
+
+      <view class="af-foot">
+        <!-- 底栏两种形态,**高度完全一致**(切换时底栏不跳):
+             打字态 = 输入框 + 话筒切换键 + ↑;语音态 = 键盘图标 + 整条「按住 说话」。
+             ⚠️ 话筒键只是**切换键**(点它不录音),真正录音是按住那一条 ——
+                与中国移动关怀版 / 微信聊天的两步式一致(用户明确要求)。
+             ⚠️ 图标全部纯 CSS 画(与机器脸、↑ 同一套做法),不引图片资源。
+             ⚠️ 录音中整条反色(米黄底 + 红字 + 红描边)= 正在听;手指滑出 = 取消丢弃。
+             ⚠️ sending 时两种形态一起置灰。 -->
+        <block wx:if="{{voiceMode}}">
+          <view class="af-kb" bindtap="onToggleVoiceMode">
+            <view class="af-kb-row">
+              <view class="af-kb-dot"></view>
+              <view class="af-kb-dot"></view>
+              <view class="af-kb-dot"></view>
+            </view>
+            <view class="af-kb-bar"></view>
+          </view>
+          <view class="af-hold {{recording ? 'rec' : ''}} {{sending ? 'off' : ''}}"
+                bindtouchstart="onMicStart" bindtouchend="onMicEnd" bindtouchcancel="onMicCancel">
+            <view class="af-hold-mic">
+              <view class="af-hm-cap"></view>
+              <view class="af-hm-arc"></view>
+              <view class="af-hm-stem"></view>
+            </view>
+            <text class="af-hold-text">{{recording ? '松开 结束' : '按住 说话'}}</text>
+          </view>
+        </block>
+        <block wx:else>
+          <input class="af-input" value="{{draft}}" placeholder="请输入您要咨询的内容"
+                 confirm-type="send" bindinput="onInput" bindconfirm="onSend" />
+          <view class="af-mic {{sending ? 'disabled' : ''}}" bindtap="onToggleVoiceMode">
+            <view class="af-mic-cap"></view>
+            <view class="af-mic-arc"></view>
+            <view class="af-mic-stem"></view>
+          </view>
+          <view class="af-send {{sending ? 'off' : ''}}" bindtap="onSend">↑</view>
+        </block>
+      </view>    </view>
+  </block>
+
+  <!-- ② 圆形悬浮球(收起态):可拖动 + 右上角小 ✕ 完全关闭。
+       ⚠️ 球只在"没展开面板 且 没被关掉"时显示。
+       ⚠️ movable-area 必须显式给宽高(见 wxss 的注释)。 -->
+  <movable-area class="af-area" wx:if="{{!open && !dismissed}}">
+    <movable-view class="af-ball" direction="all" damping="30"
+                  x="{{ballX}}" y="{{ballY}}"
+                  bindchange="onBallMove" bindtouchend="onBallEnd">
+      <view class="af-robot s2" bindtap="onOpen">
+        <view class="af-antenna"></view>
+        <view class="af-face">
+          <view class="af-eyes"><view class="af-eye"></view><view class="af-eye"></view></view>
+          <view class="af-mouth"></view>
+        </view>
+      </view>
+      <!-- 小 ✕:catchtap 阻止冒泡,否则会同时触发球的 onOpen -->
+      <view class="af-close" catchtap="onDismiss">✕</view>
+    </movable-view>
+  </movable-area>
+
+</block>

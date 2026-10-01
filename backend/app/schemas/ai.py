@@ -1,0 +1,94 @@
+from datetime import date, datetime
+
+from pydantic import BaseModel
+
+
+class NLQueryRequest(BaseModel):
+    query_text: str
+
+
+class NLQueryResponse(BaseModel):
+    model_config = {"from_attributes": True}
+    answer_text: str
+    data: list[dict] = []
+    chart_config: dict | None = None
+    generated_sql: str = ""
+    suggested_questions: list[str] = []
+
+
+class RecommendationResponse(BaseModel):
+    model_config = {"from_attributes": True}
+    content_id: int
+    title: str
+    content_type: str
+    category_name: str | None = None
+    reason: str
+    cover_image_url: str | None = None
+
+
+class EvaluationRequest(BaseModel):
+    user_id: int
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class EvaluationResponse(BaseModel):
+    model_config = {"from_attributes": True}
+    composite_score: float
+    dimensions: dict
+    comments: str
+    suggestions: list[str]
+    weak_areas: list[str]
+    evaluation_date: datetime
+    period_start: date
+    period_end: date
+
+
+class EvaluationHistoryResponse(BaseModel):
+    model_config = {"from_attributes": True}
+    user_id: int
+    evaluations: list[EvaluationResponse]
+
+
+class QuestionAnalysisRequest(BaseModel):
+    question_id: int
+
+
+class QuestionAnalysisResponse(BaseModel):
+    model_config = {"from_attributes": True}
+    question_id: int
+    analysis: str
+    cached: bool = False
+    has_bank_analysis: bool = False
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    content_id: int | None = None
+    messages: list[ChatMessage] = []
+
+    # 对话来源渠道 —— 统计页按来源分开看（标准版助手 / 关怀版 / 文章页助教）。
+    #  前端要传，别让后端猜：关怀版和标准版是两套 UI、两拨用户，
+    #    混在一起就分不出"老人用得多还是年轻人用得多"。
+    # 取值见 app.models.ai_log.ChatSourceEnum；传了没约定的值会被归到 assistant（不报错）。
+    source: str = "assistant"
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    tokens: int = 0
+    scope: str = ""
+
+
+class FollowupRequest(BaseModel):
+    content_id: int | None = None
+    question: str = ""
+    answer: str = ""
+
+
+class FollowupResponse(BaseModel):
+    items: list[str] = []

@@ -1,0 +1,157 @@
+.container { padding: 24rpx; padding-bottom: 60rpx; background: #F6F1DE; min-height: 100vh; }
+
+.loading-wrap { text-align: center; padding: 200rpx 0; color: #9A948A; font-size: 30rpx; }
+
+/* Hero Card */
+.hero-card {
+  position: relative;
+  border-radius: 24rpx;
+  overflow: hidden;
+  margin-bottom: 24rpx;
+  min-height: 360rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hero-bg {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background: #FFFFFF;
+}
+.hero-content {
+  position: relative; z-index: 1;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 50rpx 0;
+}
+
+.hero-score-ring {
+  width: 200rpx; height: 200rpx; position: relative;
+  display: flex; align-items: center; justify-content: center;
+  margin-bottom: 20rpx;
+}
+.ring-bg {
+  position: relative; /* 只写 z-index 而元素是 static 时，真机内核对 flex 子项不一定生效 */
+  z-index: 2; /* 分数必须画在进度弧之上，否则被扇形盖住 */
+  width: 170rpx; height: 170rpx; border-radius: 50%;
+  /* 圆心必须不透明：半透明底挡不住扇形，弧会一直铺到圆心上压住分数 */
+  background: linear-gradient(rgba(217,66,52,0.06), rgba(217,66,52,0.06)), #FFFFFF;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.ring-score { font-size: 56rpx; color: #D94234; line-height: 1; font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif; }
+.ring-unit { font-size: 24rpx; color: #6B665C; margin-top: 4rpx; }
+.ring-arc {
+  position: absolute; top: 0; left: 0; width: 200rpx; height: 200rpx;
+  border-radius: 50%;
+}
+.hero-level { font-size: 36rpx; color: #24211C; letter-spacing: 2rpx; margin-bottom: 6rpx; }
+.hero-date { font-size: 24rpx; color: #9A948A; }
+
+/* Radar */
+.radar-card { padding-bottom: 10rpx; }
+.radar-wrap { display: flex; justify-content: center; padding: 10rpx 0; }
+.radar-canvas { width: 500rpx; height: 500rpx; }
+.eval-basis { margin-top: 10rpx; padding: 16rpx 20rpx; background: #F6F1DE; border-radius: 12rpx; }
+.basis-title { font-size: 26rpx; font-weight: 600; color: #9A6111; display: block; margin-bottom: 6rpx; }
+.basis-text { font-size: 24rpx; color: #7A550F; line-height: 1.6; }
+
+/* Cards */
+.card {
+  background: #fff; border-radius: 20rpx; padding: 30rpx;
+  margin-bottom: 20rpx; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
+}
+.card-header { margin-bottom: 24rpx; }
+.card-title { font-size: 32rpx; font-weight: 700; color: #24211C; }
+
+/* Dimensions */
+.dim-item { margin-bottom: 22rpx; }
+.dim-item:last-child { margin-bottom: 0; }
+.dim-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10rpx; }
+.dim-label { font-size: 28rpx; color: #3A362F; font-weight: 500; }
+.dim-pct { font-size: 28rpx; font-weight: 700; }
+.dim-track { width: 100%; height: 14rpx; background: #EDE6CE; border-radius: 7rpx; overflow: hidden; }
+.dim-fill { height: 100%; border-radius: 7rpx; transition: width 0.8s ease; }
+
+/* Comments */
+.comment-box {
+  background: linear-gradient(135deg, #F6F1DE, #FBF7EA);
+  border-left: 6rpx solid #D94234;
+  border-radius: 0 12rpx 12rpx 0;
+  padding: 24rpx;
+  margin-bottom: 12rpx;
+}
+.comment-box:last-child { margin-bottom: 0; }
+.comment-text { font-size: 30rpx; color: #4A463E; line-height: 1.8; }
+
+/* Suggestions */
+.suggest-item { display: flex; margin-bottom: 20rpx; align-items: flex-start; }
+.suggest-item:last-child { margin-bottom: 0; }
+.suggest-num {
+  width: 44rpx; height: 44rpx; border-radius: 50%;
+  background: #D94234;
+  color: #fff; font-size: 26rpx; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  margin-right: 16rpx; flex-shrink: 0;
+}
+.suggest-text { font-size: 30rpx; color: #3A362F; line-height: 1.7; flex: 1; }
+
+/* Buttons */
+.btns { display: flex; flex-direction: column; gap: 16rpx; margin-top: 10rpx; }
+
+/* 原生 button 自带默认行高与左右内边距,统一用 flex 才能真正居中文字 */
+.btn-primary, .btn-outline, .btn-danger {
+  width: 100%; height: 88rpx; font-size: 32rpx; border-radius: 44rpx;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; line-height: 1;
+}
+.btn-primary::after, .btn-outline::after, .btn-danger::after { border: none; }
+
+.btn-primary {
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff; font-weight: 600; border: none;
+  box-shadow: 0 6rpx 20rpx rgba(217,66,52,0.2);
+}
+.btn-outline {
+  background: #fff; color: #D94234; border: 2rpx solid #D94234;
+}
+.btn-danger {
+  background: #fff; color: #D94234; border: 2rpx solid #D9BDBB;
+}
+
+/* Error */
+.error-state { display: flex; flex-direction: column; align-items: center; padding: 200rpx 0; }
+.error-icon { font-size: 80rpx; margin-bottom: 20rpx; }
+.error-text { font-size: 30rpx; color: #9A948A; margin-bottom: 30rpx; }
+.retry-btn { background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%); color: #fff; border-radius: 40rpx; font-size: 30rpx; padding: 16rpx 48rpx; border: none; }
+
+/* Empty */
+.empty-state { display: flex; flex-direction: column; align-items: center; padding: 160rpx 0; text-align: center; }
+.empty-icon { font-size: 100rpx; margin-bottom: 24rpx; }
+.empty-title { font-size: 34rpx; font-weight: 600; color: #24211C; margin-bottom: 12rpx; }
+.empty-desc { font-size: 28rpx; color: #9A948A; line-height: 1.6; margin-bottom: 40rpx; padding: 0 40rpx; }
+
+/* ── 关怀模式评估页 ────────────────────────────── */
+.care-level {
+  display: inline-block;
+  font-size: 38rpx;
+  color: #8A5410;
+  background: #F6E8C9;
+  border-radius: 12rpx;
+  padding: 6rpx 32rpx;
+  margin-top: 20rpx;
+}
+/* ⚠️ canvas 必须写成 500rpx × 500rpx(与原 .radar-canvas 一致)。
+   绘制代码把画布定为 300×300 逻辑像素,宽高比一旦不是 1:1 图形会被拉变形 ——
+   所以不能用 width:100%。 */
+.care-radar { width: 500rpx; height: 500rpx; display: block; margin: 16rpx auto 0; }
+.care-sug {
+  font-size: 36rpx;
+  line-height: 1.9;
+  margin-top: 16rpx;
+  padding-left: 28rpx;
+  position: relative;
+}
+.care-sug::before {
+  content: '·';
+  position: absolute;
+  left: 6rpx;
+  color: #A32A29;
+}

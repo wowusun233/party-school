@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "AI评估报告",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "ai-float": "/components/ai-float/index",
+    "care-ai-sheet": "/components/care-ai-sheet/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  }
+}

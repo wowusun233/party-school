@@ -1,0 +1,90 @@
+<view class="container tab-content-safe {{careRootClass}} has-speak-bar">
+  <nav-bar title="考试中心" show-back="{{careMode}}" />
+
+  <!-- ═══════════ 关怀模式:两张大卡(删掉三分段 tab,只在这里不渲染) ═══════════ -->
+  <block wx:if="{{careMode}}">
+    <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="big-label">还没有考完的</view>
+      <view class="big-num">{{carePendingCount}}<text class="big-unit">场</text></view>
+      <view class="big-btn" wx:if="{{carePendingCount > 0}}" bindtap="onCareGoExam">去考试</view>
+      <view class="big-label" wx:else style="margin-top: 20rpx;">暂时没有要考的试</view>
+    </view>
+
+    <view class="big-card {{speakIndex === 1 ? 'speaking' : ''}}">
+      <view class="big-label">想练一练</view>
+      <view class="big-btn ghost" style="margin-top: 24rpx;" bindtap="onPractice">随机练习 100 题</view>
+    </view>
+  </block>
+
+  <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+  <block wx:else>
+  <!-- Practice Entry -->
+  <view class="practice-entry" bindtap="onPractice">
+    <image class="practice-icon" src="/images/icons/ic_practice.png" mode="aspectFit" />
+    <view class="practice-info">
+      <text class="practice-title">自主练习</text>
+      <text class="practice-desc">随机100题，自由练习，随时提交</text>
+    </view>
+    <text class="practice-arrow">></text>
+  </view>
+
+  <!-- Tab Bar -->
+  <view class="tab-bar">
+    <view
+      class="tab-item {{activeTab === index ? 'active' : ''}}"
+      wx:for="{{tabs}}"
+      wx:key="index"
+      wx:for-index="index"
+      wx:for-item="tab"
+      data-index="{{index}}"
+      bindtap="onTabTap"
+    >
+      {{tab}}
+    </view>
+  </view>
+
+  <!-- Test List -->
+  <view class="list-wrap">
+    <block wx:if="{{filteredTests.length > 0}}">
+      <view class="card test-card" wx:for="{{filteredTests}}" wx:key="id" data-index="{{index}}" bindtap="onTestTap">
+        <view class="test-header">
+          <text class="test-title">{{item.title}}</text>
+          <text class="tag tag-stamp tag-red test-type-tag">{{item.typeName}}</text>
+        </view>
+        <view class="test-info">
+          <text class="test-meta" wx:if="{{item.duration_minutes > 0}}">时长: {{item.duration_minutes}}分钟</text>
+          <text class="test-meta">题目: {{item.question_count || 0}}题</text>
+          <text class="test-meta">总分: {{item.total_score || 0}}分</text>
+          <text class="test-meta">及格: {{item.pass_score || 0}}分</text>
+        </view>
+        <!-- Score info (only when attempted) -->
+        <view class="test-score-row" wx:if="{{item.attempt_count > 0}}">
+          <text class="test-score-label">我的成绩</text>
+          <text class="test-score-value {{item.best_score >= item.pass_score ? 'passed' : 'failed'}}">{{item.best_score || 0}}分</text>
+          <text class="tag tag-status {{item.best_score >= item.pass_score ? 'tag-done' : 'tag-failed'}}">{{item.best_score >= item.pass_score ? '已通过' : '未通过'}}</text>
+          <text class="test-attempts">({{item.attempt_count}}/{{item.max_attempts}}次)</text>
+        </view>
+        <view class="test-score-row" wx:else>
+          <text class="test-score-label">我的成绩</text>
+          <text class="test-score-placeholder">暂未参加</text>
+        </view>
+        <view class="test-footer">
+          <text class="test-time">{{item.timeRange}}</text>
+          <text class="tag tag-status {{item.statusText === 'upcoming' ? 'tag-pending' : item.statusText === 'in_progress' ? 'tag-ongoing' : 'tag-muted'}}"><block wx:if="{{item.statusText === 'upcoming'}}">待开始</block><block wx:elif="{{item.statusText === 'in_progress'}}">进行中</block><block wx:else>已结束</block></text>
+        </view>
+      </view>
+    </block>
+    <view class="card empty-state" wx:else>
+      <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+      <text class="empty-title"><block wx:if="{{activeTab === 0}}">暂无待参加的考试</block><block wx:elif="{{activeTab === 1}}">暂无进行中的考试</block><block wx:else>暂无已完成的考试</block></text>
+    </view>
+  </view>
+
+  <view class="loading-more" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+  </block>
+
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+</view>

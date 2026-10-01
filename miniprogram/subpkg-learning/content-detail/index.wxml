@@ -1,0 +1,114 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="内容详情" />
+  <!-- Loading -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+
+  <!-- Content loaded -->
+  <block wx:elif="{{content}}">
+    <!-- Video Content -->
+    <block wx:if="{{contentType === 'video'}}">
+      <!-- Direct video URL (mp4, m3u8, etc.) -->
+      <block wx:if="{{isDirectVideo && !videoError}}">
+        <video
+          class="video-player"
+          src="{{videoUrl}}"
+          poster="{{posterUrl}}"
+          controls
+          show-fullscreen-btn="{{true}}"
+          show-play-btn="{{true}}"
+          show-center-play-btn="{{false}}"
+          object-fit="contain"
+          bindplay="onVideoPlay"
+          bindpause="onVideoPause"
+          bindended="onVideoEnded"
+          bindtimeupdate="onVideoProgress"
+          binderror="onVideoError"
+        />
+      </block>
+      <!-- External video link or video failed to load -->
+      <block wx:else>
+        <view class="external-video-card">
+          <view class="external-video-icon">视频</view>
+          <text class="external-video-label">外部视频链接</text>
+          <text class="external-video-url">{{content.video_url}}</text>
+          <text class="external-video-hint">小程序内无法直接播放此视频源</text>
+          <button class="copy-url-btn" bindtap="onCopyVideoUrl">复制链接在浏览器中打开</button>
+          <button class="open-browser-btn" bindtap="onOpenInBrowser">在浏览器中打开</button>
+        </view>
+      </block>
+      <view class="video-info">
+        <text class="content-title">{{content.title}}</text>
+        <view class="content-meta-row">
+          <text class="meta-item">视频</text>
+          <text class="meta-item" wx:if="{{content._durationText}}">时长 {{content._durationText}}</text>
+          <text class="meta-item" wx:if="{{content.source}}">来源 {{content.source}}</text>
+        </view>
+        <view class="progress-wrap" wx:if="{{isDirectVideo}}">
+          <text class="progress-label">观看进度: {{progressPercent}}%</text>
+          <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
+        </view>
+        <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
+      </view>
+    </block>
+
+    <!-- Article Content -->
+    <block wx:elif="{{contentType === 'article'}}">
+      <scroll-view class="article-scroll" scroll-y bindscroll="onArticleScroll" scroll-top="{{scrollTop}}">
+        <image wx:if="{{coverImageUrl}}" class="article-cover" src="{{coverImageUrl}}" mode="widthFix" />
+        <view class="article-header {{speakIndex === 0 ? 'speaking' : ''}}">
+          <text class="content-title">{{content.title}}</text>
+          <view class="content-meta-row">
+            <text class="meta-item">文章</text>
+            <text class="meta-item" wx:if="{{content.source}}">来源 {{content.source}}</text>
+          </view>
+          <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
+        </view>
+
+        <!-- Rich text body -->
+        <view class="article-body {{speakIndex === 1 ? 'speaking' : ''}}">
+          <rich-text nodes="{{htmlNodes}}" wx:if="{{htmlNodes}}" />
+          <view class="article-text" wx:else>
+            <text>{{content.body_text || content.body || content.content || '暂无内容'}}</text>
+          </view>
+        </view>
+
+        <!-- Complete Button -->
+        <view class="complete-section">
+          <view class="progress-wrap">
+            <text class="progress-label">阅读进度: {{progressPercent}}%</text>
+            <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
+          </view>
+          <button
+            class="complete-btn {{completed ? 'completed' : ''}}"
+            bindtap="onMarkComplete"
+            disabled="{{completed}}"
+          >
+            {{completed ? '已完成学习' : '标记为完成'}}
+          </button>
+        </view>
+      </scroll-view>
+    </block>
+
+    <!-- AI 助教：唯一入口，内容加载成功后才出现（图标是纯 CSS 画的机器人脸，无图片资源） -->
+    <view class="agent-fab" bindtap="onOpenAgent">
+      <view class="agent-fab-antenna"></view>
+      <view class="agent-fab-face">
+        <view class="agent-fab-eyes">
+          <view class="agent-fab-eye"></view>
+          <view class="agent-fab-eye"></view>
+        </view>
+        <view class="agent-fab-mouth"></view>
+      </view>
+    </view>
+  </block>
+
+  <!-- Error state -->
+  <view class="error-state" wx:elif="{{!loading}}">
+    <text class="error-text">内容加载失败</text>
+    <button class="retry-btn" bindtap="loadContent" data-id="{{contentId}}">重新加载</button>
+  </view>
+
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

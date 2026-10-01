@@ -1,0 +1,91 @@
+/* 占位块：额外留出 20rpx 的呼吸间距，替代原来 .container 的 padding-top */
+.nav-holder {
+  width: 100%;
+  margin-bottom: 20rpx;
+}
+
+/* 字体显式声明：组件样式隔离，不依赖 page 的继承 */
+/* 层级：要盖住页面内容（页面里最高是 z-index: 10 的悬浮条），
+   但必须低于各页面的弹窗遮罩（100 / 1000），否则弹窗会被导航栏切掉一条 */
+.nav-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  box-sizing: border-box;
+  border-bottom: 1rpx solid #E3DAC0;
+  font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
+}
+
+.nav-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nav-back {
+  position: relative;
+  z-index: 2;
+  width: 88rpx;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-back-hover {
+  opacity: 0.55;
+}
+
+/* CSS 画的返回箭头，省一张图，颜色跟随 color */
+.nav-back-arrow {
+  width: 18rpx;
+  height: 18rpx;
+  margin-left: 8rpx;
+  border-left: 4rpx solid currentColor;
+  border-bottom: 4rpx solid currentColor;
+  transform: rotate(45deg);
+}
+
+.nav-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  margin: 0 auto;
+  text-align: center;
+  font-size: 34rpx;
+  /* 宋体没有粗体字面，600 会被合成成伪粗体发糊；app.wxss 的全局规则进不来组件内部，这里也要写成常规 */
+  font-weight: 400;
+  letter-spacing: 2rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 标题不挡返回按钮的点击 */
+  pointer-events: none;
+}
+
+/* ── 关怀模式分支(组件样式隔离,必须写在组件内部) ─────────────────────── */
+.nav-bar.care {
+  border-bottom: 2rpx solid #B08D57;
+}
+
+.nav-bar.care .nav-title {
+  font-size: 40rpx;
+  color: #7A2320;
+}
+
+/* 放大的返回键:触摸区 128rpx(64px)× 44px;箭头 32rpx,旋转后约 22px 高,
+   比 40rpx 的标题略大 —— 适老化里箭头不能比字小。
+   标准模式(18rpx / 88rpx)保持不变。 */
+.nav-bar.care .nav-back {
+  width: 128rpx;
+}
+
+.nav-bar.care .nav-back-arrow {
+  width: 32rpx;
+  height: 32rpx;
+  border-left: 6rpx solid currentColor;
+  border-bottom: 6rpx solid currentColor;
+}

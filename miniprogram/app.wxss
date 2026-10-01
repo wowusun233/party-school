@@ -1,0 +1,144 @@
+/* 关怀模式(适老化)主题:页面根元素挂 "care care-fs-N" 时生效 */
+@import "care-mode.wxss";
+
+/* 全站字体：系统自带的宋体
+   iOS Songti SC / Windows 与多数安卓 SimSun / 其余兜底 serif。
+   不使用网络字体，原因见 app.js 顶部注释 */
+page {
+  font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
+  background-color: #F6F1DE;
+  font-size: 30rpx;
+  color: #24211C;
+  /* Safe area: ensure content is not obscured by notch / home indicator */
+  padding-bottom: constant(safe-area-inset-bottom);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* 表单控件在部分内核下不继承 page 字体，需显式声明 */
+button,
+input,
+textarea,
+picker,
+picker-view,
+label,
+.rich-text {
+  font-family: inherit;
+}
+
+/* 字重统一为常规（宋体没有粗体字面）
+   SimSun 只有 Regular，思源宋体当前也只加载了 400 那一个字重文件；
+   所以页面里所有 font-weight: 600/700 都会被浏览器「描边加粗」成伪粗体——
+   笔画外扩一圈，小字号下尤其糊。宋体页面本来就该靠「字号差 + 颜色」分层级。
+   各页面 wxss 里的 600/700 声明保留着，被这条规则压住；想恢复粗体删掉这条即可。 */
+page,
+view,
+text,
+button,
+input,
+textarea,
+picker,
+label,
+.rich-text {
+  font-weight: 400 !important;
+}
+
+/* 顶部间距统一交给 <nav-bar> 的占位块（已包含状态栏高度）。
+   这里用 !important 是为了压住各页面自己的 .container { padding: ... } 写法，
+   否则状态栏高度会被算两遍、页面顶部空一大截。 */
+.container {
+  padding: 24rpx;
+  padding-top: 0 !important;
+}
+
+/* 组件宿主节点：显式 block 布局，且弹性布局里不允许压缩占位块（答题页是 flex 纵向布局） */
+nav-bar {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* tab 页底部必须自己预留自定义 tabBar 的高度。
+   自定义 tabBar 是浮在页面之上的（官方也建议用 position: fixed 渲染），微信不给页面留位，
+   不给这段内边距，列表最后一张卡就会被 tabBar 压住。50px = .tab-item 的高度，
+   底部安全区已经由 page 的 padding-bottom 处理。 */
+.tab-content-safe {
+  padding-bottom: 50px;
+}
+
+/* 卡片：纸白底 + 1rpx 暖灰描边替代重阴影，圆角收到 8rpx（方正才庄重，原来的 16rpx 偏圆润） */
+.card {
+  background: #FFFFFF;
+  border-radius: 8rpx;
+  padding: 30rpx;
+  margin-bottom: 20rpx;
+  border: 1rpx solid #E3DAC0;
+  box-shadow: none;
+}
+
+/* ── Global Empty State ──────────────────────────── */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 80rpx 30rpx;
+}
+.empty-icon {
+  width: 90rpx;
+  height: 90rpx;
+  margin-bottom: 28rpx;
+  filter: brightness(0.6);
+  opacity: 0.7;
+}
+.empty-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #6B665C;
+  margin-bottom: 8rpx;
+  display: block;
+  text-align: center;
+}
+.empty-sub {
+  font-size: 26rpx;
+  color: #9A948A;
+  text-align: center;
+  display: block;
+}
+
+/* ── 标签体系（全站统一） ──────────────────────────
+   形状区分「信息种类」，颜色区分「状态」：
+   - .tag-stamp  类别标签（必修/选修/文章/视频/考试类型…）：方角 + 描边 + 字间距，印章式
+   - .tag-status 状态标签（进行中/学习中/已完成/已通过/未通过/待开始/已结束…）：淡色实底
+   两者高度严格一致：印章用 3rpx 内边距把 1rpx 描边抵消掉。
+   页面只加布局用的 margin，不要再自己写 font-size / padding / border-radius，
+   否则同一个状态在不同页面会长成不同大小（历史上就是这样长歪的）。 */
+.tag {
+  display: inline-block;
+  text-align: center;
+  flex-shrink: 0;
+  font-size: 22rpx;
+  line-height: 1; /* 行盒高度 = 字号，配合上下对称内边距即几何居中 */
+  padding: 4rpx 12rpx;
+}
+
+.tag-stamp {
+  padding: 3rpx 11rpx; /* 比状态标签各少 1rpx，抵消 1rpx 描边，两种标签外框一样高 */
+  border-radius: 2rpx;
+  letter-spacing: 2rpx;
+  border: 1rpx solid currentColor;
+}
+
+.tag-status {
+  border-radius: 8rpx;
+}
+
+/* 类别标签用色 */
+.tag-red { color: #D94234; }
+.tag-blue { color: #3E6B8C; }
+.tag-gray { color: #9A948A; }
+
+/* 状态标签用色 */
+.tag-ongoing { background: rgba(217,66,52,0.08); color: #D94234; } /* 进行中 / 学习中 */
+.tag-done { background: #EBF1EB; color: #3F7A4F; }                  /* 已完成 / 已通过 / 正确 */
+.tag-failed { background: rgba(217,66,52,0.08); color: #D94234; }   /* 未通过 / 错误 */
+.tag-pending { background: #F6E8C9; color: #9A6111; }               /* 待开始 */
+.tag-muted { background: #EDE6CE; color: #9A948A; }                 /* 已结束 / 未作答 */

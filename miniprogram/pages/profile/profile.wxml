@@ -1,0 +1,110 @@
+<view class="container tab-content-safe {{careRootClass}} has-speak-bar">
+  <nav-bar title="我的" show-back="{{careMode}}" />
+
+  <!-- 关怀模式入口:对齐移动/微信的惯例,放在「我的」而不是首页 -->
+  <view
+    class="care-switch"
+    wx:if="{{!careMode}}"
+    style="top: {{careBtnTop}}px;"
+    bindtap="onOpenCareMode"
+    hover-class="care-switch-hover"
+  >
+    <image class="care-switch-icon" src="/images/care/care.png" mode="aspectFit" />
+    <text class="care-switch-text">关怀版</text>
+  </view>
+
+  <!-- ═══════════ 关怀模式:身份 + 三个大数字 + 设置(功能菜单由首页宫格承担) ═══════════ -->
+  <block wx:if="{{careMode}}">
+    <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}" style="text-align: center;">
+      <view class="care-avatar">
+        <image class="care-avatar-icon" src="/images/care/me.png" mode="aspectFit" />
+      </view>
+      <view class="care-me-name">{{careName}}</view>
+      <view class="care-me-org">{{careOrg}}</view>
+    </view>
+
+    <view class="care-stat-row {{speakIndex === 1 ? 'speaking' : ''}}">
+      <view class="care-stat">
+        <view class="care-stat-num">{{careStats.minutes}}<text class="care-stat-unit">分</text></view>
+        <view class="care-stat-label">学习时长</view>
+      </view>
+      <view class="care-stat">
+        <view class="care-stat-num">{{careStats.tests}}</view>
+        <view class="care-stat-label">完成考试</view>
+      </view>
+      <view class="care-stat">
+        <view class="care-stat-num">{{careStats.avgScore}}</view>
+        <view class="care-stat-label">平均分</view>
+      </view>
+    </view>
+
+    <view class="big-btn" style="margin-top: 0;" bindtap="onSettings">设置</view>
+  </block>
+
+  <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+  <block wx:else>
+  <!-- User Info Card -->
+  <view class="card profile-card" wx:if="{{userInfo}}">
+    <view class="profile-header">
+      <image class="profile-avatar" src="{{userInfo.avatar_url || '/images/default-avatar.png'}}" mode="aspectFill" />
+      <view class="profile-info">
+        <text class="profile-name">{{userInfo.real_name || userInfo.username || '未设置'}}</text>
+        <text class="profile-role">{{roleName}}</text>
+        <text class="profile-org" wx:if="{{userInfo.organization || userInfo.org_name}}">{{userInfo.organization || userInfo.org_name}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Login prompt -->
+  <view class="card profile-card" wx:else>
+    <view class="profile-header" bindtap="onLogin">
+      <image class="profile-avatar" src="/images/default-avatar.png" mode="aspectFill" />
+      <view class="profile-info">
+        <text class="profile-name">点击登录</text>
+        <text class="profile-role">已有账号？点击登录</text>
+      </view>
+      <text class="login-arrow">></text>
+    </view>
+    <view class="login-hint">
+      <text>使用账号密码登录，或注册新账号</text>
+    </view>
+  </view>
+
+  <!-- Stats Row -->
+  <view class="stats-row" wx:if="{{userInfo}}">
+    <view class="stat-item">
+      <text class="stat-num">{{userInfo.total_learning_minutes || 0}}分钟</text>
+      <text class="stat-label">学习时长</text>
+    </view>
+    <view class="stat-item">
+      <text class="stat-num">{{userInfo.completed_tests || 0}}</text>
+      <text class="stat-label">完成考试</text>
+    </view>
+    <view class="stat-item">
+      <text class="stat-num">{{userInfo.avg_score || 0}}</text>
+      <text class="stat-label">平均分</text>
+    </view>
+  </view>
+
+  <!-- Menu List -->
+  <view class="menu-section {{userInfo ? '' : 'menu-dimmed'}}">
+    <view class="card menu-card" wx:for="{{menuList}}" wx:key="title" data-item="{{item}}" bindtap="onMenuTap">
+      <image class="menu-icon" src="{{item.icon}}" mode="aspectFit" />
+      <view class="menu-content">
+        <text class="menu-title">{{item.title}}</text>
+        <text class="menu-desc">{{item.desc}}</text>
+      </view>
+      <text class="menu-arrow">›</text>
+    </view>
+  </view>
+
+  <!-- Action Buttons -->
+  <view class="action-section">
+    <button class="action-btn settings-btn" wx:if="{{userInfo}}" bindtap="onSettings">设置</button>
+    <button class="action-btn logout-btn" wx:if="{{userInfo}}" bindtap="onLogout">退出登录</button>
+  </view>
+  </block>
+
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+</view>

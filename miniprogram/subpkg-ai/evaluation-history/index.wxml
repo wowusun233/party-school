@@ -1,0 +1,67 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="评估历史" />
+  <!-- Loading -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+
+  <!-- Error -->
+  <view class="error-state" wx:elif="{{error}}">
+    <text class="error-text">{{error}}</text>
+    <button class="retry-btn" bindtap="loadHistory">重新加载</button>
+  </view>
+
+  <!-- History Timeline -->
+  <view class="timeline" wx:elif="{{history.length > 0}}">
+    <view class="timeline-item {{speakIndex === index + 1 ? 'speaking' : ''}}" wx:for="{{history}}" wx:key="id" data-index="{{index}}" bindtap="onItemTap">
+      <!-- Timeline dot + line -->
+      <view class="timeline-marker">
+        <view class="timeline-dot" style="background: {{item.levelColor}}"></view>
+        <view class="timeline-line" wx:if="{{index < history.length - 1}}"></view>
+      </view>
+
+      <!-- Content Card -->
+      <view class="timeline-card">
+        <view class="card-header">
+          <text class="card-date">{{item.displayDate}}</text>
+          <view class="header-right">
+            <text class="card-level" style="color: {{item.levelColor}}">{{item.level}}</text>
+            <view class="del-btn" data-index="{{index}}" catchtap="onDeleteTap">
+              <view class="del-icon"></view>
+            </view>
+          </view>
+        </view>
+
+        <view class="card-body">
+          <view class="card-score">
+            <text class="score-value" style="color: {{item.levelColor}}">{{item.totalScore}}</text>
+            <text class="score-unit">分</text>
+          </view>
+
+          <text class="card-summary" wx:if="{{item.summary || item.overall_assessment}}">{{item.summary || item.overall_assessment}}</text>
+          <text class="card-summary" wx:else>查看详细评估报告</text>
+
+          <view class="card-arrow"></view>
+        </view>
+
+        <view class="card-footer" wx:if="{{item.dimensions && item.dimensions.length > 0}}">
+          <view class="mini-dim" wx:for="{{item.dimensions}}" wx:key="name" wx:for-item="dim">
+            <text class="mini-dim-name">{{dim.name}}</text>
+            <view class="mini-bar-bg">
+              <view class="mini-bar-fill" style="width: {{dim.percent || 0}}%; background: {{dim.color}}"></view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- Empty -->
+  <view class="card empty-state" wx:elif="{{!loading && !error}}">
+    <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+    <text class="empty-title">暂无评估历史</text>
+    <text class="empty-sub">每次生成的AI评估报告将在这里展示</text>
+    <button class="generate-btn" bindtap="onGenerateReport">去生成报告</button>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

@@ -1,0 +1,146 @@
+.tab-bar {
+  display: flex;
+  background: #fff;
+  border-radius: 12rpx;
+  margin-bottom: 20rpx;
+  padding: 6rpx;
+}
+
+.tab-item {
+  flex: 1;
+  text-align: center;
+  padding: 16rpx 0;
+  font-size: 30rpx;
+  color: #6B665C;
+  border-radius: 10rpx;
+  transition: all 0.3s;
+}
+
+.tab-item.active {
+  background: #D94234;
+  color: #fff;
+  font-weight: 500;
+}
+
+/* Test Cards */
+.test-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.test-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.test-title {
+  font-size: 34rpx;
+  font-weight: 500;
+  color: #24211C;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 只留布局：尺寸/配色统一走 app.wxss 的 .tag 体系 */
+.test-type-tag {margin-left: 16rpx; }
+
+.test-info {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 16rpx;
+}
+
+.test-meta {
+  font-size: 26rpx;
+  color: #6B665C;
+  margin-right: 24rpx;
+  margin-bottom: 6rpx;
+}
+
+/* Score Row */
+.test-score-row {
+  display: flex;
+  align-items: center;
+  padding: 12rpx 16rpx;
+  background: #FBF7EA;
+  border-radius: 8rpx;
+  margin-bottom: 8rpx;
+}
+
+.test-score-label {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-right: 12rpx;
+}
+
+.test-score-value {
+  font-size: 30rpx;
+  font-weight: 700;
+  margin-right: 10rpx;
+}
+
+.test-score-value.passed {
+  color: #3F7A4F;
+}
+
+.test-score-value.failed {
+  color: #D94234;
+}
+
+/* 成绩状态、考试状态标签统一走 app.wxss 的 .tag 体系 */
+
+.test-score-placeholder {
+  font-size: 26rpx;
+  color: #CFC8B8;
+}
+
+.test-attempts {
+  font-size: 24rpx;
+  color: #9A948A;
+  margin-left: auto;
+}
+
+.test-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #EDE6CE;
+}
+
+.test-time {
+  font-size: 26rpx;
+  color: #9A948A;
+}
+
+/* Empty State — uses global .empty-state from app.wxss */
+
+.loading-more {
+  text-align: center;
+  padding: 30rpx;
+  color: #9A948A;
+  font-size: 28rpx;
+}
+
+/* Practice Entry */
+.practice-entry {
+  display: flex;
+  align-items: center;
+  background: linear-gradient(135deg, #F1E2BE, #FBF7EA);
+  border: 2rpx solid #D4B77E;
+  border-radius: 16rpx;
+  padding: 28rpx 24rpx;
+  margin-bottom: 20rpx;
+}
+.practice-icon {
+  width: 48rpx; height: 48rpx; margin-right: 16rpx; flex-shrink: 0;
+  filter: brightness(0.35);
+}
+.practice-info { flex: 1; display: flex; flex-direction: column; }
+.practice-title { font-size: 32rpx; font-weight: 600; color: #9A6111; }
+.practice-desc { font-size: 26rpx; color: #9A6111; margin-top: 4rpx; }
+.practice-arrow { font-size: 36rpx; color: #9A6111; }

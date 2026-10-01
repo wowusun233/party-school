@@ -1,0 +1,39 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="AI推荐" />
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>AI正在分析您的学习偏好...</text>
+  </view>
+
+  <view class="error-state" wx:elif="{{error}}">
+    <text class="error-icon">!</text>
+    <text class="error-text">{{error}}</text>
+    <button class="retry-btn" bindtap="loadRecommendations">重新加载</button>
+  </view>
+
+  <block wx:elif="{{recommendations.length > 0}}">
+    <view class="rec-card {{speakIndex === index + 1 ? 'speaking' : ''}}" wx:for="{{recommendations}}" wx:key="id" data-id="{{item.content_id || item.id}}" bindtap="onContentTap">
+      <!-- Cover image -->
+      <view class="rec-cover-wrap" wx:if="{{item.coverUrl}}">
+        <image class="rec-cover" src="{{item.coverUrl}}" mode="aspectFill" />
+        <view class="rec-type-badge">{{item.isVideo ? '视频' : '文章'}}</view>
+      </view>
+      <!-- Info -->
+      <view class="rec-body">
+        <text class="rec-title">{{item.title || item.content_title}}</text>
+        <text class="rec-reason">{{item.reason || 'AI根据您的学习记录智能推荐'}}</text>
+        <view class="rec-meta">
+          <text class="tag tag-stamp tag-red" wx:if="{{item.matchPercent > 0}}">{{item.matchPercent}}%匹配</text>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <view class="card empty-state" wx:else>
+    <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+    <text class="empty-title">暂无推荐</text>
+    <text class="empty-sub">完成更多学习后，AI将为您生成个性化推荐</text>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+  <care-ai-sheet />
+</view>

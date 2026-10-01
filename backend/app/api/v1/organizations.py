@@ -1,0 +1,92 @@
+"""Organization management router."""
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.dependencies import get_current_admin, get_current_user, get_db, get_panel_admin, get_panel_user, require_role
+from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
+from app.schemas.organization import (
+    OrgCreate, OrgResponse, OrgStatisticsResponse, OrgTreeResponse, OrgUpdate,
+)
+from app.services import org_service
+
+router = APIRouter(prefix="/orgs", tags=["组织管理"])
+
+
+@router.get("/", response_model=PaginatedResponse[OrgResponse])
+async def list_organizations(
+    params: PaginationParams = Depends(),
+    org_type: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_panel_admin),
+):
+    result = await org_service.get_orgs(db, params, org_type=org_type)
+    return result
+
+
+@router.get("/public-list", response_model=list[OrgTreeResponse])
+async def get_public_org_list(
+    db: AsyncSession = Depends(get_db),
+):
+    """Return org tree for registration — public, no auth required."""
+    return await org_service.get_org_tree(db)
+
+
+@router.get("/tree", response_model=list[OrgTreeResponse])
+async def get_org_tree(
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_panel_user),
+):
+    """Return the full org tree (nested roots with children)."""
+    return await org_service.get_org_tree(db)
+
+
+@router.get("/{org_id}", response_model=OrgResponse)
+async def get_organization(
+    org_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_panel_admin),
+):
+    result = await org_service.get_org(db, org_id)
+    return result
+
+
+@router.post("/", response_model=OrgResponse)
+async def create_organization(
+    body: OrgCreate,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_panel_admin),
+):
+    result = await org_service.create_org(db, body)
+    return result
+
+
+@router.put("/{org_id}", response_model=OrgResponse)
+async def update_organization(
+    org_id: int,
+    body: OrgUpdate,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_panel_admin),
+):
+    result = await org_service.update_org(db, org_id, body)
+    return result
+
+
+@router.delete("/{org_id}", response_model=MessageResponse)
+async def delete_organization(
+    org_id: int,
+    db: AsyncSession = Depends(get_db),
+    _super=Depends(require_role("super_admin")),
+):
+    await org_service.delete_org(db, org_id)
+    return MessageResponse(message="组织删除成功")
+
+
+@router.get("/{org_id}/statistics", response_model=OrgStatisticsResponse)
+async def get_org_statistics(
+    org_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_panel_admin),
+):
+    result = await org_service.get_org_statistics(db, org_id)
+    return result

@@ -1,0 +1,338 @@
+/* 我的复习 —— 沿用全站视觉：纸底 / 白卡 / 朱红点缀 / 印章标签 */
+
+.summary-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 28rpx 30rpx;
+}
+
+.summary-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.summary-num {
+  font-size: 60rpx;
+  color: #D94234;
+  line-height: 1;
+  font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif;
+}
+
+.summary-label {
+  font-size: 24rpx;
+  color: #6B665C;
+  margin-top: 10rpx;
+}
+
+.summary-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.summary-line {
+  font-size: 24rpx;
+  color: #6B665C;
+  line-height: 1.7;
+}
+
+.summary-line.dim {
+  color: #9A948A;
+}
+
+.tip {
+  font-size: 22rpx;
+  color: #9A948A;
+  line-height: 1.6;
+  margin: 18rpx 4rpx 8rpx;
+}
+
+/* ── 状态 ─────────────────────────────── */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 100rpx 40rpx;
+}
+
+.state-title {
+  font-size: 30rpx;
+  color: #24211C;
+  letter-spacing: 2rpx;
+  margin-bottom: 12rpx;
+}
+
+.state-text {
+  font-size: 24rpx;
+  color: #9A948A;
+  text-align: center;
+  line-height: 1.7;
+}
+
+.state-btn {
+  margin-top: 24rpx;
+  font-size: 26rpx;
+  color: #D94234;
+}
+
+/* ── 分组 ─────────────────────────────── */
+.group {
+  margin-top: 28rpx;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6rpx 12rpx;
+}
+
+.group-title {
+  font-size: 28rpx;
+  color: #24211C;
+  letter-spacing: 2rpx;
+  padding-left: 14rpx;
+  border-left: 4rpx solid #D94234;
+  line-height: 1.15;
+}
+
+.group-title.upcoming {
+  border-left-color: #CFC8B8;
+}
+
+.group-count {
+  font-size: 22rpx;
+  color: #9A948A;
+}
+
+/* ── 复习项 ───────────────────────────── */
+.item {
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 26rpx 24rpx;
+  margin-bottom: 16rpx;
+}
+
+.item-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 14rpx;
+}
+
+/* 要点卡片/微测验标签统一走 app.wxss 的 .tag 体系 */
+
+.dots {
+  display: flex;
+  align-items: center;
+  margin-left: 16rpx;
+}
+
+.dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  border: 1rpx solid #CFC8B8;
+  margin-right: 8rpx;
+  background: transparent;
+}
+
+.dot.done {
+  background: #D94234;
+  border-color: #D94234;
+}
+
+.dot.now {
+  background: #FFFFFF;
+  border-color: #D94234;
+  border-width: 3rpx;
+}
+
+.step-text {
+  font-size: 22rpx;
+  color: #9A948A;
+  margin-left: 4rpx;
+}
+
+.item-title {
+  display: block;
+  font-size: 30rpx;
+  color: #24211C;
+  line-height: 1.5;
+}
+
+.item-summary {
+  display: block;
+  font-size: 24rpx;
+  color: #6B665C;
+  line-height: 1.7;
+  margin-top: 8rpx;
+}
+
+.item-meta {
+  display: block;
+  font-size: 22rpx;
+  color: #9A6111;
+  margin-top: 10rpx;
+}
+
+.item-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 20rpx;
+}
+
+.btn {
+  font-size: 26rpx;
+  letter-spacing: 2rpx;
+  padding: 12rpx 32rpx;
+  border-radius: 4rpx;
+  margin-left: 16rpx;
+}
+
+.btn.primary {
+  color: #FFFFFF;
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+}
+
+.btn.ghost {
+  color: #6B665C;
+  border: 1rpx solid #E3DAC0;
+}
+
+.btn.block {
+  display: block;
+  text-align: center;
+  margin: 0;
+  padding: 20rpx 0;
+}
+
+/* ── 微测验弹层 ───────────────────────── */
+.quiz-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(36, 33, 28, 0.45);
+  z-index: 100;
+  display: flex;
+  align-items: flex-end;
+}
+
+.quiz-panel {
+  width: 100%;
+  max-height: 82vh;
+  overflow-y: auto;
+  background: #FBF7EA;
+  border-radius: 16rpx 16rpx 0 0;
+  padding: 30rpx 30rpx 40rpx;
+  padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.quiz-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 22rpx;
+}
+
+.quiz-title {
+  font-size: 30rpx;
+  color: #24211C;
+  letter-spacing: 3rpx;
+}
+
+/* 只留布局：尺寸/配色统一走 app.wxss 的 .tag 体系 */
+.quiz-tag {
+  margin-left: 14rpx;
+}
+
+.quiz-close {
+  margin-left: auto;
+  font-size: 32rpx;
+  color: #9A948A;
+  padding: 0 8rpx;
+}
+
+.quiz-stem {
+  display: block;
+  font-size: 30rpx;
+  color: #24211C;
+  line-height: 1.7;
+  margin-bottom: 24rpx;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 20rpx 22rpx;
+  margin-bottom: 14rpx;
+}
+
+.option.on {
+  border-color: #D94234;
+  background: rgba(217, 66, 52, 0.05);
+}
+
+.option.right {
+  border-color: #3F7A4F;
+  background: rgba(63, 122, 79, 0.06);
+}
+
+.option-key {
+  font-size: 28rpx;
+  color: #D94234;
+  margin-right: 16rpx;
+  font-family: 'Times New Roman', Georgia, serif;
+}
+
+.option-text {
+  flex: 1;
+  font-size: 28rpx;
+  color: #24211C;
+  line-height: 1.6;
+}
+
+.quiz-result {
+  margin-top: 20rpx;
+  padding: 20rpx 22rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+}
+
+.result-line {
+  display: block;
+  font-size: 26rpx;
+  line-height: 1.7;
+}
+
+.result-line.ok {
+  color: #3F7A4F;
+}
+
+.result-line.bad {
+  color: #D94234;
+}
+
+.result-line.dim {
+  color: #6B665C;
+}
+
+.result-line.strong {
+  color: #24211C;
+  letter-spacing: 1rpx;
+  margin-top: 6rpx;
+}
+
+.quiz-foot {
+  margin-top: 26rpx;
+}

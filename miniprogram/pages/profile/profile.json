@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "我的",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "ai-float": "/components/ai-float/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  }
+}

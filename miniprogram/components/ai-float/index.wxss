@@ -1,0 +1,175 @@
+/* ── 机器人脸:复制自 subpkg-learning/content-detail/index.wxss 的 .agent-fab* ──
+   组件有样式隔离,不能跨组件引用,必须复制一份。主色 #D94234 / #A82A20 不要改。 */
+.af-robot { position: relative; border-radius: 50%; background: #D94234; flex: 0 0 auto; }
+.af-robot .af-antenna { position: absolute; border-radius: 50%; background: #FFFFFF; }
+.af-robot .af-face { position: absolute; border-radius: 15%; background: #FFFFFF;
+                     display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.af-robot .af-eyes { display: flex; }
+.af-robot .af-eye { border-radius: 50%/40%; background: #A82A20; }
+.af-robot .af-mouth { border-radius: 40%; background: #A82A20; }
+
+/* 44px 尺寸(面板头部用) */
+.af-robot.s { width: 44px; height: 44px; }
+.af-robot.s .af-antenna { left: 19px; top: 4.5px; width: 6px; height: 6px; }
+.af-robot.s .af-face { left: 8.5px; top: 10.5px; width: 27px; height: 21px; border-radius: 7px; }
+.af-robot.s .af-eyes { gap: 4px; margin-bottom: 2.5px; }
+.af-robot.s .af-eye { width: 4.5px; height: 7.5px; }
+.af-robot.s .af-mouth { width: 8px; height: 2.5px; }
+
+/* ── 面板 ── */
+.af-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(36,33,28,.35); z-index: 40; }
+.af-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 76%; z-index: 41;
+  background: #FFFDF5; border-radius: 26px 26px 0 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 -8px 30px rgba(60,50,30,.22);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* 子包页没有底部 tabBar,面板要一路贴到屏幕底(留安全区就够)。
+   在 tab 页上 tabBar 会自己让位(见 custom-tab-bar 的 aiOpen),所以这里也不用补偿。 */
+.af-head { flex: 0 0 auto; padding: 16px 18px 12px; display: flex; align-items: center; gap: 12px;
+           border-bottom: 1px solid #EFE7D2; }
+.af-who { flex: 1; }
+.af-name { font-size: 19px; }
+.af-role { font-size: 12px; color: #9A948A; margin-top: 3px; }
+.af-x { width: 30px; height: 30px; border-radius: 50%; background: #F1ECDD; color: #6B665C;
+        display: flex; align-items: center; justify-content: center; font-size: 15px; }
+/* ⚠️⚠️ min-height 必须写 0 —— flex 子项默认 min-height:auto,不会缩到内容以下。
+   对话一长,这个滚动区就把底部的输入框顶出可视区(被 sheet 的 overflow:hidden 裁掉),
+   表现就是"输入框不见了"(踩过两次,第一次误判成被 tabBar 盖住)。 */
+.af-body { flex: 1; min-height: 0; padding: 16px 18px; box-sizing: border-box; }
+.af-msg { background: #F4EFE0; border-radius: 12px; padding: 12px 14px; font-size: 15px;
+          line-height: 1.75; margin-bottom: 12px; max-width: 88%; word-break: break-all; }
+.af-msg.me { background: #D94234; color: #FFFDF5; margin-left: auto; }
+
+/* ── 跳转按钮 ──
+   尺寸是"正好一行"的位置：气泡可用宽度约 280px，宋体 14px 一行放得下 8 个汉字。
+   所以后端把 label 截到 8 字、最多给 2 个 —— 这里不折行、不挤堆。
+   见设计稿 prototype-ai-actions.html */
+.af-acts { display: flex; gap: 9px; flex-wrap: wrap; margin: -4px 0 12px; }
+.af-act {
+  background: #FFFDF5;
+  border: 1px solid #A32A29;
+  color: #A32A29;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.af-act-hover { opacity: 0.7; }
+.af-chips { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 4px; padding-bottom: 8px; }
+.af-chip { background: #F1ECDD; color: #6B665C; border-radius: 999px; padding: 9px 15px; font-size: 14px; }
+.af-foot { flex: 0 0 auto; padding: 10px 16px 16px; border-top: 1px solid #EFE7D2;
+           display: flex; align-items: center; gap: 10px; }
+/* ── 底栏两种形态(高度必须一致 38px,切换时底栏不跳) ────────────────────
+   打字态:输入框 + 话筒切换键 + ↑
+   语音态:键盘图标 + 整条「按住 说话」
+   话筒键**只是切换键**,点它不录音 —— 与中国移动关怀版/微信聊天的两步式一致。
+   图标全部纯 CSS 画(机器脸、↑ 也是这么画的),不引图片资源。 */
+.af-mic {
+  position: relative; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
+  background: #F4EFE0; display: flex; align-items: center; justify-content: center;
+}
+.af-mic.disabled { opacity: .45; }
+.af-mic-cap { width: 6px; height: 10px; border-radius: 3px; background: #A32A29; }
+.af-mic-arc {
+  position: absolute; left: 50%; top: 50%; width: 13px; height: 13px;
+  margin: -7px 0 0 -6.5px; box-sizing: border-box;
+  border: 1px solid #A32A29; border-top-color: transparent; border-radius: 50%;
+}
+.af-mic-stem {
+  position: absolute; left: 50%; top: 50%; width: 1px; height: 4px;
+  margin: 3px 0 0 -0.5px; background: #A32A29;
+}
+
+/* 键盘图标(切回打字)—— 3 个点 + 一条底边,同样纯 CSS */
+.af-kb {
+  position: relative; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
+  background: #F4EFE0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+}
+.af-kb-row { display: flex; gap: 3px; margin-bottom: 2px; }
+.af-kb-dot { width: 3px; height: 3px; border-radius: 1px; background: #6B665C; }
+.af-kb-bar { width: 16px; height: 2px; border-radius: 1px; background: #6B665C; }
+
+/* 整条「按住 说话」:与输入框同高(38px)、同圆角(19px) */
+.af-hold {
+  flex: 1; height: 38px; border-radius: 19px;
+  background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
+  color: #FFFDF5; font-size: 15px; letter-spacing: 1px;
+  display: flex; align-items: center; justify-content: center;
+}
+/* 录音中反色 —— 与关怀版/AI 助教页统一:红 = 正在听 */
+.af-hold.rec { background: #F6E8C9; color: #A32A29; border: 2px solid #A32A29; }
+/* 生成中:与发送键的 .off 同语义 */
+.af-hold.off { background: #E5DCC4; color: #B0A88F; }
+.af-hold-text { white-space: nowrap; }
+/* 条里的话筒图标:颜色写死三份(不依赖 currentColor,WXSS 支持随基础库浮动) */
+.af-hold-mic { position: relative; width: 13px; height: 17px; margin-right: 8px; flex: 0 0 auto; }
+.af-hm-cap { position: absolute; left: 50%; top: 1px; width: 6px; height: 10px; margin-left: -3px;
+             border-radius: 3px; background: #FFFDF5; }
+.af-hm-arc { position: absolute; left: 50%; top: 3px; width: 13px; height: 13px; margin-left: -6.5px;
+             box-sizing: border-box; border: 1px solid #FFFDF5; border-top-color: transparent; border-radius: 50%; }
+.af-hm-stem { position: absolute; left: 50%; top: 15px; width: 1px; height: 2px; margin-left: -0.5px;
+              background: #FFFDF5; }
+.af-hold.rec .af-hm-cap { background: #A32A29; }
+.af-hold.rec .af-hm-arc { border-color: #A32A29; border-top-color: transparent; }
+.af-hold.rec .af-hm-stem { background: #A32A29; }
+.af-hold.off .af-hm-cap { background: #B0A88F; }
+.af-hold.off .af-hm-arc { border-color: #B0A88F; border-top-color: transparent; }
+.af-hold.off .af-hm-stem { background: #B0A88F; }
+
+.af-input { flex: 1; height: 38px; border-radius: 19px; background: #F4EFE0; padding: 0 16px; font-size: 14px; }
+.af-send { width: 34px; height: 34px; border-radius: 50%; background: #D94234; color: #fff;
+           display: flex; align-items: center; justify-content: center; font-size: 15px; flex: 0 0 auto; }
+.af-send.off { opacity: .45; }
+
+/* 56px 尺寸(小球用)。照 44px 那档按 56/44 ≈ 1.273 倍等比换算,不要凭感觉调。 */
+.af-robot.s2 { width: 56px; height: 56px; }
+.af-robot.s2 .af-antenna { left: 24px; top: 5px; width: 8px; height: 8px; }
+.af-robot.s2 .af-face { left: 10px; top: 13px; width: 36px; height: 27px; border-radius: 9px; }
+.af-robot.s2 .af-eyes { gap: 5px; margin-bottom: 3px; }
+.af-robot.s2 .af-eye { width: 6px; height: 10px; }
+.af-robot.s2 .af-mouth { width: 10px; height: 3px; }
+
+/* ── 拖拽容器 ──
+   ⚠️⚠️ 必须显式写 width/height:movable-area **不设宽高时默认只有 10px × 10px**
+        (官方文档明写的一条)。用 left/right/top/bottom: 0 撑不开它 ——
+        结果容器缩在左上角 10×10,而小球坐标在几百 px 之外,直接被裁掉、整个看不见(已踩)。
+   ⚠️ pointer-events 是关键:
+      movable-area 铺满全屏,若它自己吃触摸,整页就点不动了。
+      这里让 area 透传(none),只把小球恢复成 auto。
+      若真机上仍点不动,就把 .af-area 收窄成一条竖带(width: 80px; left: auto; right: 0)。 */
+.af-area {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 38;
+  pointer-events: none;
+}
+.af-ball { width: 56px; height: 56px; pointer-events: auto; }
+
+/* 球右上角的小 ✕:完全关闭悬浮窗(与"收起成球"是两件事)。
+   贴着 56px 盒子的右上角、往内收一点,保证不被 movable-view 裁掉。 */
+.af-close {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFFDF5;
+  border: 1px solid #E3DAC0;
+  color: #A32A29;
+  font-size: 11px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(60,50,30,.25);
+}
+.af-robot.s2 { border: 3px solid #FFFDF5; box-shadow: 0 6px 18px rgba(217,66,52,.4); }

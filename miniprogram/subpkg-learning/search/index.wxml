@@ -1,0 +1,67 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="搜索" />
+  <!-- Search Bar -->
+  <view class="search-bar">
+    <view class="search-input-wrap">
+      <view class="search-icon"></view>
+      <input
+        class="search-input"
+        placeholder="搜索课程、文章..."
+        value="{{keyword}}"
+        bindinput="onSearchInput"
+        bindconfirm="onSearchConfirm"
+        confirm-type="search"
+        focus
+      />
+      <text class="search-clear" wx:if="{{keyword}}" bindtap="onClearInput">✕</text>
+    </view>
+  </view>
+
+  <!-- Search History (before search) -->
+  <block wx:if="{{!hasSearched}}">
+    <view class="history-section" wx:if="{{history.length > 0}}">
+      <view class="history-header">
+        <text class="history-title">搜索历史</text>
+        <text class="history-clear" bindtap="onClearHistory">清除</text>
+      </view>
+      <view class="history-tags">
+        <text class="history-tag" wx:for="{{history}}" wx:key="index" bindtap="onHistoryTap" data-keyword="{{item}}">{{item}}</text>
+      </view>
+    </view>
+    <view class="empty-state" wx:else>
+      <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+      <text class="empty-title">输入关键词搜索学习内容</text>
+    </view>
+  </block>
+
+  <!-- Results -->
+  <block wx:if="{{hasSearched}}">
+    <!-- Loading -->
+    <view class="loading-wrap" wx:if="{{loading}}">
+      <text>搜索中...</text>
+    </view>
+
+    <!-- Results List -->
+    <view class="results-wrap" wx:elif="{{results.length > 0}}">
+      <text class="results-count">找到 {{results.length}} 个结果</text>
+      <view class="card result-card {{speakIndex === index + 1 ? 'speaking' : ''}}" wx:for="{{results}}" wx:key="id" data-id="{{item.id}}" bindtap="onResultTap">
+        <image wx:if="{{item.thumbnail || item.cover_url}}" class="result-thumb" src="{{item.thumbnail || item.cover_url}}" mode="aspectFill" />
+        <view class="result-info">
+          <text class="result-title">{{item.title}}</text>
+          <text class="result-desc" wx:if="{{item.summary || item.description}}">{{item.summary || item.description}}</text>
+          <view class="result-meta">
+            <text class="tag tag-stamp {{item.content_type === 'video' ? 'tag-red' : 'tag-blue'}}">{{item.content_type === 'video' ? '视频' : '文章'}}</text>
+            <text wx:if="{{item.duration}}">{{item.duration}}分钟</text>
+            <text wx:if="{{item.word_count}}">{{item.word_count}}字</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- No Results -->
+    <view class="empty-state" wx:else>
+      <text class="empty-title">未找到相关内容</text>
+    </view>
+  </block>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

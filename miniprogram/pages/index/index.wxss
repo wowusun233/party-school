@@ -1,0 +1,522 @@
+/* 问候卡：由整块红底改为纸白卡 + 朱红点缀（红当点缀，不当底色） */
+.welcome-card {
+  background: #FFFFFF;
+  color: #24211C;
+}
+
+.welcome-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 30rpx;
+}
+
+.avatar {
+  width: 100rpx;
+  height: 100rpx;
+  border-radius: 50%;
+  margin-right: 24rpx;
+  border: 2rpx solid #D94234;
+}
+
+.welcome-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.greeting {
+  font-size: 36rpx;
+  letter-spacing: 2rpx;
+  margin-bottom: 8rpx;
+}
+
+.org-name {
+  font-size: 28rpx;
+  color: #6B665C;
+}
+
+/* ── 上一下三：四块各自带边界（不用分割线）──────────────────
+   登录态下外层卡片只当布局容器，视觉全部交给四个子块 */
+.welcome-card--blocks {
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* 上：用户信息独占一整块 */
+.welcome-card--blocks .welcome-header {
+  margin-bottom: 12rpx;
+  padding: 28rpx 24rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+}
+
+/* 下：三个数据块等宽并排 */
+.stats-row {
+  display: flex;
+  gap: 12rpx;
+  padding: 0;
+  border-top: none;
+}
+
+.stat-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 22rpx 0;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+}
+
+/* 统计数字：朱红 + 衬线数字（年鉴/统计公报的观感）。
+   字号从 40 收到 36：三等分后每块约 226rpx，"26.5分钟"这种长数字才放得下 */
+.stat-num {
+  font-size: 36rpx;
+  color: #D94234;
+  font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif;
+  letter-spacing: 1rpx;
+  white-space: nowrap;
+}
+
+.stat-label {
+  font-size: 24rpx;
+  margin-top: 6rpx;
+  color: #9A948A;
+}
+
+/* Sections：加大留白 */
+.section {
+  margin-top: 40rpx;
+}
+
+/* 区块抬头：左侧朱红竖条 + 底部细分割线（红头文件的横线感） */
+.section-header {
+  display: flex;
+  align-items: center;
+  margin-bottom: 20rpx;
+  padding: 0 10rpx 14rpx;
+  border-bottom: 1rpx solid #E3DAC0;
+}
+
+/* 区块标题：文件抬头式——左侧朱红竖条 + 字距，靠字号和字距而非加粗 */
+.section-title {
+  font-size: 34rpx;
+  color: #24211C;
+  letter-spacing: 3rpx;
+  padding-left: 16rpx;
+  border-left: 4rpx solid #D94234;
+  line-height: 1.15;
+  flex: 1;
+}
+
+.section-count {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-right: 16rpx;
+}
+
+.section-more {
+  font-size: 28rpx;
+  color: #D94234;
+}
+
+/* ============ Task Cards ============ */
+.task-card {
+  display: flex;
+  align-items: center;
+  padding: 28rpx 20rpx;
+  border-radius: 8rpx;
+  box-shadow: none;
+  margin-bottom: 20rpx;
+  border: 1rpx solid #E3DAC0;
+  border-left: 3rpx solid #D94234;
+}
+.task-card.optional-card {
+  border-left-color: #3E6B8C;
+}
+
+.task-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Title row */
+.task-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 10rpx;
+}
+
+.task-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #24211C;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 12rpx;
+}
+
+.task-tags {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+/* 必修/选修、已完成统一走 app.wxss 的 .tag 体系 */
+
+/* Meta row */
+.task-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.task-org {
+  font-size: 26rpx;
+  color: #857F74;
+}
+
+.task-dates {
+  font-size: 24rpx;
+  color: #BDB6A7;
+}
+
+/* Progress section */
+.task-progress-section {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 进度条：方头细线，不再是圆角糖果条 */
+.progress-bar-wrap {
+  width: 100%;
+  height: 8rpx;
+  background: #EDE6CE;
+  border-radius: 0;
+  overflow: hidden;
+  margin-bottom: 10rpx;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #E18D8A 0%, #D73829 100%);
+  border-radius: 0;
+  transition: width 0.4s ease;
+}
+
+.progress-bar-fill.done {
+  background: #3F7A4F;
+}
+
+.progress-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.progress-text {
+  font-size: 24rpx;
+  color: #9A948A;
+}
+
+.progress-pct {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #D94234;
+}
+
+.progress-pct.done-text {
+  color: #3F7A4F;
+}
+
+/* Arrow */
+.task-arrow-icon {
+  font-size: 40rpx;
+  color: #CFC8B8;
+  padding: 0 20rpx;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* ============ Recommendation Cards ============ */
+.rec-card {
+  display: flex;
+  align-items: flex-start;
+}
+
+.rec-thumb {
+  width: 160rpx;
+  height: 120rpx;
+  border-radius: 12rpx;
+  flex-shrink: 0;
+  background: #EDE6CE;
+}
+.rec-thumb-wrap { width: 160rpx; height: 120rpx; margin-right: 20rpx; flex-shrink: 0; }
+.rec-thumb-placeholder {
+  width: 160rpx; height: 120rpx; border-radius: 12rpx;
+  background: #F6F1DE;
+  display: flex; align-items: center; justify-content: center;
+}
+.rec-thumb-icon {
+  width: 48rpx; height: 48rpx;
+  filter: brightness(0.6);
+  opacity: 0.6;
+}
+
+.rec-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 推荐标题：允许两行。原来 white-space: nowrap 强制单行，长标题（党建类标题普遍很长）会被截成
+   「深入学习贯彻习近平党建思想，…」，看不全。改成两行截断，和下面的推荐理由一致。 */
+.rec-title {
+  font-size: 32rpx;
+  color: #24211C;
+  line-height: 1.45;
+  margin-bottom: 8rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.rec-reason {
+  font-size: 26rpx;
+  color: #9A948A;
+  margin-bottom: 12rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.rec-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rec-score {
+  font-size: 24rpx;
+  color: #9A6111;
+}
+
+/* ============ Empty State — uses global .empty-state in app.wxss ============ */
+
+/* ============ Login prompt（未登录时唯一的登录入口，做成主按钮）============ */
+.login-btn {
+  margin-top: 20rpx;
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #FFFFFF;
+  border: none;
+  border-radius: 4rpx;
+  font-size: 30rpx;
+  letter-spacing: 4rpx;
+}
+/* ═══════════ 关怀模式首页(v3) ═══════════
+   红色渐变区用负外边距抵消 .container 的 24rpx 内边距 → 通栏到边;
+   底边用椭圆圆角画出向下凸的弧,与米黄区分界。
+   渐变按参考图取色相,但压窄到中段 —— 原图浅端 #E6B1B2 上白字只有 1.9:1,看不清。 */
+
+.care-hero {
+  margin-left: -24rpx;
+  margin-right: -24rpx;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+  padding-bottom: 52rpx;
+  background: linear-gradient(180deg, #C24B41 0%, #D33727 100%);
+  border-radius: 0 0 50% 50% / 0 0 96rpx 96rpx;
+}
+
+/* 顶部那一行:高度与标准模式导航栏一致(88rpx = 44px),状态栏高度由行内 style 撑 */
+.care-hero-top { height: 88rpx; display: flex; align-items: center; }
+
+/* 「标准版」退出按钮:左上角,与「我的」页那个入口按钮成对 */
+.care-std-btn {
+  height: 64rpx;
+  padding: 0 28rpx 0 20rpx;
+  display: flex;
+  align-items: center;
+  background: rgba(255, 253, 245, 0.96);
+  border-radius: 999rpx;
+}
+.care-std-icon { width: 34rpx; height: 34rpx; margin-right: 14rpx; }
+.care-std-text { font-size: 32rpx; color: #A32A29; letter-spacing: 2rpx; }
+
+.care-hero-greet {
+  font-size: 60rpx;
+  color: #FFFDF5;
+  letter-spacing: 2rpx;
+  margin-top: 28rpx;
+}
+.care-hero-sub { font-size: 30rpx; color: rgba(255, 253, 245, 0.88); margin-top: 16rpx; }
+.care-em { font-size: 34rpx; color: #FFFDF5; }
+
+/* 三个主功能:白图标白字直接放在红底上,不需要 filter */
+.care-primary { display: flex; justify-content: space-around; margin-top: 44rpx; }
+.care-p-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.care-p-icon { width: 120rpx; height: 120rpx; }
+.care-p-text { font-size: 44rpx; color: #FFFDF5; letter-spacing: 6rpx; margin-top: 24rpx; }
+.care-badge {
+  position: absolute;
+  top: -12rpx;
+  right: -40rpx;
+  background: #FFFDF5;
+  color: #A32A29;
+  font-size: 28rpx;
+  line-height: 1;
+  border-radius: 999rpx;
+  padding: 8rpx 18rpx;
+}
+
+/* 米黄区 */
+.care-cream { padding-top: 52rpx; }
+
+.care-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20rpx; }
+.care-tile {
+  height: 260rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.care-tile-icon { width: 80rpx; height: 80rpx; filter: brightness(0.28); }
+.care-tile-text { font-size: 38rpx; letter-spacing: 2rpx; margin-top: 20rpx; }
+
+/* 呼叫:主色实底,图标不加 filter(白字形直接用在红底上) */
+.care-tile.sos { background: #A32A29; border-color: #A32A29; }
+.care-tile.sos .care-tile-icon { filter: none; }
+.care-tile.sos .care-tile-text { color: #FFFDF5; }
+
+.care-tap-hover { opacity: 0.75; }
+
+/* ═══════════ 关怀设置弹窗 ═══════════
+   对齐移动关怀版的「设置」对话框。原本这套 UI 住在已删除的消息页里,
+   删页时被一并带走 —— 这里按设计稿重建。
+   语速用方块(5 档),字号用横排单选圆点(5 档),底部「取消 / 保存设置」。
+   注意:两者都是**点击即实时生效**,「取消」靠打开时的快照还原。 */
+
+.care-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(36, 33, 28, 0.45);
+  z-index: 100;   /* 低于各页弹窗遮罩层级约定,但高于页面内容与胶囊(20) */
+}
+
+.care-modal {
+  position: fixed;
+  left: 32rpx;
+  right: 32rpx;
+  top: 50%;
+  transform: translateY(-50%);
+  background: #FFFDF5;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 32rpx;
+  overflow: hidden;
+  z-index: 101;
+}
+
+.care-modal-title {
+  text-align: center;
+  font-size: 48rpx;
+  padding: 44rpx 0 36rpx;
+  letter-spacing: 4rpx;
+  border-bottom: 1rpx solid #EFE9DA;
+}
+
+.care-field { padding: 40rpx 40rpx 0; }
+.care-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 32rpx;
+}
+.care-field-label { font-size: 38rpx; color: #24211C; }
+.care-try { font-size: 30rpx; color: #A32A29; }
+
+/* 语速:5 个等宽方块 */
+.care-chips { display: flex; gap: 12rpx; }
+.care-chip {
+  flex: 1;
+  height: 104rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 16rpx;
+  background: #FFFFFF;
+  font-size: 30rpx;
+  color: #6B665C;
+}
+.care-chip.on { background: #A32A29; border-color: #A32A29; color: #FFFDF5; }
+
+/* 字号:横排单选圆点(与移动的语速调节同一种控件) */
+.care-radios { display: flex; justify-content: space-between; padding: 2rpx 0 4rpx; }
+.care-radio {
+  display: flex;
+  align-items: center;
+  font-size: 30rpx;
+  color: #6B665C;
+}
+.care-radio.on { color: #24211C; }
+.care-radio-dot {
+  position: relative;
+  width: 38rpx;
+  height: 38rpx;
+  box-sizing: border-box;
+  border: 4rpx solid #C9C2B2;
+  border-radius: 50%;
+  margin-right: 10rpx;
+}
+.care-radio.on .care-radio-dot { border-color: #A32A29; }
+.care-radio.on .care-radio-dot::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20rpx;
+  height: 20rpx;
+  margin: -10rpx 0 0 -10rpx;
+  border-radius: 50%;
+  background: #A32A29;
+}
+
+.care-actions { display: flex; gap: 24rpx; padding: 52rpx 40rpx 40rpx; }
+.care-btn {
+  flex: 1;
+  height: 112rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16rpx;
+  font-size: 40rpx;
+  letter-spacing: 4rpx;
+}
+.care-btn.ghost { background: #FFFDF5; border: 2rpx solid #B08D57; color: #A32A29; }
+.care-btn.primary { background: #A32A29; color: #FFFDF5; }

@@ -1,0 +1,64 @@
+.container { padding: 24rpx; background: #F6F1DE; min-height: 100vh; }
+
+/* 关怀模式入口卡 */
+.care-entry { border: 2rpx solid #C9A86A; }
+.care-entry-desc {
+  display: block;
+  font-size: 26rpx;
+  color: #6B665C;
+  line-height: 1.6;
+  margin-bottom: 20rpx;
+}
+
+.card {
+  background: #fff; border-radius: 20rpx; padding: 30rpx;
+  margin-bottom: 24rpx; box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+}
+.card-title { font-size: 32rpx; font-weight: 700; color: #24211C; display: block; margin-bottom: 28rpx; }
+
+.avatar-row { display: flex; align-items: center; margin-bottom: 28rpx; padding-bottom: 24rpx; border-bottom: 1rpx solid #EDE6CE; }
+.avatar-preview { width: 100rpx; height: 100rpx; border-radius: 50%; background: #EDE6CE; margin-right: 24rpx; flex-shrink: 0; }
+.avatar-btn {
+  /* 胶囊按文字自适应宽度,不再被拉伸;flex 保证文字真正居中 */
+  height: 56rpx; padding: 0 32rpx; font-size: 26rpx; border-radius: 28rpx;
+  background: #EDE6CE; color: #24211C; border: none;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0; line-height: 1;
+}
+.avatar-btn::after { border: none; }
+
+.form-group { margin-bottom: 24rpx; }
+.form-label { font-size: 28rpx; color: #6B665C; display: block; margin-bottom: 10rpx; }
+
+.form-input {
+  width: 100%; height: 84rpx; background: #FBF7EA; border-radius: 12rpx;
+  padding: 0 24rpx; font-size: 30rpx; color: #24211C; box-sizing: border-box;
+}
+.current-org { display: flex; align-items: center; margin-bottom: 20rpx; padding: 16rpx 20rpx; background: #F1E2BE; border-radius: 10rpx; }
+.org-label { font-size: 26rpx; color: #9A6111; }
+.org-name { font-size: 28rpx; font-weight: 600; color: #9A6111; }
+
+.form-row { display: flex; align-items: center; gap: 16rpx; }
+/* min-width:0 让输入框能正常收缩,不再被内容宽度顶开 */
+.form-row .form-input { flex: 1; min-width: 0; }
+.form-picker {
+  width: 100%; height: 84rpx; line-height: 84rpx; background: #FBF7EA;
+  border-radius: 12rpx; padding: 0 24rpx; font-size: 30rpx; color: #24211C;
+}
+
+/* 原生 button 自带内边距/默认行高/::after 边框,统一用 flex 居中并清掉 */
+.join-btn {
+  width: 140rpx; height: 84rpx; flex-shrink: 0; border-radius: 12rpx;
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%); color: #fff; font-size: 28rpx; border: none;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; margin: 0; line-height: 1;
+}
+.join-btn::after { border: none; }
+
+.save-btn {
+  width: 100%; height: 84rpx; border-radius: 12rpx;
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%); color: #fff; font-size: 30rpx; border: none; margin-top: 24rpx;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; line-height: 1;
+}
+.save-btn::after { border: none; }

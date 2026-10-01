@@ -1,0 +1,304 @@
+"""Organization service — CRUD, tree, and statistics."""
+
+from typing import Any, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.pagination import PaginationParams, paginate
+from app.models.organization import Organization, OrgType
+from app.models.user import User, UserStatusEnum
+from app.repositories.base import BaseRepository
+from app.schemas.organization import OrgCreate, OrgUpdate
+
+
+async def get_orgs(
+    db: AsyncSession,
+    params: PaginationParams,
+    org_type: Optional[OrgType] = None,
+) -> dict[str, Any]:
+    """Return a paginated list of organizations, optionally filtered by type."""
+    query = select(Organization)
+    if org_type is not None:
+        query = query.where(Organization.org_type == org_type)
+    query = query.order_by(Organization.sort_order, Organization.id)
+
+    return await paginate(
+        db=db,
+        query=query,
+        page=params.page,
+        page_size=params.page_size,
+    )
+
+
+async def get_org_tree(db: AsyncSession) -> list[dict]:
+    """Return the full org tree (roots with nested children) as dicts."""
+    # Fetch all orgs with member counts
+    result = await db.execute(
+        select(Organization).order_by(Organization.sort_order, Organization.id)
+    )
+    all_orgs = list(result.scalars().all())
+
+    # Count members for each org
+    member_counts_result = await db.execute(
+        select(User.org_id, func.count(User.id))
+        .where(User.status == UserStatusEnum.active)
+        .group_by(User.org_id)
+    )
+    member_counts = dict(member_counts_result.all())
+
+    # Build dicts
+    def _org_to_dict(org: Organization) -> dict:
+        return {
+            "id": org.id,
+            "name": org.name,
+            "org_code": org.org_code,
+            "org_type": org.org_type.value if hasattr(org.org_type, "value") else str(org.org_type),
+            "parent_id": org.parent_id,
+            "parent_name": org.parent.name if org.parent else None,
+            "level": org.level,
+            "sort_order": org.sort_order or 0,
+            "description": org.description,
+            "member_count": member_counts.get(org.id, 0),
+            "children": [],
+            "created_at": org.created_at.isoformat() if org.created_at else None,
+            "updated_at": org.updated_at.isoformat() if org.updated_at else None,
+        }
+
+    org_map: dict[int, dict] = {}
+    roots: list[dict] = []
+
+    # First pass: create dict for each org
+    for org in all_orgs:
+        d = _org_to_dict(org)
+        org_map[org.id] = d
+
+    # Second pass: build tree
+    for org in all_orgs:
+        d = org_map[org.id]
+        if org.parent_id is not None and org.parent_id in org_map:
+            org_map[org.parent_id]["children"].append(d)
+        else:
+            roots.append(d)
+
+    # Sort children
+    def _sort_children(node: dict) -> None:
+        node["children"].sort(key=lambda c: (c.get("sort_order", 0), c.get("id", 0)))
+        for child in node["children"]:
+            _sort_children(child)
+
+    for root in roots:
+        _sort_children(root)
+
+    roots.sort(key=lambda r: (r.get("sort_order", 0), r.get("id", 0)))
+    return roots
+
+
+async def get_org(db: AsyncSession, org_id: int) -> Organization:
+    """Return a single organization or raise ``NotFoundException``."""
+    from sqlalchemy.orm import selectinload
+
+    result = await db.execute(
+        select(Organization)
+        .options(selectinload(Organization.children))
+        .where(Organization.id == org_id)
+    )
+    org = result.scalar_one_or_none()
+    if org is None:
+        raise NotFoundException("组织不存在")
+    return org
+
+
+async def create_org(db: AsyncSession, data: OrgCreate) -> Organization:
+    """Create an organization, validating parent and name uniqueness."""
+    # Validate parent exists when provided
+    if data.parent_id is not None:
+        parent = await BaseRepository.get_by_id(db, Organization, data.parent_id)
+        if parent is None:
+            raise BadRequestException("上级组织不存在")
+
+    # Validate name uniqueness
+    existing = await db.execute(
+        select(Organization).where(Organization.name == data.name)
+    )
+    if existing.scalar_one_or_none() is not None:
+        raise BadRequestException(f"组织名称 '{data.name}' 已存在")
+
+    # Validate org_code uniqueness
+    existing_code = await db.execute(
+        select(Organization).where(Organization.org_code == data.org_code)
+    )
+    if existing_code.scalar_one_or_none() is not None:
+        raise BadRequestException(f"组织编码 '{data.org_code}' 已存在")
+
+    # Determine level
+    level = 1
+    if data.parent_id is not None:
+        parent = await BaseRepository.get_by_id(db, Organization, data.parent_id)
+        level = parent.level + 1
+
+    org = Organization(
+        name=data.name,
+        org_code=data.org_code,
+        org_type=data.org_type,
+        parent_id=data.parent_id,
+        level=level,
+        sort_order=data.sort_order,
+        description=data.description,
+    )
+    return await BaseRepository.create(db, org)
+
+
+async def update_org(
+    db: AsyncSession,
+    org_id: int,
+    data: OrgUpdate,
+) -> Organization:
+    """Update an organization, validating name uniqueness when changed."""
+    org = await BaseRepository.get_by_id(db, Organization, org_id)
+    if org is None:
+        raise NotFoundException("组织不存在")
+
+    values: dict[str, Any] = {}
+
+    if data.name is not None and data.name != org.name:
+        existing = await db.execute(
+            select(Organization).where(Organization.name == data.name)
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise BadRequestException(f"组织名称 '{data.name}' 已存在")
+        values["name"] = data.name
+
+    if data.description is not None:
+        values["description"] = data.description
+    if data.sort_order is not None:
+        values["sort_order"] = data.sort_order
+
+    # If parent changes, recalc level
+    if data.parent_id is not None and data.parent_id != org.parent_id:
+        if data.parent_id != 0:  # 0 means set to None / root
+            parent = await BaseRepository.get_by_id(db, Organization, data.parent_id)
+            if parent is None:
+                raise BadRequestException("上级组织不存在")
+            values["parent_id"] = data.parent_id
+            values["level"] = parent.level + 1
+        else:
+            values["parent_id"] = None
+            values["level"] = 1
+
+    if not values:
+        return org
+
+    return await BaseRepository.update(db, org, values)
+
+
+async def delete_org(db: AsyncSession, org_id: int) -> dict:
+    """Delete an organization if it has no children or users."""
+    org = await BaseRepository.get_by_id(db, Organization, org_id)
+    if org is None:
+        raise NotFoundException("组织不存在")
+
+    # Check for children
+    children_count = await BaseRepository.count(
+        db, Organization, Organization.parent_id == org_id
+    )
+    if children_count > 0:
+        raise BadRequestException("该组织下存在子组织，无法删除")
+
+    # Check for users
+    user_count = await BaseRepository.count(
+        db, User, User.org_id == org_id
+    )
+    if user_count > 0:
+        raise BadRequestException("该组织下存在用户，无法删除")
+
+    await BaseRepository.delete(db, org)
+    return {"message": "组织删除成功"}
+
+
+async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
+    """Return aggregate statistics for an organization."""
+    org = await BaseRepository.get_by_id(db, Organization, org_id)
+    if org is None:
+        raise NotFoundException("组织不存在")
+
+    total_members_result = await db.execute(
+        select(func.count(User.id)).where(
+            User.org_id == org_id, User.status == UserStatusEnum.active
+        )
+    )
+    total_members = total_members_result.scalar() or 0
+
+    active_members_result = await db.execute(
+        select(func.count(User.id)).where(
+            User.org_id == org_id,
+            User.status == UserStatusEnum.active,
+            User.last_login_at.isnot(None),
+        )
+    )
+    active_members = active_members_result.scalar() or 0
+
+    # Learning completion rate
+    from app.models.learning_record import LearningRecord, RecordStatusEnum
+
+    comp_result = await db.execute(
+        select(
+            func.count(LearningRecord.id).label("total"),
+            func.sum(
+                func.if_(
+                    LearningRecord.status == RecordStatusEnum.completed, 1, 0
+                )
+            ).label("completed"),
+        ).where(
+            LearningRecord.user_id.in_(
+                select(User.id).where(User.org_id == org_id)
+            )
+        )
+    )
+    row = comp_result.one_or_none()
+    total_records = int(row.total) if row and row.total else 0
+    completed = int(row.completed) if row and row.completed else 0
+    completion_rate = round((completed / total_records * 100), 2) if total_records > 0 else 0.0
+
+    # Average test score
+    from app.models.test_result import TestResult
+
+    score_result = await db.execute(
+        select(func.avg(TestResult.total_score)).where(
+            TestResult.user_id.in_(
+                select(User.id).where(User.org_id == org_id)
+            ),
+            TestResult.total_score.isnot(None),
+        )
+    )
+    avg_test_score = round(float(score_result.scalar() or 0), 2)
+
+    # Pass rate
+    pass_result = await db.execute(
+        select(
+            func.count(TestResult.id).label("total"),
+            func.sum(
+                func.if_(
+                    TestResult.is_passed == True, 1, 0  # noqa: E712
+                )
+            ).label("passed"),
+        ).where(
+            TestResult.user_id.in_(
+                select(User.id).where(User.org_id == org_id)
+            ),
+            TestResult.is_passed.isnot(None),
+        )
+    )
+    pass_row = pass_result.one_or_none()
+    total_tests = int(pass_row.total) if pass_row and pass_row.total else 0
+    passed = int(pass_row.passed) if pass_row and pass_row.passed else 0
+    pass_rate = round((passed / total_tests * 100), 2) if total_tests > 0 else 0.0
+
+    return {
+        "total_members": total_members,
+        "active_members": active_members,
+        "completion_rate": completion_rate,
+        "avg_test_score": avg_test_score,
+        "pass_rate": pass_rate,
+    }

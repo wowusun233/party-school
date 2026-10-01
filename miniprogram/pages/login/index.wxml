@@ -1,0 +1,93 @@
+<view class="login-page {{careRootClass}}" style="padding-top: calc({{statusBarHeight}}px + 60rpx);">
+  <!-- 本页不显示导航栏，左上角补一个关闭入口（原来是微信原生导航栏的返回箭头） -->
+  <view
+    class="login-close"
+    style="top: calc({{statusBarHeight}}px + 6px);"
+    bindtap="onClose"
+    hover-class="login-close-hover"
+    hover-stay-time="80"
+  >
+    <text class="login-close-icon">✕</text>
+  </view>
+
+  <!-- Logo / Header -->
+  <view class="login-header">
+    <view class="logo-icon">党校</view>
+    <text class="app-name">数智党校</text>
+    <text class="app-desc">AI驱动的智慧学习平台</text>
+  </view>
+
+  <!-- Tab: Login / Register -->
+  <view class="mode-tabs">
+    <view class="mode-tab {{mode === 'login' ? 'active' : ''}}" bindtap="onSwitchMode" data-mode="login">登录</view>
+    <view class="mode-tab {{mode === 'register' ? 'active' : ''}}" bindtap="onSwitchMode" data-mode="register">注册</view>
+  </view>
+
+  <!-- ============ Login Form ============ -->
+  <view class="form-card" wx:if="{{mode === 'login'}}">
+    <view class="form-group">
+      <text class="form-label">用户名</text>
+      <input class="form-input" placeholder="请输入用户名" value="{{username}}" bindinput="onUsernameInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">密码</text>
+      <input class="form-input" type="password" placeholder="请输入密码" value="{{password}}" bindinput="onPasswordInput" />
+    </view>
+    <button class="submit-btn" bindtap="onLogin" loading="{{loginLoading}}" disabled="{{loginLoading}}">登录</button>
+  </view>
+
+  <!-- ============ Register Form ============ -->
+  <view class="form-card" wx:else>
+    <view class="form-group">
+      <text class="form-label">用户名 <text class="required">*</text></text>
+      <input class="form-input" placeholder="设置登录用户名" value="{{regUsername}}" bindinput="onRegUsernameInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">真实姓名 <text class="required">*</text></text>
+      <input class="form-input" placeholder="请输入真实姓名" value="{{regRealName}}" bindinput="onRegRealNameInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">密码 <text class="required">*</text></text>
+      <input class="form-input" type="password" placeholder="设置密码（至少6位）" value="{{regPassword}}" bindinput="onRegPasswordInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">确认密码 <text class="required">*</text></text>
+      <input class="form-input" type="password" placeholder="再次输入密码" value="{{regPassword2}}" bindinput="onRegPassword2Input" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">手机号</text>
+      <input class="form-input" type="number" placeholder="请输入手机号（选填）" value="{{regPhone}}" bindinput="onRegPhoneInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">邮箱</text>
+      <input class="form-input" placeholder="请输入邮箱（选填）" value="{{regEmail}}" bindinput="onRegEmailInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">性别</text>
+      <picker mode="selector" range="{{genders}}" bindchange="onGenderChange">
+        <view class="form-picker">
+          {{regGender || '请选择性别（选填）'}}
+          <text class="picker-arrow">▼</text>
+        </view>
+      </picker>
+    </view>
+    <button class="submit-btn" bindtap="onRegister" loading="{{regLoading}}" disabled="{{regLoading}}">注册并登录</button>
+  </view>
+
+  <!-- 微信登录入口：只有后端配好 AppID/AppSecret 才显示（wechatEnabled 来自 /auth/wechat/status）。
+       配置没就绪时整块隐藏，避免用户点了只看到 40013 报错；配好后自动出现，无需改代码。 -->
+  <block wx:if="{{mode === 'login' && wechatEnabled}}">
+    <view class="divider-wrap">
+      <view class="divider-line"></view>
+      <text class="divider-text">或</text>
+      <view class="divider-line"></view>
+    </view>
+
+    <!-- 微信一键登录：wx.login + 后端 code2session，免费无额度，任何主体都可用 -->
+    <button class="wechat-btn" bindtap="onWechatLogin" loading="{{wechatLoading}}" disabled="{{wechatLoading}}">微信一键登录</button>
+
+    <!-- 手机号快捷登录（可选）：仅「非个人主体且已认证」可用，2023-08-28 起 0.03 元/次
+         （政府/非营利组织、事业单位且类目为政务民生免费），仅 1000 次体验额度 -->
+    <button class="phone-btn" open-type="getPhoneNumber" bindgetphonenumber="onPhoneLogin" loading="{{phoneLoading}}" disabled="{{phoneLoading}}">手机号快捷登录</button>
+  </block>
+</view>

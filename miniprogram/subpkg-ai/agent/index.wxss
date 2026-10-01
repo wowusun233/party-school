@@ -1,0 +1,412 @@
+/* 本页自己处理底部安全区（放在 .agent-foot 上），不给 page 留内边距，
+   整页正好一屏，不会多出可滚动高度。
+   注意：这里**不能**写 page{height:100%;overflow:hidden} ——
+   100% 在 page 上没有可解析的父高度，会退化成 auto，配合 overflow:hidden 会直接裁掉
+   超出屏幕的内容且禁止滚动，整页就滑不动了（连输入栏都够不着）。 */
+page {
+  padding-bottom: 0;
+}
+
+.agent-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #F6F1DE;
+}
+
+/* 作用域提示 */
+.scope-bar {
+  padding: 14rpx 24rpx;
+  background: #F6E8C9;
+}
+
+.scope-text {
+  font-size: 24rpx;
+  color: #9A6111;
+}
+
+/* 消息区 */
+.chat-scroll {
+  flex: 1;
+  min-height: 0; /* flex 子项默认 min-height:auto，不写这条滚动区可能被内容撑开 */
+  padding: 20rpx 24rpx;
+}
+
+.empty-guide {
+  display: flex;
+  flex-direction: column;
+  padding: 24rpx 0 20rpx;
+}
+
+/* 空态的三个问题：与后面的推荐追问卡严格同宽同样式 */
+.quick-ask {
+  box-sizing: border-box;
+  width: 560rpx;
+  padding: 20rpx 22rpx;
+  margin-bottom: 12rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-left: 4rpx solid #3E6B8C;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+  color: #3E6B8C;
+}
+
+.quick-ask:active {
+  background: #FBF7EA;
+}
+
+.msg-row {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 24rpx;
+}
+
+.msg-row.user {
+  align-items: flex-end;
+}
+
+.msg-row.assistant {
+  align-items: flex-start;
+}
+
+.bubble {
+  max-width: 560rpx;
+  /* WXSS 默认 content-box：不写 border-box 的话，内边距和描边会加到 560rpx 外面，
+     导致气泡/横条比下面的问题卡宽出一圈 */
+  box-sizing: border-box;
+  padding: 20rpx 24rpx;
+  border-radius: 8rpx;
+  font-size: 28rpx;
+  line-height: 1.7;
+}
+
+.bubble.user {
+  background: #D94234;
+  color: #FFFFFF;
+}
+
+/* AI 回复：白底 + 左侧赭色竖条，与题库解析的视觉语言一致 */
+.bubble.assistant {
+  background: #FFFFFF;
+  color: #24211C;
+  border-left: 4rpx solid #9A6111;
+}
+
+.bubble.failed {
+  border-left-color: #CFC8B8;
+  color: #9A948A;
+}
+
+.bubble-text {
+  white-space: pre-wrap; /* 保留 AI 回复里的换行（要点/依据/延伸 三段） */
+}
+
+/* 流式光标与「已停止」标记 */
+.cursor {
+  color: #9A6111;
+  font-size: 28rpx;
+}
+
+.stopped {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #BDB6A7;
+}
+
+/* 消息操作区 */
+.msg-tools {
+  display: flex;
+  align-items: center;
+  margin-top: 10rpx;
+  padding-left: 6rpx;
+}
+
+/* 复制图标：两个叠放的圆角方框（纯 CSS，无图片资源） */
+.copy-icon {
+  position: relative;
+  width: 44rpx;
+  height: 44rpx;
+}
+
+.copy-back {
+  position: absolute;
+  left: 12rpx;
+  top: 0;
+  width: 22rpx;
+  height: 26rpx;
+  border: 2rpx solid #9A948A;
+  border-radius: 4rpx;
+}
+
+.copy-front {
+  position: absolute;
+  left: 0;
+  top: 10rpx;
+  width: 22rpx;
+  height: 26rpx;
+  border: 2rpx solid #9A948A;
+  border-radius: 4rpx;
+  background: #F6F1DE; /* 盖住后面那个框，做出前后层次 */
+}
+
+.copy-icon:active .copy-front,
+.copy-icon:active .copy-back {
+  border-color: #D94234;
+}
+
+/* 更多问题：独立区块 */
+.more-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 560rpx;
+  box-sizing: border-box; /* 与气泡、问题卡严格同宽 */
+  margin-top: 6rpx;
+  padding: 20rpx 24rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+}
+
+.more-bar:active {
+  background: #FBF7EA;
+}
+
+.more-bar-left {
+  display: flex;
+  align-items: center;
+}
+
+/* 小对话气泡图标 */
+.more-bar-icon {
+  position: relative;
+  width: 26rpx;
+  height: 22rpx;
+  margin-right: 14rpx;
+  border: 2rpx solid #9A948A;
+  border-radius: 4rpx;
+}
+
+.more-bar-icon::after {
+  content: '';
+  position: absolute;
+  left: 4rpx;
+  bottom: -10rpx;
+  width: 0;
+  height: 0;
+  border-left: 6rpx solid transparent;
+  border-right: 6rpx solid transparent;
+  border-top: 10rpx solid #9A948A;
+}
+
+.more-bar-text {
+  font-size: 26rpx;
+  color: #6B665C;
+}
+
+.more-bar-action {
+  font-size: 24rpx;
+  color: #9A948A;
+}
+
+/* 推荐追问 */
+.followups {
+  margin-top: 12rpx;
+  width: 560rpx;
+  box-sizing: border-box;
+}
+
+.followup-item {
+  box-sizing: border-box;
+  padding: 20rpx 22rpx;
+  margin-bottom: 12rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-left: 4rpx solid #3E6B8C;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+  color: #3E6B8C;
+}
+
+.followup-item:active {
+  background: #FBF7EA;
+}
+
+.followups-tip {
+  padding: 16rpx 22rpx;
+  font-size: 24rpx;
+  color: #BDB6A7;
+}
+
+.scroll-pad {
+  height: 30rpx;
+}
+
+/* 生成中：停止按钮 */
+.stop-bar {
+  display: flex;
+  justify-content: center;
+  padding: 8rpx 0 16rpx;
+  background: #F6F1DE;
+}
+
+.stop-btn {
+  padding: 14rpx 36rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 40rpx;
+  font-size: 26rpx;
+  color: #6B665C;
+}
+
+.stop-btn:active {
+  background: #FBF7EA;
+}
+
+/* 输入栏 */
+.input-bar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 16rpx 24rpx;
+  background: #FFFFFF;
+  border-top: 1rpx solid #E3DAC0;
+}
+
+/* ── 底栏两种形态(高度必须一致,切换时底栏不跳) ──────────────────────
+   打字态:输入框 + 计数器 + 话筒切换键 + 发送
+   语音态:键盘图标 + 整条「按住 说话」
+   话筒键**只是切换键**,点它不录音 —— 与中国移动/微信聊天的两步式一致。
+   图标纯 CSS 画(机器脸、返回箭头也是这么画的),不引图片资源。 */
+.chat-mic {
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.chat-mic.disabled { opacity: 0.4; }
+/* 话筒头 / 托 / 支架 */
+.mic-cap {
+  width: 8px;
+  height: 13px;
+  border-radius: 4px;
+  background: #3E6B8C;
+}
+.mic-arc {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -10px 0 0 -9px;
+  box-sizing: border-box;
+  border: 2rpx solid #3E6B8C;
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+.mic-stem {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2rpx;
+  height: 5px;
+  margin: 4px 0 0 -1rpx;
+  background: #3E6B8C;
+}
+
+/* 键盘图标(切回打字) */
+.chat-kb {
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.chat-kb-row { display: flex; gap: 3px; margin-bottom: 3px; }
+.chat-kb-dot { width: 3px; height: 3px; border-radius: 1px; background: #6B665C; }
+.chat-kb-bar { width: 16px; height: 2px; border-radius: 1px; background: #6B665C; }
+
+/* 整条「按住 说话」:这一页底栏本来就矮,所以条高 34px、圆角 6px(与输入行等高) */
+.chat-hold {
+  flex: 1;
+  height: 34px;
+  border-radius: 6px;
+  background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
+  color: #FFFDF5;
+  font-size: 15px;
+  letter-spacing: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 录音中反色 —— 与关怀版/标准版统一:红 = 正在听 */
+.chat-hold.rec { background: #F6E8C9; color: #A32A29; border: 2rpx solid #A32A29; }
+.chat-hold.off { background: #EDE6CE; color: #9A948A; }
+.chat-hold-text { white-space: nowrap; }
+.chat-hold-mic { position: relative; width: 11px; height: 14px; margin-right: 7px; flex: 0 0 auto; }
+.chm-cap { position: absolute; left: 50%; top: 0; width: 5px; height: 9px; margin-left: -2.5px;
+           border-radius: 2.5px; background: #FFFDF5; }
+.chm-arc { position: absolute; left: 50%; top: 2px; width: 11px; height: 11px; margin-left: -5.5px;
+           box-sizing: border-box; border: 1px solid #FFFDF5; border-top-color: transparent; border-radius: 50%; }
+.chm-stem { position: absolute; left: 50%; top: 12px; width: 1px; height: 2px; margin-left: -0.5px;
+            background: #FFFDF5; }
+.chat-hold.rec .chm-cap { background: #A32A29; }
+.chat-hold.rec .chm-arc { border-color: #A32A29; border-top-color: transparent; }
+.chat-hold.rec .chm-stem { background: #A32A29; }
+.chat-hold.off .chm-cap { background: #9A948A; }
+.chat-hold.off .chm-arc { border-color: #9A948A; border-top-color: transparent; }
+.chat-hold.off .chm-stem { background: #9A948A; }
+
+.chat-input {
+  flex: 1;
+  font-size: 28rpx;
+  color: #24211C;
+}
+
+.counter {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  color: #BDB6A7;
+}
+
+.send-btn {
+  flex-shrink: 0;
+  padding: 12rpx 28rpx;
+  background: #D94234;
+  color: #FFFFFF;
+  border-radius: 8rpx;
+  font-size: 28rpx;
+}
+
+.send-btn.disabled {
+  background: #EDE6CE;
+  color: #9A948A;
+}
+
+/* 底部声明（底部安全区在这里补，page 的底部内边距已置 0） */
+.agent-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12rpx 24rpx calc(24rpx + constant(safe-area-inset-bottom));
+  padding: 12rpx 24rpx calc(24rpx + env(safe-area-inset-bottom));
+  background: #FFFFFF;
+}
+
+.foot-note {
+  font-size: 22rpx;
+  color: #BDB6A7;
+}
+
+.foot-clear {
+  font-size: 24rpx;
+  color: #3E6B8C;
+}

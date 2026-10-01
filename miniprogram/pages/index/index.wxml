@@ -1,0 +1,249 @@
+<view class="container tab-content-safe {{careRootClass}} {{careMode ? 'care-home has-speak-bar' : ''}}">
+  <!-- ═══════════ 关怀模式首页(v3) ═══════════
+       不渲染 nav-bar:它既没返回键也不需要标题,红色渐变因此能顶到屏幕最上沿。 -->
+  <block wx:if="{{careMode}}">
+    <!-- 红色渐变区:通栏到边,只覆盖「问候 + 学习/考试/复习」 -->
+    <view class="care-hero" style="padding-top: {{statusBarHeight}}px;">
+      <!-- 顶部一行:高度对齐标准模式导航栏 -->
+      <view class="care-hero-top">
+        <view class="care-std-btn" bindtap="onExitCare" hover-class="care-tap-hover">
+          <image class="care-std-icon" src="/images/care/back_red.png" mode="aspectFit" />
+          <text class="care-std-text">标准版</text>
+        </view>
+      </view>
+
+      <view class="care-hero-greet-wrap {{speakIndex === 0 ? 'speaking' : ''}}">
+        <view class="care-hero-greet">{{greeting}}，{{careUserName || '同志'}}</view>
+        <view class="care-hero-sub">
+          今天 {{careDateText}}<block wx:if="{{careReviewDue > 0}}"> · 今日有 <text class="care-em">{{careReviewDue}}</text> 项待复习</block>
+        </view>
+      </view>
+
+      <!-- 三个主功能:白图标白字直接放在红底上;朗读到哪块哪块衬暖白 -->
+      <view class="care-primary">
+        <view class="care-p-item {{speakIndex === 1 ? 'speaking' : ''}}" data-key="learning" bindtap="onCareGridTap" hover-class="care-tap-hover">
+          <image class="care-p-icon" src="/images/care/study.png" mode="aspectFit" />
+          <text class="care-p-text">学习</text>
+        </view>
+        <view class="care-p-item {{speakIndex === 2 ? 'speaking' : ''}}" data-key="exams" bindtap="onCareGridTap" hover-class="care-tap-hover">
+          <image class="care-p-icon" src="/images/care/exam.png" mode="aspectFit" />
+          <text class="care-p-text">考试</text>
+        </view>
+        <view class="care-p-item {{speakIndex === 3 ? 'speaking' : ''}}" data-key="review" bindtap="onCareGridTap" hover-class="care-tap-hover">
+          <image class="care-p-icon" src="/images/care/review.png" mode="aspectFit" />
+          <text class="care-badge" wx:if="{{careReviewDue > 0}}">{{careReviewDue}}</text>
+          <text class="care-p-text">复习</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 米黄区:次功能宫格 3×2 -->
+    <view class="care-cream">
+      <view class="care-grid">
+        <view
+          class="care-tile {{item.sos ? 'sos' : ''}} {{speakIndex === item.part ? 'speaking' : ''}}"
+          wx:for="{{careGrid}}"
+          wx:key="key"
+          data-key="{{item.key}}"
+          bindtap="onCareGridTap"
+          hover-class="care-tap-hover"
+        >
+          <image class="care-tile-icon" src="{{item.icon}}" mode="aspectFit" />
+          <text class="care-tile-text">{{item.text}}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 底部两个按钮并排:左「AI助手」(新) 右「语音播报」(现有,传 compact 只占右半边)。
+         ⚠️ 尺寸必须与 care-speak-bar 逐字对齐(左 12px / 底 4px+安全区 / 高 56px) —— 不等高会非常明显。
+         ⚠️ 图标用**机器人脸**(和面板里那个同一套画法) ——
+            别用 care/speak.png(那是「语音播报」的喇叭,两个按钮会长得一模一样),
+            也别用 icons/ic_ai.png(那是个芯片,和面板的机器人脸不统一)。
+            页面自己画这些 class 没问题:组件样式隔离挡的是"组件的样式往外漏",
+            页面定义自己的 class 不受影响。 -->
+    <view class="care-ai-entry" bindtap="onOpenCareAi" hover-class="care-tap-hover">
+      <view class="cae-robot">
+        <view class="cae-an"></view>
+        <view class="cae-fa">
+          <view class="cae-ey"><view class="cae-e"></view><view class="cae-e"></view></view>
+          <view class="cae-mo"></view>
+        </view>
+      </view>
+      <text class="care-ai-entry-text">AI助手</text>
+    </view>
+    <care-speak-bar parts="{{speakParts}}" compact="{{true}}" />
+
+    <!-- 关怀版 AI 助手面板(打字版)。点上面的「AI助手」由本页 onOpenCareAi 打开 -->
+    <care-ai-sheet id="careAiSheet" />
+
+    <!-- ── 关怀设置弹窗:点宫格「关怀设置」就地弹出,不再跳标准设置页 ── -->
+    <view class="care-mask" wx:if="{{settingsOpen}}" bindtap="onCancelSettings"></view>
+    <view class="care-modal" wx:if="{{settingsOpen}}">
+      <view class="care-modal-title">设置</view>
+
+      <view class="care-field">
+        <view class="care-field-head">
+          <text class="care-field-label">朗读语速</text>
+          <text class="care-try" bindtap="onTryVoice">试听 ›</text>
+        </view>
+        <view class="care-chips">
+          <view
+            class="care-chip {{careSpeechRate === index + 1 ? 'on' : ''}}"
+            wx:for="{{rateLabels}}"
+            wx:key="*this"
+            data-level="{{index + 1}}"
+            bindtap="onRateTap"
+          >{{item}}</view>
+        </view>
+      </view>
+
+      <view class="care-field">
+        <view class="care-field-head">
+          <text class="care-field-label">字体大小</text>
+        </view>
+        <view class="care-radios">
+          <view
+            class="care-radio {{careFontScale === index + 1 ? 'on' : ''}}"
+            wx:for="{{fontLabels}}"
+            wx:key="*this"
+            data-level="{{index + 1}}"
+            bindtap="onFontTap"
+          >
+            <view class="care-radio-dot"></view>
+            <text>{{item}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="care-actions">
+        <view class="care-btn ghost" bindtap="onCancelSettings">取消</view>
+        <view class="care-btn primary" bindtap="onSaveSettings">保存设置</view>
+      </view>
+    </view>
+  </block>
+
+  <!-- ═══════════ 标准模式首页（原内容，布局一行未改） ═══════════ -->
+  <block wx:else>
+  <nav-bar title="数智党校" show-back="{{false}}" />
+  <!-- Welcome Card (logged in) -->
+  <view class="card welcome-card welcome-card--blocks" wx:if="{{isLoggedIn && userInfo}}">
+    <view class="welcome-header">
+      <image class="avatar" src="{{userInfo.avatar_url || '/images/default-avatar.png'}}" mode="aspectFill" binderror="onAvatarError" />
+      <view class="welcome-text">
+        <text class="greeting">{{greeting}}，{{userInfo.real_name || userInfo.username || '同志'}}</text>
+        <text class="org-name">{{userInfo.organization || userInfo.org_name || ''}}</text>
+      </view>
+    </view>
+    <view class="stats-row">
+      <view class="stat-item">
+        <text class="stat-num">{{stats.totalLearning}}分钟</text>
+        <text class="stat-label">学习时长</text>
+      </view>
+      <view class="stat-item">
+        <text class="stat-num">{{stats.completedTests}}</text>
+        <text class="stat-label">完成考试</text>
+      </view>
+      <view class="stat-item">
+        <text class="stat-num">{{stats.avgScore}}</text>
+        <text class="stat-label">平均分</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Login prompt (not logged in) -->
+  <view class="card welcome-card" wx:elif="{{!isLoggedIn}}">
+    <view class="welcome-header">
+      <view class="welcome-text">
+        <text class="greeting">欢迎使用数智党校</text>
+        <text class="org-name">登录后可查看学习任务与AI推荐</text>
+      </view>
+    </view>
+    <button class="login-btn" bindtap="onGoLogin">去登录</button>
+  </view>
+
+  <!-- Loading state (logged in but loading profile) -->
+  <view class="card welcome-card" wx:else>
+    <view class="welcome-header">
+      <view class="welcome-text">
+        <text class="greeting">{{greeting}}</text>
+        <text class="org-name">正在加载...</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Today's Tasks -->
+  <view class="section" wx:if="{{isLoggedIn}}">
+    <view class="section-header">
+      <text class="section-title">学习任务</text>
+      <text class="section-count" wx:if="{{tasks.length > 0}}">{{tasks.length}}个任务</text>
+      <text class="section-more" bindtap="onMoreTasks">全部 ></text>
+    </view>
+    <view wx:if="{{tasks.length > 0}}">
+      <view class="card task-card {{task.is_mandatory ? '' : 'optional-card'}}" wx:for="{{tasks}}" wx:key="id" wx:for-item="task" bindtap="onTaskTap" data-id="{{task.id}}">
+        <view class="task-body">
+          <!-- Title row -->
+          <view class="task-header-row">
+            <text class="task-title">{{task.title}}</text>
+            <view class="task-tags">
+              <text class="tag tag-stamp {{task.is_mandatory ? 'tag-red' : 'tag-blue'}}">{{task.is_mandatory ? '必修' : '选修'}}</text>
+              <text class="tag tag-status tag-done" wx:if="{{task.my_progress_percent >= 100}}">已完成</text>
+            </view>
+          </view>
+          <!-- Org & dates -->
+          <view class="task-meta-row">
+            <text class="task-org">{{task.org_name || ''}}</text>
+            <text class="task-dates" wx:if="{{task.start_date || task.end_date}}">{{task.start_date || ''}} ~ {{task.end_date || ''}}</text>
+          </view>
+          <!-- Progress section -->
+          <view class="task-progress-section">
+            <view class="progress-bar-wrap">
+              <view class="progress-bar-fill {{task.my_progress_percent >= 100 ? 'done' : ''}}" style="width: {{task.my_progress_percent || 0}}%"></view>
+            </view>
+            <view class="progress-info">
+              <text class="progress-text">{{task.my_completed_count || 0}}/{{task.content_count || 0}} 项已完成</text>
+              <text class="progress-pct {{task.my_progress_percent >= 100 ? 'done-text' : ''}}">{{task.my_progress_percent || 0}}%</text>
+            </view>
+          </view>
+        </view>
+        <text class="task-arrow-icon">›</text>
+      </view>
+    </view>
+    <view class="card empty-state" wx:else>
+      <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+      <text class="empty-title">暂无学习任务</text>
+      <text class="empty-sub">组织分配的任务会显示在这里</text>
+    </view>
+  </view>
+
+  <!-- Login guide (not logged in) -->
+  <!-- AI Recommendations -->
+  <view class="section" wx:if="{{isLoggedIn}}">
+    <view class="section-header">
+      <text class="section-title">AI为你推荐</text>
+      <text class="section-more" bindtap="onMoreRecs">更多 ></text>
+    </view>
+    <view wx:if="{{recommendations.length > 0}}">
+      <view class="card rec-card" wx:for="{{recommendations}}" wx:key="id" wx:for-item="rec" bindtap="onRecTap" data-id="{{rec.content_id || rec.id}}">
+        <view class="rec-thumb-wrap" wx:if="{{rec.coverUrl}}">
+          <image class="rec-thumb" src="{{rec.coverUrl}}" mode="aspectFill" />
+        </view>
+        <view class="rec-info">
+          <text class="rec-title">{{rec.title || rec.content_title}}</text>
+          <text class="rec-reason">{{rec.reason || 'AI根据你的学习记录推荐'}}</text>
+          <view class="rec-meta">
+            <text class="tag tag-stamp {{rec.content_type === 'video' ? 'tag-red' : 'tag-blue'}}">{{rec.content_type === 'video' ? '视频' : '文章'}}</text>
+            <text class="rec-score" wx:if="{{rec.match_score}}">匹配度 {{rec.match_score}}%</text>
+          </view>
+        </view>
+      </view>
+    </view>
+    <view class="card empty-state" wx:else>
+      <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+      <text class="empty-title">暂无推荐内容</text>
+      <text class="empty-sub">完成更多学习后AI将为你推荐</text>
+    </view>
+  </view>
+  </block>
+
+  <ai-float id="aiFloat" />
+</view>

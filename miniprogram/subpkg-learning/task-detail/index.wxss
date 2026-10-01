@@ -1,0 +1,473 @@
+/* ============ Container ============ */
+.container {
+  padding: 20rpx;
+  padding-bottom: 120rpx;
+}
+
+/* ============ Loading ============ */
+.loading-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 200rpx 0;
+}
+
+.loading-spinner {
+  width: 60rpx;
+  height: 60rpx;
+  border: 6rpx solid #EDE6CE;
+  border-top-color: #D94234;
+  border-radius: 50%;
+  margin-bottom: 24rpx;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.loading-text {
+  font-size: 30rpx;
+  color: #9A948A;
+}
+
+/* ============ Hero Card ============ */
+.hero-card {
+  border-radius: 20rpx;
+  padding: 36rpx 32rpx 28rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 8rpx 28rpx rgba(0,0,0,0.08);
+  overflow: hidden;
+  position: relative;
+}
+
+/* 详情页抬头：由整块红/蓝渐变改为纸白卡 + 朱红竖条 */
+.hero-card.mandatory {
+  background: #FFFFFF;
+  border-left: 4rpx solid #D94234;
+}
+
+.hero-card.optional {
+  background: #FFFFFF;
+  border-left: 4rpx solid #3E6B8C;
+}
+
+.hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 28rpx;
+}
+
+.hero-info {
+  flex: 1;
+  margin-right: 28rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-title {
+  font-size: 38rpx;
+  color: #24211C;
+  letter-spacing: 2rpx;
+  line-height: 1.3;
+  margin-bottom: 10rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.hero-desc {
+  font-size: 28rpx;
+  color: #6B665C;
+  margin-bottom: 16rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.5;
+}
+
+.hero-tags {
+  display: flex;
+  align-items: center; /* 不用默认的 stretch：否则同排标签会被拉到最高那个的高度，文字看起来就没居中 */
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+/* 抬头里的标签统一走 app.wxss 的 .tag / .tag-stamp / .tag-status */
+
+/* Progress Circle */
+.hero-progress-ring {
+  position: relative;
+  width: 140rpx;
+  height: 140rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ring-bg {
+  position: relative; /* 只写 z-index 而元素是 static 时，真机内核对 flex 子项不一定生效 */
+  z-index: 2; /* 百分比文字必须画在进度弧之上 */
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  /* 圆心必须不透明：conic-gradient 画出来是实心扇形，半透明底挡不住它，会盖住百分比 */
+  background: linear-gradient(rgba(217,66,52,0.08), rgba(217,66,52,0.08)), #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-pct {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #24211C;
+  line-height: 1;
+}
+
+.ring-label {
+  font-size: 22rpx;
+  color: #6B665C;
+  margin-top: 4rpx;
+}
+
+/* 进度弧由内联 conic-gradient 按 progressPercent 实时绘制（与 AI 评估页同一个写法）。
+   background-color 是兜底：内核不支持 conic-gradient 时退化成实心浅色环，而不是整圈消失。 */
+.ring-arc {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 140rpx;
+  height: 140rpx;
+  border-radius: 50%;
+  background-color: #EDE6CE;
+}
+
+.ring-arc.done {
+  background-color: #3F7A4F;
+}
+
+/* Hero meta row */
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16rpx 30rpx;
+  margin-bottom: 24rpx;
+}
+
+.hero-meta-item {
+  display: flex;
+  align-items: center;
+}
+
+.meta-icon {
+  font-size: 26rpx;
+  margin-right: 8rpx;
+}
+
+.meta-text {
+  font-size: 26rpx;
+  color: #6B665C;
+}
+
+/* Hero progress bar */
+.hero-progress-bar {
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-bar-track {
+  width: 100%;
+  height: 12rpx;
+  background: rgba(217,66,52,0.08);
+  border-radius: 6rpx;
+  overflow: hidden;
+  margin-bottom: 10rpx;
+}
+
+.hero-bar-fill {
+  height: 100%;
+  background: #F3EDE4;
+  border-radius: 6rpx;
+  transition: width 0.5s ease;
+}
+
+.hero-bar-fill.done {
+  background: #3F7A4F;
+}
+
+.hero-bar-text {
+  font-size: 24rpx;
+  color: #6B665C;
+}
+
+/* ============ Checklist Section ============ */
+.checklist-section {
+  background: #fff;
+  border-radius: 20rpx;
+  padding: 30rpx 28rpx;
+  box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
+  margin-bottom: 24rpx;
+}
+
+.checklist-header {
+  margin-bottom: 24rpx;
+  padding-bottom: 20rpx;
+  border-bottom: 2rpx solid #F6F1DE;
+}
+
+.checklist-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #24211C;
+  display: block;
+  margin-bottom: 6rpx;
+}
+
+.checklist-subtitle {
+  font-size: 26rpx;
+  color: #9A948A;
+}
+
+/* ============ Checklist Items ============ */
+.checklist {
+  display: flex;
+  flex-direction: column;
+}
+
+.checklist-item {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid #FBF7EA;
+  transition: background 0.2s;
+}
+
+.checklist-item:last-child {
+  border-bottom: none;
+}
+
+.checklist-item:active {
+  background: #FBF7EA;
+  margin: 0 -28rpx;
+  padding-left: 28rpx;
+  padding-right: 28rpx;
+  border-radius: 12rpx;
+}
+
+/* Step circle */
+.check-step {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 50%;
+  background: #EDE6CE;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start; /* 与标题行同一轴线，不被下面的进度行拽到两行中间 */
+  margin-right: 20rpx;
+  flex-shrink: 0;
+  font-size: 28rpx;
+  line-height: 1; /* 数字/✓ 才是几何居中，不再受行高影响 */
+  font-weight: 600;
+  color: #9A948A;
+  transition: all 0.3s;
+}
+
+.check-step.done-step {
+  background: #3F7A4F;
+  color: #fff;
+  font-size: 30rpx;
+}
+
+/* Content info */
+.check-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.check-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  /* 与左侧圆点同高：标题、类型标签、右侧箭头落在同一条中线上 */
+  min-height: 56rpx;
+  margin-bottom: 8rpx;
+}
+
+.check-title {
+  font-size: 30rpx;
+  font-weight: 500;
+  color: #24211C;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 12rpx;
+}
+
+/* 清单里的文章/视频标签也统一走 app.wxss 的 .tag 体系 */
+
+/* Mini progress bar inside item */
+.check-item-progress {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.check-item-bar {
+  flex: 1;
+  height: 6rpx;
+  background: #EDE6CE;
+  border-radius: 3rpx;
+  overflow: hidden;
+}
+
+.check-item-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #E18D8A 0%, #D73829 100%);
+  border-radius: 3rpx;
+  transition: width 0.3s;
+}
+
+.check-item-pct {
+  font-size: 24rpx;
+  color: #9A948A;
+  flex-shrink: 0;
+  min-width: 60rpx;
+  text-align: right;
+}
+
+.check-item-done {
+  font-size: 24rpx;
+  color: #3F7A4F;
+}
+
+/* Arrow */
+.check-arrow-wrap {
+  flex-shrink: 0;
+  /* 固定列宽 + 与标题行同轴：两种状态下「文章」标签都落在同一条竖线上 */
+  width: 56rpx;
+  height: 56rpx;
+  align-self: flex-start;
+  margin-left: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.check-arrow {
+  font-size: 30rpx;
+  color: #CFC8B8;
+}
+
+/* Completed checklist item style */
+.checklist-item.completed .check-title {
+  color: #BDB6A7;
+}
+
+.checklist-item.completed {
+  opacity: 0.7;
+}
+
+/* ============ Bottom Actions ============ */
+.bottom-actions {
+  padding: 20rpx 0;
+}
+
+.continue-btn {
+  width: 100%;
+  height: 88rpx;
+  line-height: 88rpx;
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff;
+  font-size: 32rpx;
+  font-weight: 600;
+  border-radius: 44rpx;
+  border: none;
+  box-shadow: 0 6rpx 20rpx rgba(217,66,52,0.25);
+}
+
+.continue-btn:active {
+  opacity: 0.85;
+}
+
+/* Completed banner */
+.completed-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #F2F7F2, #E4EDE4);
+  border: 2rpx solid #CFE0CF;
+  border-radius: 16rpx;
+  padding: 28rpx 24rpx;
+}
+
+.completed-icon {
+  font-size: 40rpx;
+  margin-right: 14rpx;
+}
+
+.completed-text {
+  font-size: 30rpx;
+  color: #3F7A4F;
+  font-weight: 500;
+}
+
+/* ============ Empty Checklist ============ */
+.empty-checklist {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 80rpx 0;
+}
+
+.empty-checklist .empty-icon {
+  font-size: 64rpx;
+  margin-bottom: 16rpx;
+}
+
+.empty-checklist .empty-text {
+  font-size: 30rpx;
+  color: #C4BDAE;
+}
+
+/* ============ Error State ============ */
+.error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 200rpx 0;
+}
+
+.error-icon {
+  font-size: 80rpx;
+  margin-bottom: 20rpx;
+}
+
+.error-text {
+  font-size: 30rpx;
+  color: #9A948A;
+  margin-bottom: 30rpx;
+}
+
+.retry-btn {
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff;
+  border-radius: 40rpx;
+  font-size: 30rpx;
+  padding: 0 40rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  border: none;
+}

@@ -1,0 +1,52 @@
+/* ============================================================
+   数智党校 · 设计 token
+   与 src/theme/antdTheme.ts 保持一一对应，改色时两处同步。
+   设计规范见 docs/superpowers/specs/2026-02-14-admin-ui-redesign-design.md
+   ============================================================ */
+:root {
+  /* ── 品牌与语义色 ───────────────────────────────────── */
+  --c-primary: #1b4f8a; /* 政务蓝 · 导航选中 / 主按钮 / 图表主线 / 链接 */
+  --c-primary-dark: #143c69;
+  --c-primary-soft: #eaf1f8; /* 选中胶囊底 / 表格选中行 */
+  --c-primary-mid: #2a6ba8; /* 登录页品牌面板渐变中段 */
+  --c-accent: #b01f24; /* 党建红 · 仅党员标识 / 待办 / 警示，覆盖面积 <3% */
+  --c-accent-soft: #fbeff0;
+  --c-success: #2e7d5b;
+  --c-warning: #b8860b;
+
+  /* ── 底色与描边 ─────────────────────────────────────── */
+  --c-bg: #f4f6f9;
+  --c-surface: #ffffff;
+  --c-border: #e4e9f0;
+  --c-divider: #eff3f7;
+  --c-table-head: #f8fafc;
+  --c-row-hover: #fafcfe;
+
+  /* ── 文字三级灰阶 ───────────────────────────────────── */
+  --c-text: #1f2937;
+  --c-text-muted: #6b7280;
+  --c-text-faint: #8a93a0;
+  --c-text-heading: #16233a;
+
+  /* ── 形状 ───────────────────────────────────────────── */
+  --r-card: 10px;
+  --r-ctrl: 8px;
+  --r-pill: 999px;
+
+  /* ── 阴影：卡片默认无阴影，仅浮层使用 ───────────────── */
+  --shadow-float: 0 8px 24px rgba(15, 35, 60, 0.1);
+  --shadow-card: 0 10px 34px rgba(15, 35, 60, 0.06); /* 仅登录卡这类独立卡片 */
+
+  /* ── 字体 ───────────────────────────────────────────── */
+  --font-sans: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", -apple-system,
+    "Segoe UI", sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
+
+  /* ── 布局尺寸 ───────────────────────────────────────── */
+  --topbar-h: 60px;
+  --content-max: 1440px;
+
+  /* ── 分区标题 eyebrow ───────────────────────────────── */
+  --eyebrow-size: 11px;
+  --eyebrow-spacing: 0.16em;
+}

@@ -1,0 +1,572 @@
+import { useState, useEffect, useRef } from 'react'
+import {
+  Input,
+  Button,
+  Table,
+  Spin,
+  Empty,
+  message,
+  theme,
+} from 'antd'
+import {
+  RobotOutlined,
+  SendOutlined,
+  HistoryOutlined,
+  BulbOutlined,
+  DeleteOutlined,
+  FileTextOutlined,
+  BarChartOutlined,
+  TableOutlined,
+} from '@ant-design/icons'
+import type { ColumnsType } from 'antd/es/table'
+import ReactECharts from 'echarts-for-react'
+import { aiAPI } from '../../services/ai'
+
+const { TextArea } = Input
+
+interface HistoryItem {
+  id: number
+  query_text: string
+  response_text: string
+  created_at: string
+}
+
+interface QueryResult {
+  answer: string
+  data?: any[]
+  generated_sql?: string
+  chart_config?: {
+    type: 'bar' | 'pie' | 'line' | 'gauge'
+    categories?: string[]
+    values?: number[]
+    data?: { name: string; value: number }[]
+    value?: number
+    name?: string
+    max?: number
+  }
+  columns?: { title: string; dataIndex: string; key: string }[]
+  suggested_questions?: string[]
+}
+
+const EXAMPLE_QUERIES = [
+  { text: '三支部学习完成率' },
+  { text: '各支部通过率对比' },
+  { text: '本月活跃学员排名' },
+  { text: '各支部学习时长统计' },
+  { text: '内容热度排名' },
+  { text: '考试平均分排行' },
+]
+
+/**
+ * 图表色板 —— 与设计 token 保持一致（src/styles/tokens.css）。
+ * buildChartOption 是模块级函数，拿不到 theme.useToken()，故在此以常量复用。
+ */
+const C = {
+  primary: '#1B4F8A',
+  primaryMid: '#2A6BA8',
+  success: '#2E7D5B',
+  warning: '#B8860B',
+} as const
+
+const buildChartOption = (config: any, queryData?: any[]) => {
+  if (!config) return null
+  const rows = queryData || []
+  if (!rows.length) return null
+
+  // Determine x/y fields: use config if available, otherwise auto-detect from first row
+  let xField = config.x_field
+  let yField = config.y_field
+  const sample = rows[0]
+  const cols = Object.keys(sample)
+
+  // If specified fields don't exist in data, auto-detect
+  if (!xField || !(xField in sample)) {
+    xField = cols.find(c => typeof sample[c] === 'string') || cols[0]
+  }
+  if (!yField || !(yField in sample)) {
+    yField = cols.find(c => typeof sample[c] === 'number' && c !== xField) || cols[1] || cols[0]
+  }
+
+  const categories = rows.map((r: any) => String(r[xField] ?? ''))
+  const values = rows.map((r: any) => Number(r[yField]) || 0)
+
+  // Limit to top 20 for readability
+  const sliced = categories.length > 20 ? categories.slice(0, 20) : categories
+  const slicedValues = values.length > 20 ? values.slice(0, 20) : values
+
+  switch (config.type) {
+    case 'bar':
+      return {
+        title: { text: config.title || '', left: 'center' },
+        tooltip: { trigger: 'axis' },
+        grid: { left: 60, right: 20, top: 50, bottom: 40 },
+        xAxis: { type: 'category', data: sliced, axisLabel: { rotate: sliced.length > 5 ? 30 : 0 } },
+        yAxis: { type: 'value' },
+        series: [{
+          type: 'bar', data: slicedValues,
+          itemStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: C.primaryMid }, { offset: 1, color: C.primary }] }, borderRadius: [4, 4, 0, 0] },
+          label: { show: true, position: 'top' },
+        }],
+      }
+    case 'horizontal_bar':
+      const hLabels = categories.length > 20 ? categories.slice(0, 20) : categories
+      const hValues = values.length > 20 ? values.slice(0, 20) : values
+      return {
+        title: { text: config.title || '', left: 'center' },
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: '{b}: {c}' },
+        grid: { left: 100, right: 40, top: 40, bottom: 30 },
+        xAxis: { type: 'value' },
+        yAxis: { type: 'category', data: hLabels.reverse(), axisLabel: { fontSize: 12 }, inverse: true },
+        series: [{
+          type: 'bar', data: hValues.reverse(),
+          itemStyle: {
+            color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: C.primary }, { offset: 1, color: C.primaryMid }] },
+            borderRadius: [0, 4, 4, 0],
+          },
+          label: { show: true, position: 'right' },
+        }],
+      }
+    case 'pie':
+      const pieData = rows.slice(0, 20).map((r: any) => ({ name: String(r[xField] ?? ''), value: Number(r[yField]) || 0 }))
+      return {
+        title: { text: config.title || '', left: 'center' },
+        tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+        series: [{ type: 'pie', radius: ['40%', '70%'], data: pieData, label: { show: true, formatter: '{b}: {d}%' } }],
+      }
+    case 'line':
+      return {
+        title: { text: config.title || '', left: 'center' },
+        tooltip: { trigger: 'axis' },
+        grid: { left: 60, right: 20, top: 50, bottom: 40 },
+        xAxis: { type: 'category', data: sliced, boundaryGap: false },
+        yAxis: { type: 'value' },
+        series: [{ type: 'line', data: slicedValues, smooth: true, symbol: 'circle', symbolSize: 6, lineStyle: { color: C.primary, width: 2.2 }, itemStyle: { color: C.primary }, areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(27,79,138,0.20)' }, { offset: 1, color: 'rgba(27,79,138,0.01)' }] } } }],
+      }
+    case 'gauge': {
+      // Gauge gets value from config.value (AI-provided) or from first row's yField
+      const gaugeValue = Number(config.value) || Number(rows[0]?.[yField]) || 0
+      const gaugeName = config.name || config.title || yField || ''
+      return {
+        series: [
+          {
+            type: 'gauge',
+            data: [
+              { value: gaugeValue, name: gaugeName },
+            ],
+            max: Number(config.max) || 100,
+            detail: { formatter: '{value}%' },
+            axisLine: {
+              lineStyle: {
+                color: [
+                  [0.3, C.warning],
+                  [0.7, C.primaryMid],
+                  [1, C.success],
+                ],
+              },
+            },
+          },
+        ],
+      }
+    }
+    default:
+      return null
+  }
+}
+
+// Simple markdown-like text rendering
+const renderFormattedText = (text: string) => {
+  if (!text) return null
+  // Split by newlines and handle basic formatting
+  const lines = text.split('\n')
+  return (
+    <div>
+      {lines.map((line, idx) => {
+        // Bold text: **text** → <strong>
+        const boldRegex = /\*\*(.*?)\*\*/g
+        const parts: React.ReactNode[] = []
+        let lastIndex = 0
+        let match: RegExpExecArray | null
+        let partIdx = 0
+        const workingLine = line
+
+        while ((match = boldRegex.exec(workingLine)) !== null) {
+          if (match.index > lastIndex) {
+            parts.push(
+              <span key={partIdx++}>{workingLine.substring(lastIndex, match.index)}</span>
+            )
+          }
+          parts.push(<strong key={partIdx++}>{match[1]}</strong>)
+          lastIndex = match.index + match[0].length
+        }
+        if (lastIndex < workingLine.length) {
+          parts.push(<span key={partIdx++}>{workingLine.substring(lastIndex)}</span>)
+        }
+
+        if (parts.length === 0) {
+          return <div key={idx}>{line || ' '}</div>
+        }
+        return <div key={idx}>{parts}</div>
+      })}
+    </div>
+  )
+}
+
+const { useToken } = theme
+
+export default function AIQuery() {
+  const { token } = useToken()
+  const [queryText, setQueryText] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [result, setResult] = useState<QueryResult | null>(null)
+  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [history, setHistory] = useState<HistoryItem[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const inputRef = useRef<any>(null)
+  const lastQueryRef = useRef<string>('')      // track last query for dedup
+
+  // ==================== Load History ====================
+
+  const loadHistory = async () => {
+    setHistoryLoading(true)
+    try {
+      const responseData = await aiAPI.getHistory()
+      const list = Array.isArray(responseData) ? responseData : (responseData?.items || [])
+      setHistory(list)
+    } catch {
+      // Silently fail - history is not critical
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadHistory()
+  }, [])
+
+  // ==================== Submit Query ====================
+
+  const handleSubmit = async (textOverride?: string) => {
+    const override = typeof textOverride === 'string' ? textOverride : ''
+    const text = (override || queryText).trim()
+    if (!text) {
+      message.warning('请输入您的问题')
+      return
+    }
+
+    // Dedup: skip if same query as last one
+    if (text === lastQueryRef.current) {
+      message.info('您刚查询过此问题，请稍后再试')
+      return
+    }
+    lastQueryRef.current = text
+
+    setQueryText(text)
+    setLoading(true)
+    setResult(null)
+
+    try {
+      const responseData = await aiAPI.query({ question: text })
+
+      if (responseData) {
+        const data = responseData
+        setResult({
+          answer: data.answer_text || data.answer || data.response_text || '',
+          data: data.data || data.table_data || [],
+          chart_config: data.chart_config || undefined,
+          columns: data.columns || undefined,
+          generated_sql: data.generated_sql || '',
+        })
+        setSuggestions(
+          Array.from(
+            new Set(
+              ((data.suggested_questions as string[]) || [])
+                .map((s) => s.trim())
+                .filter(Boolean)
+            )
+          )
+        )
+      }
+
+      loadHistory()
+    } catch (err: any) {
+      message.error('查询失败: ' + (err?.message || '未知错误'))
+      setSuggestions([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // ==================== Click Example ====================
+
+  /**
+   * 点示例问题 / 追问建议：只把问题填进输入框并聚焦，不自动发起查询。
+   *
+   * 原实现会立刻 setLoading(true) 并请求，导致「点一下就开始跑」，用户没有
+   * 修改措辞的机会，也容易误触消耗 token。现在必须由用户显式点「开始查询」。
+   */
+  const handleExampleClick = (example: string | { text: string; icon?: string }) => {
+    if (loading) return
+    const q = typeof example === 'string' ? example : example.text
+    setQueryText(q)
+    inputRef.current?.focus?.()
+  }
+
+  // ==================== Click History ====================
+
+  const handleHistoryClick = (item: HistoryItem) => {
+    handleSubmit(item.query_text)
+  }
+
+  // ==================== Delete History ====================
+
+  const handleDeleteHistory = async (id: number, e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!id) return
+    try {
+      await aiAPI.deleteConversation(id)
+      message.success('已删除')
+      loadHistory()
+    } catch {
+      message.error('删除失败')
+    }
+  }
+
+  // ==================== Handle Enter ====================
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSubmit()
+    }
+  }
+
+  // ==================== Table columns from result ====================
+
+  const resultTableColumns: ColumnsType<any> = result?.columns
+    ? result.columns.map((col) => ({
+        title: col.title,
+        dataIndex: col.dataIndex,
+        key: col.key,
+        ellipsis: true,
+      }))
+    : result?.data && result.data.length > 0
+      ? Object.keys(result.data[0]).map((key) => ({
+          title: key,
+          dataIndex: key,
+          key: key,
+          ellipsis: true,
+        }))
+      : []
+
+  // ==================== Chart option ====================
+
+  const chartOption = result?.chart_config
+    ? buildChartOption(result.chart_config, result.data)
+    : null
+
+  // Suggestions shown in the "试试这些问题" block: dynamic after a query,
+  // fixed examples before the first query or when no suggestions came back.
+  const displayQueries: (string | { text: string })[] =
+    suggestions.length > 0 ? suggestions : EXAMPLE_QUERIES
+
+  // ==================== Render ====================
+
+  return (
+    <div className="ai-page page-enter">
+      {/* ── 左：查询历史 ─────────────────────────────── */}
+      <aside className="ai-history">
+        <div className="ai-history-head">
+          <h3>
+            <HistoryOutlined style={{ fontSize: 13 }} />
+            查询历史
+          </h3>
+          <p>最近 50 条记录</p>
+        </div>
+        <div className="ai-history-body">
+          {historyLoading ? (
+            <Spin style={{ display: 'block', textAlign: 'center', padding: 24 }} />
+          ) : history.length === 0 ? (
+            <Empty
+              description="暂无查询历史"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              style={{ marginTop: 32 }}
+            />
+          ) : (
+            history.map((item) => (
+              <div
+                key={item.id}
+                className="ai-history-item"
+                onClick={() => handleHistoryClick(item)}
+              >
+                <div className="ai-history-item-main">
+                  <b title={item.query_text}>{item.query_text}</b>
+                  <span>
+                    {item.created_at
+                      ? new Date(item.created_at + 'Z').toLocaleString('zh-CN')
+                      : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="ai-history-del"
+                  title="删除这条记录"
+                  onClick={(e) => handleDeleteHistory(item.id, e)}
+                >
+                  <DeleteOutlined style={{ fontSize: 12 }} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </aside>
+
+      {/* ── 右：提问 + 结果 ──────────────────────────── */}
+      <div className="ai-main">
+        <section className="ai-ask">
+          <div className="ai-ask-head">
+            <h2>AI 智能查询</h2>
+            <p>用自然语言提问，系统自动生成数据分析、图表与结论</p>
+          </div>
+
+          <TextArea
+            ref={inputRef}
+            className="ai-ask-input"
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="输入您的问题，如：今年三支部的学习完成率是多少？"
+            rows={2}
+            disabled={loading}
+          />
+
+          <div className="ai-ask-foot">
+            <Button
+              type="primary"
+              icon={<SendOutlined />}
+              onClick={() => handleSubmit()}
+              loading={loading}
+              size="large"
+              style={{ background: '#fff', color: 'var(--c-primary)', border: 'none', fontWeight: 600 }}
+            >
+              {loading ? '分析中…' : '开始查询'}
+            </Button>
+            <span className="hint">Enter 发送 · Shift+Enter 换行</span>
+          </div>
+        </section>
+
+        <section className="ai-suggest">
+          <div className="ai-suggest-label">
+            <BulbOutlined />
+            {suggestions.length > 0 ? '继续追问' : '试试这些问题'}
+          </div>
+          <div className="ai-suggest-list">
+            {displayQueries.map((q) => {
+              const label = typeof q === 'string' ? q : q.text
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className="ai-chip"
+                  onClick={() => handleExampleClick(q)}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        {loading && (
+          <div className="ai-empty">
+            <Spin size="large" />
+            <b style={{ marginTop: 20 }}>AI 正在分析…</b>
+            <span>正在理解问题并生成查询语句</span>
+          </div>
+        )}
+
+        {!loading && result && (
+          <div className="ai-result">
+            {result.answer && (
+              <section className="ai-answer">
+                <div className="ai-block-head" style={{ marginBottom: 14 }}>
+                  <FileTextOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
+                  分析结果
+                </div>
+                <p>{renderFormattedText(result.answer)}</p>
+
+                {/* 查不到数据时，用户需要知道 AI 到底查了什么才判断得了是
+                    问题问得不好、还是库里真没数据，故把生成的 SQL 折叠展示。 */}
+                {result.data?.length === 0 && result.generated_sql && (
+                  <details className="ai-sql">
+                    <summary>查看生成的 SQL（本次未查到数据）</summary>
+                    <pre>{result.generated_sql}</pre>
+                  </details>
+                )}
+              </section>
+            )}
+
+            {chartOption && (
+              <section className="ai-answer" style={{ padding: '20px 20px 12px' }}>
+                <div className="ai-block-head" style={{ marginBottom: 4 }}>
+                  <BarChartOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
+                  数据图表
+                </div>
+                <ReactECharts option={chartOption} style={{ height: 380 }} notMerge />
+              </section>
+            )}
+
+            {result.data && result.data.length > 0 && (
+              <div className="table-card">
+                <div
+                  className="ai-block-head"
+                  style={{ padding: '20px 24px 16px' }}
+                >
+                  <TableOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
+                  查询数据
+                  <span
+                    style={{
+                      fontWeight: 400,
+                      fontSize: 12,
+                      color: 'var(--c-text-faint)',
+                    }}
+                  >
+                    共 {result.data.length} 条
+                  </span>
+                </div>
+                <Table
+                  rowKey={(_record, idx) => String(idx)}
+                  columns={resultTableColumns}
+                  dataSource={result.data}
+                  pagination={
+                    result.data.length > 10
+                      ? {
+                          pageSize: 10,
+                          showSizeChanger: true,
+                          showTotal: (t) => `共 ${t} 条`,
+                        }
+                      : false
+                  }
+                  scroll={{ x: resultTableColumns.length > 5 ? 800 : undefined }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && !result && (
+          <div className="ai-empty">
+            <div className="ai-empty-icon">
+              <RobotOutlined style={{ fontSize: 24 }} />
+            </div>
+            <b>输入自然语言问题，AI 将为您分析数据</b>
+            <span>
+              支持查询学员数据、考试统计、学习进度等
+              <br />
+              也可以直接点选上方的示例问题
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

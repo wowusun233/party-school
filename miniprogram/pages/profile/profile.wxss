@@ -1,0 +1,209 @@
+/* Profile Card：由整块红底改为纸白卡 + 朱红点缀 */
+.profile-card {
+  background: #FFFFFF;
+  color: #24211C;
+  padding: 40rpx 30rpx;
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+}
+
+.profile-avatar {
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: 50%;
+  margin-right: 24rpx;
+  border: 2rpx solid #D94234;
+  background: #EDE6CE;
+}
+
+.profile-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.profile-name {
+  font-size: 36rpx;
+  letter-spacing: 2rpx;
+  margin-bottom: 8rpx;
+}
+
+.profile-role {
+  font-size: 28rpx;
+  color: #6B665C;
+  margin-bottom: 6rpx;
+}
+
+.profile-org {
+  font-size: 26rpx;
+  color: #6B665C;
+}
+
+.login-arrow {
+  font-size: 36rpx;
+  color: #9A948A;
+}
+
+/* Stats Row：三个数据各自成块（有边界，不用分割线） */
+.stats-row {
+  display: flex;
+  gap: 12rpx;
+  background: #FFFFFF;
+  border-radius: 8rpx;
+  border: 1rpx solid #E3DAC0;
+  margin-bottom: 20rpx;
+  padding: 16rpx;
+}
+
+.stat-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18rpx 0;
+  background: #FBF7EA;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+}
+
+.stat-num {
+  font-size: 40rpx;
+  color: #D94234;
+  font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif;
+}
+
+.stat-label {
+  font-size: 24rpx;
+  color: #9A948A;
+  margin-top: 8rpx;
+}
+
+/* Menu Section */
+.menu-section {
+  margin-bottom: 40rpx;
+}
+
+.menu-card {
+  display: flex;
+  align-items: center;
+  padding: 28rpx 30rpx;
+  margin-bottom: 2rpx;
+}
+
+.menu-dimmed .menu-card {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Menu Icons — flat, dark grey, no background */
+.menu-icon {
+  width: 44rpx; height: 44rpx; margin-right: 24rpx; flex-shrink: 0;
+  filter: brightness(0.4);
+}
+
+.menu-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.menu-title {
+  font-size: 32rpx;
+  font-weight: 500;
+  color: #24211C;
+  margin-bottom: 6rpx;
+}
+
+.menu-desc {
+  font-size: 26rpx;
+  color: #9A948A;
+}
+
+.menu-arrow {
+  font-size: 32rpx;
+  color: #CFC8B8;
+}
+
+/* Action Buttons */
+.action-section {
+  margin-top: 20rpx;
+}
+
+.action-btn {
+  width: 100%;
+  border-radius: 12rpx;
+  font-size: 32rpx;
+  padding: 24rpx 0;
+  margin-bottom: 16rpx;
+}
+
+.settings-btn {
+  background: #fff;
+  color: #24211C;
+  border: 1rpx solid #E3DAC0;
+}
+
+.logout-btn {
+  background: #fff;
+  color: #D94234;
+  border: 1rpx solid #E3DAC0;
+  font-weight: 500;
+}
+
+/* ── 「我的」左上角:关怀模式切换入口 ─────────────────────────────
+   定位在导航栏左侧空白处(z-index 高于导航栏 50,低于各页弹窗 100)。
+   原先挂在首页,后按移动/微信的惯例迁到「我的」。 */
+.care-switch {
+  position: fixed;
+  left: 24rpx;
+  z-index: 60;
+  height: 64rpx;
+  padding: 0 24rpx 0 18rpx;
+  display: flex;
+  align-items: center;
+  border-radius: 999rpx;
+  background: #A32A29;
+  border: 2rpx solid #C9A86A;
+}
+/* 图标是白色字形,直接放在红药丸上,不需要 filter */
+.care-switch-icon { width: 34rpx; height: 34rpx; margin-right: 12rpx; }
+.care-switch-text {
+  font-size: 30rpx;
+  color: #FFFFFF;
+  font-weight: 500;
+  letter-spacing: 2rpx;
+}
+.care-switch-hover { opacity: 0.85; }
+
+/* ── 关怀模式「我的」 ──────────────────────────────
+   功能菜单整块不渲染(首页宫格已提供那些入口),只留身份 + 三个大数字 + 设置。 */
+.care-avatar {
+  width: 176rpx;
+  height: 176rpx;
+  border-radius: 50%;
+  background: #F1ECDD;
+  margin: 0 auto 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.care-avatar-icon { width: 104rpx; height: 104rpx; filter: brightness(0.35); }
+.care-me-name { font-size: 68rpx; letter-spacing: 4rpx; }
+.care-me-org { font-size: 36rpx; color: #6B665C; margin-top: 16rpx; }
+
+.care-stat-row {
+  display: flex;
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 36rpx 0;
+  margin-bottom: 28rpx;
+}
+.care-stat { flex: 1; text-align: center; border-right: 1rpx solid #F0EADA; }
+.care-stat:last-child { border-right: none; }
+.care-stat-num { font-size: 88rpx; line-height: 1.15; color: #A32A29; }
+.care-stat-unit { font-size: 34rpx; color: #6B665C; margin-left: 4rpx; }
+.care-stat-label { font-size: 32rpx; color: #6B665C; margin-top: 12rpx; }

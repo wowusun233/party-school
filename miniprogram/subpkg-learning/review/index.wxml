@@ -1,0 +1,128 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="我的复习" />
+
+  <!-- 概览 -->
+  <view class="summary-card {{speakIndex === 0 ? 'speaking' : ''}}">
+    <view class="summary-left">
+      <text class="summary-num">{{overdue + dueToday}}</text>
+      <text class="summary-label">今天要复习</text>
+    </view>
+    <view class="summary-right">
+      <text class="summary-line">已逾期 {{overdue}} 项</text>
+      <text class="summary-line">未来 3 天 {{upcoming}} 项</text>
+      <text class="summary-line dim">队列共 {{totalPending}} 项</text>
+    </view>
+  </view>
+
+  <view class="tip">按 1 / 3 / 7 天间隔安排：答对顺延，答错回到 1 天后重来。</view>
+
+  <!-- 加载中 -->
+  <view class="state" wx:if="{{loading}}">
+    <text class="state-text">正在计算你的记忆衰减节点…</text>
+  </view>
+
+  <!-- 出错 -->
+  <view class="state" wx:elif="{{error}}">
+    <text class="state-text">{{error}}</text>
+    <text class="state-btn" bindtap="load">重新加载</text>
+  </view>
+
+  <!-- 空 -->
+  <view class="state" wx:elif="{{groups.length === 0}}">
+    <text class="state-title">今天没有到期的复习</text>
+    <text class="state-text">继续学习新内容，系统会在 1 / 3 / 7 天后把要点送回来。</text>
+  </view>
+
+  <!-- 分组列表 -->
+  <block wx:for="{{groups}}" wx:key="key" wx:for-item="group" wx:for-index="gIdx">
+    <view class="group">
+      <view class="group-head">
+        <text class="group-title {{group.key}}">{{group.label}}</text>
+        <text class="group-count">{{group.items.length}} 项</text>
+      </view>
+
+      <view
+        class="item {{speakIndex === it._si ? 'speaking' : ''}}"
+        wx:for="{{group.items}}"
+        wx:key="id"
+        wx:for-item="it"
+        wx:for-index="iIdx"
+      >
+        <view class="item-head">
+          <text class="tag tag-stamp {{it.action === 'quiz' ? 'tag-red' : 'tag-blue'}}">{{it.action === 'quiz' ? '微测验' : '要点卡片'}}</text>
+          <view class="dots">
+            <view
+              class="dot {{d.cls}}"
+              wx:for="{{it.dots}}"
+              wx:key="id"
+              wx:for-item="d"
+              wx:for-index="dIdx"
+            ></view>
+          </view>
+          <text class="step-text">{{it.stepText}}</text>
+        </view>
+
+        <text class="item-title">{{it.title}}</text>
+        <text class="item-summary" wx:if="{{it.summary}}">{{it.summary}}</text>
+        <text class="item-meta" wx:if="{{it.wrong_count > 1}}">已错 {{it.wrong_count}} 次 · 高频错题</text>
+
+        <view class="item-foot">
+          <text
+            class="btn ghost"
+            wx:if="{{it.action === 'card'}}"
+            data-id="{{it.source_id}}"
+            bindtap="onGoContent"
+          >去读原文</text>
+          <text
+            class="btn primary"
+            wx:if="{{it.action === 'card'}}"
+            data-id="{{it.id}}"
+            bindtap="onFinishCard"
+          >记住了</text>
+          <text class="btn primary" wx:else data-id="{{it.id}}" bindtap="onOpenQuiz">开始答题</text>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <!-- 微测验弹层 -->
+  <view class="quiz-mask" wx:if="{{quiz}}" bindtap="onCloseQuiz">
+    <view class="quiz-panel" catchtap="noop">
+      <view class="quiz-head">
+        <text class="quiz-title">微测验</text>
+        <text class="tag tag-stamp {{quiz.isVariant ? 'tag-blue' : 'tag-gray'}} quiz-tag">{{quiz.isVariant ? '同源变式题' : '原题重做'}}</text>
+        <text class="quiz-close" bindtap="onCloseQuiz">✕</text>
+      </view>
+
+      <text class="quiz-stem">{{quiz.question.stem}}</text>
+
+      <view class="quiz-options">
+        <view
+          class="option {{opt.on ? 'on' : ''}} {{opt.right ? 'right' : ''}}"
+          wx:for="{{quiz.options}}"
+          wx:key="key"
+          wx:for-item="opt"
+          data-key="{{opt.key}}"
+          catchtap="onPickOption"
+        >
+          <text class="option-key">{{opt.key}}</text>
+          <text class="option-text">{{opt.text}}</text>
+        </view>
+      </view>
+
+      <view class="quiz-result" wx:if="{{quiz.submitted}}">
+        <text class="result-line {{quiz.isCorrect ? 'ok' : 'bad'}}">{{quiz.isCorrect ? '答对了' : '答错了，正确答案：' + quiz.correctAnswer}}</text>
+        <text class="result-line dim" wx:if="{{quiz.analysis}}">{{quiz.analysis}}</text>
+        <text class="result-line strong">{{quiz.mastered ? '该知识点已掌握，移出复习队列' : '下次复习：' + quiz.nextDays + ' 天后'}}</text>
+      </view>
+
+      <view class="quiz-foot">
+        <text class="btn primary block" wx:if="{{!quiz.submitted}}" bindtap="onSubmitQuiz">{{quiz.submitting ? '提交中…' : '提交答案'}}</text>
+        <text class="btn ghost block" wx:else bindtap="onCloseQuiz">完成</text>
+      </view>
+    </view>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+  <care-ai-sheet />
+</view>

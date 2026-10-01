@@ -1,0 +1,15 @@
+<!-- 占位块：撑出和导航栏等高的空间，页面内容不会被固定栏盖住 -->
+<view class="nav-holder" style="height: {{totalHeight}}px;"></view>
+
+<!-- 固定导航栏 -->
+<view
+  class="nav-bar {{careMode ? 'care' : ''}}"
+  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px; background: {{background}}; color: {{color}};"
+>
+  <view class="nav-inner" style="height: {{navBarHeight}}px;">
+    <view wx:if="{{showBack}}" class="nav-back" bindtap="onBack" hover-class="nav-back-hover" hover-stay-time="80">
+      <view class="nav-back-arrow"></view>
+    </view>
+    <view class="nav-title" style="line-height: {{navBarHeight}}px; max-width: {{titleMaxWidth}}px;">{{title}}</view>
+  </view>
+</view>

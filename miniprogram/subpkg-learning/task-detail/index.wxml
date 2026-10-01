@@ -1,0 +1,126 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="任务详情" />
+  <!-- Loading state -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <view class="loading-spinner"></view>
+    <text class="loading-text">加载任务详情...</text>
+  </view>
+
+  <block wx:elif="{{task}}">
+    <!-- Hero Header Card -->
+    <view class="hero-card {{task.is_mandatory ? 'mandatory' : 'optional'}} {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="hero-top">
+        <view class="hero-info">
+          <text class="hero-title">{{task.title}}</text>
+          <text class="hero-desc" wx:if="{{task.description}}">{{task.description}}</text>
+          <view class="hero-tags">
+            <!-- 注意：<text> 内的换行/缩进会被渲染成空行，标签文字必须与标签同行书写 -->
+            <text class="tag tag-stamp {{task.is_mandatory ? 'tag-red' : 'tag-blue'}}">{{task.is_mandatory ? '必修' : '选修'}}</text>
+            <text class="tag tag-status tag-ongoing">进行中</text>
+            <text class="tag tag-status tag-done" wx:if="{{progressPercent >= 100}}">已完成</text>
+          </view>
+        </view>
+        <!-- Progress Circle -->
+        <view class="hero-progress-ring">
+          <view class="ring-bg">
+            <text class="ring-pct">{{progressPercent}}%</text>
+            <text class="ring-label">完成度</text>
+          </view>
+          <view
+            class="ring-arc {{progressPercent >= 100 ? 'done' : ''}}"
+            style="background: conic-gradient({{progressPercent >= 100 ? '#3F7A4F' : '#D94234'}} 0deg {{progressPercent * 3.6}}deg, #EDE6CE {{progressPercent * 3.6}}deg 360deg)"
+          ></view>
+        </view>
+      </view>
+      <!-- Meta info row -->
+      <view class="hero-meta">
+        <view class="hero-meta-item">
+          <text class="meta-text">{{task.org_name || '未指定'}}</text>
+        </view>
+        <view class="hero-meta-item">
+          <text class="meta-text">{{task.start_date || ''}} ~ {{task.end_date || ''}}</text>
+        </view>
+        <view class="hero-meta-item">
+          <text class="meta-text">{{task.content_count || contentItems.length}} 项内容</text>
+        </view>
+      </view>
+      <!-- Progress bar -->
+      <view class="hero-progress-bar">
+        <view class="hero-bar-track">
+          <view class="hero-bar-fill {{progressPercent >= 100 ? 'done' : ''}}" style="width: {{progressPercent}}%;"></view>
+        </view>
+        <text class="hero-bar-text">{{completedCount}}/{{task.content_count || contentItems.length}} 项已完成</text>
+      </view>
+    </view>
+
+    <!-- Learning Checklist -->
+    <view class="checklist-section">
+      <view class="checklist-header">
+        <text class="checklist-title">学习清单</text>
+        <text class="checklist-subtitle">按顺序完成以下学习内容</text>
+      </view>
+
+      <view class="checklist">
+        <view
+          class="checklist-item {{item.completed ? 'completed' : ''}} {{speakIndex === idx + 1 ? 'speaking' : ''}}"
+          wx:for="{{contentItems}}"
+          wx:key="content_id"
+          wx:for-item="item"
+          wx:for-index="idx"
+          data-content-id="{{item.content_id}}"
+          bindtap="onContentItemTap"
+        >
+          <!-- Step number / check circle -->
+          <view class="check-step {{item.completed ? 'done-step' : ''}}">
+            <text wx:if="{{item.completed}}">✓</text>
+            <text wx:else>{{idx + 1}}</text>
+          </view>
+          <!-- Content info -->
+          <view class="check-info">
+            <view class="check-title-row">
+              <text class="check-title">{{item.title}}</text>
+              <text class="tag tag-stamp {{item.content_type === 'video' ? 'tag-red' : 'tag-blue'}}">{{item.content_type === 'video' ? '视频' : '文章'}}</text>
+            </view>
+            <!-- Mini progress inside item -->
+            <view class="check-item-progress" wx:if="{{!item.completed}}">
+              <view class="check-item-bar">
+                <view class="check-item-fill" style="width: {{item.progress || 0}}%;"></view>
+              </view>
+              <text class="check-item-pct">{{item.progress || 0}}%</text>
+            </view>
+            <text class="check-item-done" wx:else>已完成{{item.duration > 0 ? ' · 学习' + item.duration + '秒' : ''}} · 可复习</text>
+          </view>
+          <!-- Arrow：完成与未完成统一用同一个箭头，右列宽度一致，「文章」标签才能跨行对齐 -->
+          <view class="check-arrow-wrap">
+            <text class="check-arrow">▶</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- Empty checklist -->
+      <view class="empty-state" wx:if="{{contentItems.length === 0}}">
+        <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+        <text class="empty-title">该任务暂无学习内容</text>
+      </view>
+    </view>
+
+    <!-- Bottom actions -->
+    <view class="bottom-actions" wx:if="{{progressPercent < 100}}">
+      <button class="continue-btn" bindtap="onContinueLearning">
+        继续学习
+      </button>
+    </view>
+    <view class="bottom-actions" wx:else>
+      <view class="completed-banner">
+        <text class="completed-text">恭喜！你已完成本任务的全部学习内容</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- Error state -->
+  <view class="error-state" wx:else>
+    <text class="error-text">任务加载失败</text>
+    <button class="retry-btn" bindtap="onRetry">重新加载</button>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

@@ -1,0 +1,126 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="考试详情" />
+  <!-- Loading -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+
+  <!-- Test Info -->
+  <block wx:elif="{{testInfo}}">
+    <view class="test-header-card {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="test-icon-wrap">
+        <text class="test-icon">{{testInfo.attempt_count > 0 ? '重考' : '新考'}}</text>
+      </view>
+      <text class="test-title">{{testInfo.title}}</text>
+      <text class="test-type">{{testInfo.typeName}}</text>
+    </view>
+
+    <!-- Test detail info -->
+    <view class="card info-card">
+      <view class="info-row">
+        <text class="info-label">题目数量</text>
+        <text class="info-value">{{testInfo.question_count || 0}} 题</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">考试总分</text>
+        <text class="info-value">{{testInfo.total_score || 0}} 分</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">及格分数</text>
+        <text class="info-value pass-score">{{testInfo.pass_score || 0}} 分</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">考试时长</text>
+        <text class="info-value">{{testInfo.durationText || '不限时'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">考试时间</text>
+        <text class="info-value">{{testInfo.timeRange || '不限时'}}</text>
+      </view>
+      <view class="info-row">
+        <text class="info-label">考试次数</text>
+        <text class="info-value">{{testInfo.attempt_count || 0}} / {{testInfo.max_attempts || 1}} 次</text>
+      </view>
+    </view>
+
+    <!-- Score Summary (if attempted) -->
+    <view class="card score-summary-card" wx:if="{{testInfo.attempt_count > 0}}">
+      <view class="summary-row">
+        <view class="summary-item">
+          <text class="summary-num {{testInfo.best_score >= testInfo.pass_score ? 'passed' : 'failed'}}">{{testInfo.best_score || 0}}</text>
+          <text class="summary-label">最高分</text>
+        </view>
+        <view class="summary-divider"></view>
+        <view class="summary-item">
+          <text class="summary-num">{{testInfo.pass_score || 0}}</text>
+          <text class="summary-label">及格线</text>
+        </view>
+        <view class="summary-divider"></view>
+        <view class="summary-item">
+          <text class="summary-num {{testInfo.best_score >= testInfo.pass_score ? 'passed' : 'failed'}}">{{testInfo.best_score >= testInfo.pass_score ? '已通过' : '未通过'}}</text>
+          <text class="summary-label">结果</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- Attempt History -->
+    <view class="card attempts-card" wx:if="{{attempts.length > 0}}">
+      <text class="section-title">考试记录</text>
+      <view
+        class="attempt-item"
+        wx:for="{{attempts}}"
+        wx:key="id"
+        data-attempt-id="{{item.id}}"
+        bindtap="onViewResult"
+      >
+        <view class="attempt-left">
+          <text class="attempt-index">第{{item.attempt_number || index + 1}}次</text>
+          <text class="attempt-time">{{item.timeText || ''}}</text>
+        </view>
+        <view class="attempt-right">
+          <text class="attempt-score {{item.isPassed ? 'passed' : 'failed'}}">{{item.total_score || 0}}分</text>
+          <text class="tag tag-status {{item.isPassed ? 'tag-done' : 'tag-failed'}}">{{item.isPassed ? '通过' : '未通过'}}</text>
+          <text class="attempt-arrow">></text>
+        </view>
+      </view>
+    </view>
+
+    <!-- Empty attempts state -->
+    <view class="card empty-attempts" wx:elif="{{!attemptsLoading && testInfo.attempt_count > 0}}">
+      <text class="empty-text">暂无考试记录</text>
+    </view>
+
+    <!-- Rules (only for those who can retry) -->
+    <view class="card rules-card" wx:if="{{canRetry}}">
+      <text class="rules-title">考试须知</text>
+      <view class="rules-list">
+        <text class="rule-item">1. 请在规定时间内完成考试，超时将自动提交</text>
+        <text class="rule-item">2. 答题过程中请勿切换页面，以免影响计时</text>
+        <text class="rule-item">3. 已答题目会自动保存，可随时切换题目</text>
+        <text class="rule-item">4. 提交后将无法修改，请确认后再提交</text>
+      </view>
+    </view>
+
+    <!-- Start / Retry Button -->
+    <button
+      class="start-btn {{canRetry ? '' : 'disabled-btn'}} {{starting ? 'starting' : ''}}"
+      bindtap="onStartTest"
+      loading="{{starting}}"
+      disabled="{{starting || !canRetry}}"
+    >
+      {{canRetry ? (testInfo.attempt_count > 0 ? '再次考试' : '开始考试') : '考试次数已用完'}}
+    </button>
+
+    <!-- Hint if no more attempts but has results -->
+    <view class="retry-hint" wx:if="{{!canRetry && attempts.length > 0}}">
+      <text>已达到最大考试次数，可点击上方记录查看成绩详情</text>
+    </view>
+  </block>
+
+  <!-- Error -->
+  <view class="error-state" wx:elif="{{!loading}}">
+    <text class="error-text">考试信息加载失败</text>
+    <button class="retry-btn" bindtap="loadTestInfo" data-id="{{testId}}">重新加载</button>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

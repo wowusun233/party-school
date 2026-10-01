@@ -1,0 +1,119 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="学习记录" />
+
+  <!-- ═══════════ 关怀模式:每段学习一张大卡 ═══════════ -->
+  <block wx:if="{{careMode}}">
+    <view
+      class="big-card {{speakIndex === index ? 'speaking' : ''}}"
+      wx:for="{{records}}"
+      wx:key="id"
+      wx:for-item="record"
+      data-record="{{record}}"
+      bindtap="onRecordTap"
+      hover-class="care-tap-hover"
+    >
+      <view class="item-name">{{record.content_title || '未知内容'}}</view>
+      <view class="big-num-sm" wx:if="{{record.duration_seconds > 0}}">{{record.duration_label}}</view>
+      <view class="{{record.is_completed ? 'big-pass' : 'big-fail'}}">{{record.is_completed ? '已完成' : '学习中'}}</view>
+      <view class="big-date">{{record.completed_date || record.started_date}}</view>
+    </view>
+
+    <view class="big-card" wx:if="{{records.length === 0 && !loading}}">
+      <view class="big-label">还没有学习记录</view>
+    </view>
+  </block>
+
+  <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+  <block wx:else>
+  <!-- Stats Summary -->
+  <view class="stats-bar" wx:if="{{records.length > 0}}">
+    <view class="stat-item">
+      <text class="stat-val">{{totalCount}}</text>
+      <text class="stat-lbl">学习内容</text>
+    </view>
+    <view class="stat-divider"></view>
+    <view class="stat-item">
+      <text class="stat-val">{{completedCount}}</text>
+      <text class="stat-lbl">已完成</text>
+    </view>
+    <view class="stat-divider"></view>
+    <view class="stat-item">
+      <text class="stat-val">{{durationDisplay}}</text>
+      <text class="stat-lbl">总时长</text>
+    </view>
+  </view>
+
+  <!-- Records List -->
+  <view wx:if="{{records.length > 0}}">
+    <view
+      class="record-card"
+      wx:for="{{records}}"
+      wx:key="id"
+      wx:for-item="record"
+      data-record="{{record}}"
+      bindtap="onRecordTap"
+    >
+      <!-- Left timeline dot -->
+      <view class="timeline">
+        <view class="timeline-dot {{record.is_completed ? 'done' : 'active'}}"></view>
+        <view class="timeline-line" wx:if="{{index < records.length - 1}}"></view>
+      </view>
+
+      <!-- Card body -->
+      <view class="record-body">
+        <!-- Header: title + status -->
+        <view class="record-header">
+          <text class="record-title">{{record.content_title || '未知内容'}}</text>
+          <text class="tag tag-status {{record.is_completed ? 'tag-done' : 'tag-ongoing'}}">{{record.is_completed ? '已完成' : '学习中'}}</text>
+        </view>
+
+        <!-- Task context -->
+        <view class="record-task" wx:if="{{record.task_title}}">
+          <text class="task-name">{{record.task_title}}</text>
+        </view>
+
+        <!-- Meta info -->
+        <view class="record-meta">
+          <text class="tag tag-stamp {{record.content_type === 'video' ? 'tag-red' : 'tag-blue'}}">{{record.content_type === 'video' ? '视频' : '文章'}}</text>
+          <text class="meta-time">{{record.started_date}}</text>
+          <text class="meta-duration" wx:if="{{record.duration_seconds > 0}}">{{record.duration_label}}</text>
+        </view>
+
+        <!-- Progress bar -->
+        <view class="record-progress" wx:if="{{!record.is_completed}}">
+          <view class="mini-bar-track">
+            <view class="mini-bar-fill" style="width: {{record.progress_percent || 0}}%;"></view>
+          </view>
+          <text class="mini-bar-pct">{{record.progress_percent || 0}}%</text>
+        </view>
+        <view class="record-progress done" wx:else>
+          <text class="done-check">✓</text>
+          <text class="done-text">完成于 {{record.completed_date}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- Empty state -->
+  <view class="card empty-state" wx:elif="{{!loading}}">
+    <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+    <text class="empty-title">暂无学习记录</text>
+    <text class="empty-sub">开始学习后，你的学习记录会显示在这里</text>
+    <button class="empty-btn" bindtap="onGoLearn">去学习</button>
+  </view>
+
+  <!-- Loading -->
+  <view class="loading-row" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+
+  <!-- No more -->
+  <view class="loading-row" wx:if="{{!hasMore && records.length > 0}}">
+    <text class="no-more">— 没有更多了 —</text>
+  </view>
+  </block>
+
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+  <care-ai-sheet />
+</view>

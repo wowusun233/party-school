@@ -1,0 +1,137 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="考试成绩" />
+  <!-- Loading -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载成绩中...</text>
+  </view>
+
+  <block wx:elif="{{result}}">
+    <!-- Score Circle -->
+    <view class="result-header {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="score-circle {{isPractice ? '' : (passed ? 'passed' : 'failed')}}">
+        <view class="score-inner">
+          <text class="score-num">{{result.earnedScore || 0}}</text>
+          <text class="score-divider">/</text>
+          <text class="score-total">{{result.maxScore || 100}}</text>
+        </view>
+        <text class="score-label">得分</text>
+      </view>
+
+      <view class="pass-badge {{isPractice ? 'practice' : (passed ? 'passed' : 'failed')}}">
+        {{isPractice ? '练习完成' : (passed ? '通过' : '未通过')}}
+      </view>
+
+      <view class="result-stats">
+        <view class="stat">
+          <text class="stat-num">{{correctCount}}</text>
+          <text class="stat-label">正确</text>
+        </view>
+        <view class="stat">
+          <text class="stat-num">{{wrongCount}}</text>
+          <text class="stat-label">错误</text>
+        </view>
+        <view class="stat">
+          <text class="stat-num">{{result.durationText || '-'}}</text>
+          <text class="stat-label">用时</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- Question Review -->
+    <view class="review-section">
+      <text class="review-title">试题回顾</text>
+
+      <view class="review-card {{speakIndex === qIdx + 1 ? 'speaking' : ''}}" wx:for="{{result.answers}}" wx:key="question_id" wx:for-item="q" wx:for-index="qIdx">
+        <view class="review-q-header">
+          <text class="review-q-num">第{{qIdx + 1}}题</text>
+          <text class="tag tag-status review-q-result {{q._status === 'correct' ? 'tag-done' : q._status === 'wrong' ? 'tag-failed' : 'tag-muted'}}">{{q._status === 'correct' ? '正确' : q._status === 'wrong' ? '错误' : '未作答'}}</text>
+          <text class="review-q-score" wx:if="{{q.score_awarded != null}}">{{q.score_awarded || 0}}分</text>
+        </view>
+
+        <text class="review-q-stem">{{q.question_content || q.stem || q.question || ''}}</text>
+
+        <!-- Options -->
+        <view class="review-options">
+          <view
+            class="review-option {{opt._optClass}}"
+            wx:for="{{q._options || q.options || []}}"
+            wx:key="key"
+            wx:for-item="opt"
+          >
+            <text class="opt-label">{{opt._label}}</text>
+            <text class="opt-text">{{opt.text || opt.label || opt.content || opt}}</text>
+            <text wx:if="{{opt._isCorrect}}" class="tag tag-status opt-tag tag-done">正确答案</text>
+            <text wx:elif="{{opt._isUser && !opt._isCorrect}}" class="tag tag-status opt-tag tag-failed">你的选择</text>
+          </view>
+        </view>
+
+        <!-- Explanation -->
+        <view class="review-explanation" wx:if="{{q.analysis}}">
+          <text class="explanation-title">解析：</text>
+          <text class="explanation-text">{{q.analysis}}</text>
+        </view>
+
+        <!-- AI 解析：打开底部弹层并流式生成（题库没解析时从零讲，有解析时在其基础上深化） -->
+        <view class="ai-btn" bindtap="onAiAnalysis" data-qid="{{q.question_id || q.id}}">
+          {{q.analysis ? 'AI 深度解析' : 'AI 解析（题库暂无解析）'}}
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <!-- Error -->
+  <view class="error-state" wx:elif="{{!loading}}">
+    <text class="error-text">成绩加载失败</text>
+  </view>
+
+  <!-- Bottom Action -->
+  <view class="bottom-action" wx:if="{{result}}">
+    <button class="back-btn" bindtap="onBackToList">返回列表</button>
+  </view>
+
+  <!-- AI 解析底部弹层（流式；样式见 styles/ai-sheet.wxss） -->
+  <view class="ai-sheet-root" wx:if="{{sheetShow}}">
+    <view class="ai-mask" bindtap="onCloseSheet"></view>
+    <view class="ai-sheet">
+      <view class="ai-head">
+        <view class="ai-robot">
+          <view class="ai-robot-antenna"></view>
+          <view class="ai-robot-face">
+            <view class="ai-robot-eyes">
+              <view class="ai-robot-eye"></view>
+              <view class="ai-robot-eye"></view>
+            </view>
+            <view class="ai-robot-mouth"></view>
+          </view>
+        </view>
+        <text class="ai-title">AI 解析</text>
+        <text class="ai-close" bindtap="onCloseSheet">✕</text>
+      </view>
+
+      <text class="ai-note">以上所有内容均由AI生成，请注意甄别</text>
+
+      <scroll-view class="ai-body" scroll-y>
+        <view class="ai-thinking" wx:if="{{sheetLoading && !sheetText}}">
+          <text>AI 正在分析…</text>
+        </view>
+        <block wx:elif="{{sheetText}}">
+          <text class="ai-text">{{sheetText}}</text>
+          <text class="ai-cursor" wx:if="{{sheetStreaming}}">▌</text>
+        </block>
+        <view class="ai-error" wx:elif="{{sheetFailed}}">
+          <text class="ai-error-text">解析加载失败，可以重试一次</text>
+          <text class="ai-retry" bindtap="onAiAnalysisRetry">重新生成</text>
+        </view>
+        <view class="ai-thinking" wx:else>
+          <text>AI 这次没有返回内容</text>
+        </view>
+      </scroll-view>
+
+      <view class="ai-foot" wx:if="{{sheetText && !sheetStreaming}}">
+        <text class="ai-bank" wx:if="{{sheetHasBank}}">已结合题库解析</text>
+        <text class="ai-copy" bindtap="onCopySheet">复制</text>
+      </view>
+    </view>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

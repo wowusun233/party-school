@@ -1,0 +1,269 @@
+.container {
+  padding: 20rpx;
+  padding-bottom: 80rpx;
+}
+
+/* ============ Stats Bar ============ */
+.stats-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 30rpx 20rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+}
+
+.stat-val {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #D94234;
+  margin-bottom: 6rpx;
+}
+
+.stat-lbl {
+  font-size: 24rpx;
+  color: #9A948A;
+}
+
+.stat-divider {
+  width: 2rpx;
+  height: 50rpx;
+  background: #EDE6CE;
+}
+
+/* ============ Record Cards ============ */
+.record-card {
+  display: flex;
+  padding-left: 30rpx;
+  position: relative;
+}
+
+.record-card:last-child .timeline-line {
+  display: none;
+}
+
+/* Timeline */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 40rpx;
+  flex-shrink: 0;
+  padding-top: 34rpx;
+}
+
+.timeline-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  z-index: 1;
+}
+
+.timeline-dot.active {
+  background: #D94234;
+  box-shadow: 0 0 0 6rpx rgba(217,66,52,0.15);
+}
+
+.timeline-dot.done {
+  background: #3F7A4F;
+  box-shadow: 0 0 0 6rpx rgba(82,196,26,0.15);
+}
+
+.timeline-line {
+  width: 2rpx;
+  flex: 1;
+  background: #E3DAC0;
+  margin-top: 8rpx;
+}
+
+/* Card body */
+.record-body {
+  flex: 1;
+  /* 关键：flex 子项默认 min-width:auto，超长标题会把卡片的 min-content 撑开，
+     整张卡溢出屏幕右侧（右边的状态标签、进度都看不见） */
+  min-width: 0;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx 28rpx;
+  margin-bottom: 20rpx;
+  margin-left: 20rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+}
+
+.record-body:active {
+  background: #FBF7EA;
+}
+
+/* Header */
+.record-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 8rpx;
+}
+
+.record-title {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #24211C;
+  flex: 1;
+  min-width: 0; /* 同上：不给 0 的话 nowrap 标题不会省略号截断，而是把卡片撑宽 */
+  margin-right: 16rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态标签/类别标签统一走 app.wxss 的 .tag 体系，页面不再自定义尺寸 */
+
+/* Task context */
+.record-task {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10rpx;
+}
+
+.task-icon {
+  font-size: 24rpx;
+  margin-right: 6rpx;
+}
+
+.task-name {
+  flex: 1;
+  min-width: 0; /* 同 .record-title：任务名过长时省略号截断，而不是把卡片撑宽 */
+  font-size: 26rpx;
+  color: #857F74;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Meta row */
+.record-meta {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-bottom: 14rpx;
+}
+
+.meta-time {
+  font-size: 24rpx;
+  color: #BDB6A7;
+}
+
+.meta-duration {
+  font-size: 24rpx;
+  color: #BDB6A7;
+}
+
+/* Progress (in progress) */
+.record-progress {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.mini-bar-track {
+  flex: 1;
+  height: 8rpx;
+  background: #EDE6CE;
+  border-radius: 4rpx;
+  overflow: hidden;
+}
+
+.mini-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #E18D8A 0%, #D73829 100%);
+  border-radius: 4rpx;
+  transition: width 0.3s;
+}
+
+.mini-bar-pct {
+  font-size: 24rpx;
+  color: #D94234;
+  font-weight: 600;
+  flex-shrink: 0;
+  min-width: 60rpx;
+  text-align: right;
+}
+
+/* Completed row */
+.record-progress.done {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.done-check {
+  font-size: 28rpx;
+  color: #3F7A4F;
+  font-weight: 700;
+}
+
+.done-text {
+  font-size: 24rpx;
+  color: #3F7A4F;
+}
+
+/* ============ Empty State ============ */
+.empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 160rpx 40rpx;
+}
+
+.empty-icon {
+  font-size: 80rpx;
+  margin-bottom: 24rpx;
+}
+
+.empty-title {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #9A948A;
+  margin-bottom: 12rpx;
+}
+
+.empty-desc {
+  font-size: 28rpx;
+  color: #C4BDAE;
+  margin-bottom: 40rpx;
+  text-align: center;
+}
+
+.empty-btn {
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff;
+  border-radius: 40rpx;
+  font-size: 30rpx;
+  padding: 0 60rpx;
+  height: 76rpx;
+  line-height: 76rpx;
+  border: none;
+  box-shadow: 0 4rpx 16rpx rgba(217,66,52,0.2);
+}
+
+/* ============ Loading & No More ============ */
+.loading-row {
+  text-align: center;
+  padding: 30rpx;
+  color: #9A948A;
+  font-size: 28rpx;
+}
+
+.no-more {
+  color: #CFC8B8;
+  font-size: 26rpx;
+}

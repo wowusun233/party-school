@@ -1,0 +1,276 @@
+.loading-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 200rpx 0;
+  color: #9A948A;
+  font-size: 30rpx;
+}
+
+/* Timeline */
+.timeline {
+  padding: 10rpx 0;
+}
+
+.timeline-item {
+  display: flex;
+  padding-bottom: 16rpx;
+}
+
+.timeline-marker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 48rpx;
+  flex-shrink: 0;
+  margin-right: 16rpx;
+}
+
+.timeline-dot {
+  width: 20rpx;
+  height: 20rpx;
+  border-radius: 50%;
+  margin-top: 10rpx;
+  flex-shrink: 0;
+}
+
+.timeline-line {
+  width: 2rpx;
+  flex: 1;
+  background: #E3DAC0;
+  margin-top: 8rpx;
+}
+
+/* Timeline Card */
+.timeline-card {
+  flex: 1;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.06);
+  position: relative;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+}
+
+/* CSS-drawn trash icon (no image asset needed) */
+.del-btn {
+  width: 56rpx;
+  height: 56rpx;
+  margin-left: 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.del-icon {
+  position: relative;
+  width: 22rpx;
+  height: 26rpx;
+  border: 2rpx solid #C4BDAE;
+  border-top: none;
+  border-radius: 0 0 4rpx 4rpx;
+  box-sizing: border-box;
+}
+
+.del-icon::before {
+  content: '';
+  position: absolute;
+  left: -6rpx;
+  right: -6rpx;
+  top: -2rpx;
+  height: 2rpx;
+  background: #C4BDAE;
+}
+
+.del-icon::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -10rpx;
+  width: 10rpx;
+  height: 6rpx;
+  margin-left: -5rpx;
+  border: 2rpx solid #C4BDAE;
+  border-bottom: none;
+  border-radius: 3rpx 3rpx 0 0;
+  box-sizing: border-box;
+}
+
+.card-date {
+  font-size: 26rpx;
+  color: #9A948A;
+}
+
+.card-level {
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.card-body {
+  display: flex;
+  align-items: center;
+  margin-bottom: 16rpx;
+}
+
+.card-score {
+  display: flex;
+  align-items: baseline;
+  margin-right: 24rpx;
+  flex-shrink: 0;
+}
+
+.score-value {
+  font-size: 48rpx;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.score-unit {
+  font-size: 24rpx;
+  color: #9A948A;
+  margin-left: 4rpx;
+}
+
+.card-summary {
+  font-size: 28rpx;
+  color: #6B665C;
+  flex: 1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.5;
+}
+
+.card-footer {
+  padding-top: 16rpx;
+  border-top: 1rpx solid #F6F1DE;
+}
+
+.mini-dim {
+  display: flex;
+  align-items: center;
+  margin-bottom: 10rpx;
+  gap: 16rpx;
+}
+
+.mini-dim:last-child {
+  margin-bottom: 0;
+}
+
+/* 维度名最长 5 个汉字(如"学习投入度")= 120rpx,给足宽度避免折行;
+   各行的条从此固定起点对齐,便于横向比较 */
+.mini-dim-name {
+  font-size: 24rpx;
+  color: #9A948A;
+  width: 140rpx;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-bar-bg {
+  flex: 1;
+  height: 10rpx;
+  background: #EDE6CE;
+  border-radius: 5rpx;
+  overflow: hidden;
+}
+
+.mini-bar-fill {
+  height: 100%;
+  border-radius: 5rpx;
+}
+
+/* 卡片可点击的指示:圆形底 + CSS 画的箭头,比字符 › 更醒目
+   (原来是绝对定位在卡片正中,会压到进度条上) */
+.card-arrow {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  background: #F6F1DE;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.card-arrow::after {
+  content: '';
+  width: 12rpx;
+  height: 12rpx;
+  border-top: 4rpx solid #6B665C;
+  border-right: 4rpx solid #6B665C;
+  transform: rotate(45deg);
+  margin-left: -3rpx; /* 旋转后视觉重心偏右,回正一点 */
+}
+
+/* Error State */
+.error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 200rpx 0;
+}
+
+.error-text {
+  font-size: 30rpx;
+  color: #9A948A;
+  margin-bottom: 30rpx;
+}
+
+.retry-btn {
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff;
+  border-radius: 12rpx;
+  font-size: 30rpx;
+  padding: 16rpx 48rpx;
+}
+
+/* Empty State */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 160rpx 0;
+  text-align: center;
+}
+
+.empty-icon {
+  font-size: 120rpx;
+  margin-bottom: 24rpx;
+}
+
+.empty-title {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #24211C;
+  margin-bottom: 12rpx;
+}
+
+.empty-desc {
+  font-size: 28rpx;
+  color: #9A948A;
+  line-height: 1.6;
+  margin-bottom: 40rpx;
+  padding: 0 40rpx;
+}
+
+.generate-btn {
+  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  color: #fff;
+  border-radius: 12rpx;
+  font-size: 32rpx;
+  padding: 24rpx 60rpx;
+}

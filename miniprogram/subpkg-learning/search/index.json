@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "搜索",
+  "usingComponents": {
+    "nav-bar": "/components/nav-bar/index",
+    "care-speak-bar": "/components/care-speak-bar/index"
+  }
+}

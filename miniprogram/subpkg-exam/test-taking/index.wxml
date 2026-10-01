@@ -1,0 +1,220 @@
+<view class="test-container {{careRootClass}}">
+  <nav-bar title="答题中" />
+  <!-- Top Bar: Timer + Progress -->
+  <view class="top-bar">
+    <view class="progress-info">
+      <text class="question-counter">{{currentIndex + 1}}/{{questionCount}}</text>
+      <text class="answered-info">已答{{answeredCount}}题</text>
+    </view>
+    <view class="timer {{remainingSeconds <= 300 ? 'timer-warning' : ''}}">
+      <text class="timer-icon">⏱</text>
+      <text class="timer-text">{{timerText}}</text>
+    </view>
+    <view class="nav-toggle" bindtap="toggleNavigator">
+      <text>答题卡 {{answeredCount}}/{{questionCount}}</text>
+    </view>
+  </view>
+
+  <!-- Question Navigator Overlay -->
+  <view class="navigator-overlay" wx:if="{{showNavigator}}">
+    <view class="navigator-panel">
+      <!-- Header -->
+      <view class="nav-header">
+        <text class="nav-title">答题卡</text>
+        <text class="nav-subtitle">{{questionCount}}题 · 已答{{answeredCount}} · 未答{{questionCount - answeredCount}}</text>
+        <text class="nav-close" bindtap="toggleNavigator">✕</text>
+      </view>
+
+      <!-- Stats Row -->
+      <view class="nav-stats">
+        <view class="stat-item">
+          <view class="stat-dot single"></view>
+          <text>单选</text>
+        </view>
+        <view class="stat-item">
+          <view class="stat-dot multi"></view>
+          <text>多选</text>
+        </view>
+        <view class="stat-item">
+          <view class="stat-dot tf"></view>
+          <text>判断</text>
+        </view>
+        <view class="stat-item">
+          <view class="stat-dot marked"></view>
+          <text>待检查</text>
+        </view>
+      </view>
+
+      <!-- Question Grid -->
+      <scroll-view class="nav-grid-scroll" scroll-y enhanced show-scrollbar="{{false}}">
+        <view class="nav-grid">
+          <view
+            class="nav-dot {{markedQuestions[item.id] ? 'answered' : ''}} {{currentIndex === index ? 'current' : ''}} {{reviewMarks[item.id] ? 'review-marked' : ''}} nav-dot--{{item.question_type || 'single_choice'}}"
+            wx:for="{{questions}}"
+            wx:key="id"
+            wx:for-index="index"
+            wx:for-item="item"
+            data-index="{{index}}"
+            bindtap="onJumpQuestion"
+            bindlongpress="onToggleReviewMark"
+          >
+            <text class="nav-dot-num">{{index + 1}}</text>
+            <view class="nav-dot-type">
+              <text wx:if="{{item.question_type === 'multi_choice'}}">多</text>
+              <text wx:elif="{{item.question_type === 'true_false'}}">判</text>
+              <text wx:else>单</text>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <!-- Legend -->
+      <view class="nav-legend">
+        <view class="legend-item">
+          <view class="legend-dot answered"></view>
+          <text>已答</text>
+        </view>
+        <view class="legend-item">
+          <view class="legend-dot current"></view>
+          <text>当前</text>
+        </view>
+        <view class="legend-item">
+          <view class="legend-dot"></view>
+          <text>未答</text>
+        </view>
+        <view class="legend-item">
+          <view class="legend-dot review-marked"></view>
+          <text>待检查(长按)</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- Question Display -->
+  <scroll-view class="question-area" scroll-y scroll-top="{{scrollTop}}">
+    <view class="question-card" wx:if="{{currentQuestion}}">
+      <!-- Question Type Badge -->
+      <view class="tag tag-stamp tag-red q-type-badge">
+        <text wx:if="{{currentQuestion.question_type === 'multi_choice' || currentQuestion.question_type === 'multi'}}">多选题</text>
+        <text wx:elif="{{currentQuestion.question_type === 'true_false' || currentQuestion.question_type === 'boolean'}}">判断题</text>
+        <text wx:else>单选题</text>
+        <text class="q-score" wx:if="{{currentQuestion.score}}">（{{currentQuestion.score}}分）</text>
+      </view>
+
+      <!-- Question Stem -->
+      <view class="q-stem">
+        <text>{{currentQuestion.content || currentQuestion.stem || currentQuestion.question || ''}}</text>
+      </view>
+
+      <!-- 关怀模式:重读题目(自动读题之外的手动兜底) -->
+      <view
+        class="replay-stem-btn"
+        wx:if="{{careMode}}"
+        bindtap="onReplayStem"
+        hover-class="replay-stem-hover"
+      >
+        <text class="replay-stem-text">🔊 重读题目</text>
+      </view>
+
+      <!-- Options -->
+      <view class="options-list">
+        <view
+          class="option-item {{item._selected ? 'selected' : ''}} {{revealed[currentQuestion.id] ? (item._isCorrect ? 'revealed-correct' : (item._selected ? 'revealed-wrong' : '')) : ''}}"
+          wx:for="{{currentQuestion._options || currentQuestion.options || []}}"
+          wx:key="key"
+          wx:for-index="optIdx"
+          wx:for-item="item"
+          data-value="{{item.key || item.value}}"
+          bindtap="onAnswerTap"
+        >
+          <view class="option-label">{{getOptionLabel(optIdx)}}</view>
+          <view class="option-text">{{item.text || item.label || item.content || item}}</view>
+          <text class="tag tag-status tag-done" wx:if="{{revealed[currentQuestion.id] && item._isCorrect}}">正确答案</text>
+          <text class="tag tag-status tag-failed" wx:elif="{{revealed[currentQuestion.id] && item._selected}}">你的选择</text>
+          <view class="option-check" wx:elif="{{item._selected}}">✓</view>
+        </view>
+      </view>
+
+      <!-- 自主练习：答完可逐题核对（正式考试不出现，答案来自练习专用接口） -->
+      <block wx:if="{{mode === 'practice'}}">
+        <view class="reveal-btn" wx:if="{{answers[currentQuestion.id] && !revealed[currentQuestion.id]}}" bindtap="onRevealAnswer">查看对错</view>
+        <view class="reveal-panel" wx:if="{{revealed[currentQuestion.id]}}">
+          <view class="reveal-result {{currentQuestion._isCorrect ? 'ok' : 'bad'}}">{{currentQuestion._resultText}}</view>
+          <view class="reveal-analysis" wx:if="{{currentQuestion.analysis}}">
+            <text class="reveal-analysis-title">解析：</text>
+            <text class="reveal-analysis-text">{{currentQuestion.analysis}}</text>
+          </view>
+          <view class="reveal-tip" wx:else>本题题库暂无解析</view>
+
+          <!-- AI 解析：打开底部弹层并流式生成（题库没解析时从零讲，有解析时在其基础上深化） -->
+          <view class="reveal-ai-btn" bindtap="onAiAnalysis">
+            {{currentQuestion.analysis ? 'AI 深度解析' : 'AI 解析（题库暂无解析）'}}
+          </view>
+        </view>
+      </block>
+
+      <!-- Explanation placeholder -->
+      <view class="q-note" wx:if="{{currentQuestion.note}}">
+        <text>{{currentQuestion.note}}</text>
+      </view>
+    </view>
+  </scroll-view>
+
+  <!-- Bottom Bar: Navigation + Submit -->
+  <view class="bottom-bar">
+    <button class="nav-btn prev-btn" bindtap="onPrevQuestion" disabled="{{currentIndex === 0}}">
+      上一题
+    </button>
+    <button class="submit-btn" bindtap="onConfirmSubmit" loading="{{submitting}}" disabled="{{submitting}}">
+      {{mode === 'practice' ? '提交' : '交卷'}}
+    </button>
+    <button class="nav-btn next-btn" bindtap="onNextQuestion" disabled="{{currentIndex === questionCount - 1}}">
+      下一题
+    </button>
+  </view>
+
+  <!-- AI 解析底部弹层（流式；样式见 styles/ai-sheet.wxss） -->
+  <view class="ai-sheet-root" wx:if="{{sheetShow}}">
+    <view class="ai-mask" bindtap="onCloseSheet"></view>
+    <view class="ai-sheet">
+      <view class="ai-head">
+        <view class="ai-robot">
+          <view class="ai-robot-antenna"></view>
+          <view class="ai-robot-face">
+            <view class="ai-robot-eyes">
+              <view class="ai-robot-eye"></view>
+              <view class="ai-robot-eye"></view>
+            </view>
+            <view class="ai-robot-mouth"></view>
+          </view>
+        </view>
+        <text class="ai-title">AI 解析</text>
+        <text class="ai-close" bindtap="onCloseSheet">✕</text>
+      </view>
+
+      <text class="ai-note">以上所有内容均由AI生成，请注意甄别</text>
+
+      <scroll-view class="ai-body" scroll-y>
+        <view class="ai-thinking" wx:if="{{sheetLoading && !sheetText}}">
+          <text>AI 正在分析…</text>
+        </view>
+        <block wx:elif="{{sheetText}}">
+          <text class="ai-text">{{sheetText}}</text>
+          <text class="ai-cursor" wx:if="{{sheetStreaming}}">▌</text>
+        </block>
+        <view class="ai-error" wx:elif="{{sheetFailed}}">
+          <text class="ai-error-text">解析加载失败，可以重试一次</text>
+          <text class="ai-retry" bindtap="onAiAnalysisRetry">重新生成</text>
+        </view>
+        <view class="ai-thinking" wx:else>
+          <text>AI 这次没有返回内容</text>
+        </view>
+      </scroll-view>
+
+      <view class="ai-foot" wx:if="{{sheetText && !sheetStreaming}}">
+        <text class="ai-bank" wx:if="{{sheetHasBank}}">已结合题库解析</text>
+        <text class="ai-copy" bindtap="onCopySheet">复制</text>
+      </view>
+    </view>
+  </view>
+</view>

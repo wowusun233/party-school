@@ -1,0 +1,88 @@
+<view class="container {{careRootClass}} has-speak-bar">
+  <nav-bar title="成绩记录" />
+
+  <!-- ═══════════ 关怀模式:每场一张大卡 ═══════════ -->
+  <block wx:if="{{careMode}}">
+    <view
+      class="big-card {{speakIndex === index ? 'speaking' : ''}}"
+      wx:for="{{results}}"
+      wx:key="id"
+      data-index="{{index}}"
+      bindtap="onViewResult"
+      hover-class="care-tap-hover"
+    >
+      <view class="item-name">{{item.test_title || (item.test_id ? '考试 #' + item.test_id : '自主练习')}}</view>
+      <view class="big-num">{{item.total_score || 0}}<text class="big-unit">分</text></view>
+      <view class="{{item.isPassed ? 'big-pass' : 'big-fail'}}">{{item.isPassed ? '已通过' : '未通过'}}</view>
+      <view class="big-date">{{item.timeText}}</view>
+    </view>
+
+    <view class="big-card" wx:if="{{results.length === 0 && !loading}}">
+      <view class="big-label">还没有考试记录</view>
+    </view>
+  </block>
+
+  <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+  <block wx:else>
+  <!-- Stats -->
+  <view class="stats-card">
+    <view class="stat-item">
+      <text class="stat-num">{{stats.total}}</text>
+      <text class="stat-label">考试次数</text>
+    </view>
+    <view class="stat-divider"></view>
+    <view class="stat-item">
+      <text class="stat-num passed">{{stats.passed}}</text>
+      <text class="stat-label">通过次数</text>
+    </view>
+    <view class="stat-divider"></view>
+    <view class="stat-item">
+      <text class="stat-num">{{stats.avgScore}}</text>
+      <text class="stat-label">平均分</text>
+    </view>
+  </view>
+
+  <!-- Loading -->
+  <view class="loading-wrap" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+
+  <!-- Results List -->
+  <block wx:elif="{{results.length > 0}}">
+    <view
+      class="card result-card"
+      wx:for="{{results}}"
+      wx:key="id"
+      data-index="{{index}}"
+      bindtap="onViewResult"
+    >
+      <view class="result-header">
+        <text class="result-title">{{item.test_title || (item.test_id ? '考试 #' + item.test_id : '自主练习')}}</text>
+        <text class="tag tag-status tag-muted">第{{item.attempt_number || 1}}次</text>
+      </view>
+      <view class="result-body">
+        <view class="result-score-wrap">
+          <text class="result-score {{item.isPassed ? 'passed' : 'failed'}}">{{item.total_score || 0}}</text>
+          <text class="result-max">/ {{item.max_score || 0}}分</text>
+        </view>
+        <view class="tag tag-status {{item.isPassed ? 'tag-done' : 'tag-failed'}}">{{item.isPassed ? '通过' : '未通过'}}</view>
+      </view>
+      <view class="result-footer">
+        <text class="result-time">{{item.timeText}}</text>
+        <text class="result-arrow">查看详情 ></text>
+      </view>
+    </view>
+  </block>
+
+  <!-- Empty -->
+  <view class="empty-state" wx:else>
+    <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
+    <text class="empty-title">暂无成绩记录</text>
+    <text class="empty-hint">完成考试后这里会显示成绩</text>
+  </view>
+  </block>
+
+  <care-speak-bar parts="{{speakParts}}" />
+  <ai-float />
+  <care-ai-sheet />
+</view>

@@ -1,0 +1,543 @@
+/* ============================================================================
+   关怀模式(适老化)主题 —— 由 utils/care-mode.js 在页面根元素挂 "care care-fs-N" 生效
+   ----------------------------------------------------------------------------
+   设计原则:
+   1. 字号统一走 --care-scale 变量 + calc(),五档由 .care-fs-1..5 定义;
+   2. 配色收敛为高对比红金:朱红 #A32A29(强调) + 金 #B08D57(描边) + 深墨 #24211C(正文);
+   3. 去掉一切动效与装饰,触控目标放大;
+   4. 组件(nav-bar / custom-tab-bar)样式隔离,各自在组件 wxss 内写 care 分支。
+   ============================================================================ */
+
+/* ── 一、字号缩放变量(五档)──────────────────────────────────────────────── */
+.care-fs-1 { --care-scale: 1; }
+.care-fs-2 { --care-scale: 1.15; }
+.care-fs-3 { --care-scale: 1.3; }
+.care-fs-4 { --care-scale: 1.45; }
+.care-fs-5 { --care-scale: 1.6; }
+
+/* ── 二、基底 ────────────────────────────────────────────────────────────── */
+.care {
+  font-size: calc(30rpx * var(--care-scale));
+  min-height: 100vh;
+  background: #F7F2E3;
+}
+
+/* 去动效:关怀模式下所有动画/过渡立即完成 */
+.care view, .care text, .care button, .care image, .care input,
+.care textarea, .care picker, .care scroll-view, .care .rich-text,
+.care video, .care .option-item, .care .nav-dot {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* 装饰元素:wxml 中标记 class="deco" 的纯装饰块在关怀模式隐藏 */
+.care .deco { display: none !important; }
+
+/* 关键结论(静态标记或 JS 高亮):朱红加粗
+   注意 app.wxss 有 font-weight:400 !important 的元素级规则,必须双类 + !important 才能覆盖 */
+.care .care-strong,
+.care .care-strong text {
+  color: #A32A29 !important;
+  font-weight: 700 !important;
+}
+
+/* ── 三、高对比红金配色 ──────────────────────────────────────────────────── */
+
+/* 卡片:金描边 + 暖白底,去掉阴影 */
+.care .card,
+.care .timeline-card,
+.care .msg-section {
+  background: #FFFDF5;
+  border: 2rpx solid #C9A86A;
+  box-shadow: none !important;
+  border-radius: 12rpx;
+}
+.care .card { padding: 32rpx; }
+
+/* 标题:深朱红 + 加粗 */
+.care .card-title,
+.care .section-title,
+.care .content-title,
+.care .task-title,
+.care .test-title {
+  color: #7A2320 !important;
+  font-weight: 700 !important;
+}
+
+/* 标签:提高对比度 */
+.care .tag { padding: 6rpx 14rpx; border-radius: 6rpx; }
+.care .tag-stamp { border-width: 2rpx; }
+.care .tag-red, .care .tag-stamp { color: #A32A29; }
+.care .tag-ongoing, .care .tag-failed { background: rgba(163, 42, 41, 0.14); color: #A32A29; }
+.care .tag-pending { background: #F6E8C9; color: #8A5410; }
+.care .tag-done { background: #E3EDE3; color: #2E5C3B; }
+.care .tag-muted { background: #EDE6CE; color: #5A554C; }
+
+/* 按钮:渐变改纯色朱红;统一放大的触控高度 */
+.care button {
+  min-height: 92rpx;
+  font-weight: 500 !important;
+}
+.care .submit-btn, .care .save-btn, .care .join-btn, .care .complete-btn,
+.care .start-btn, .care .generate-btn, .care .login-btn, .care .send-btn,
+.care .reveal-btn, .care .empty-btn, .care .continue-btn, .care .wechat-btn,
+.care .action-btn, .care .pro-btn.primary {
+  background: #A32A29 !important;
+  color: #FFFFFF !important;
+  border: none !important;
+}
+/* 次要按钮:金描边 */
+.care .retry-btn, .care .btn-outline, .care .state-btn, .care .pro-btn {
+  background: #FFFDF5 !important;
+  color: #A32A29 !important;
+  border: 2rpx solid #C9A86A !important;
+}
+
+/* 选项:更大触控 + 高对比边框 */
+.care .option-item {
+  border: 2rpx solid #C0AE84;
+  background: #FFFDF5;
+  padding: 30rpx 24rpx;
+  border-radius: 12rpx;
+}
+.care .option-item.selected {
+  border-color: #A32A29;
+  background: rgba(163, 42, 41, 0.08);
+}
+.care .option-label {
+  background: #EFE6CE;
+  color: #24211C !important;
+  font-weight: 700 !important;
+}
+.care .option-item.selected .option-label {
+  background: #A32A29;
+  color: #FFFFFF !important;
+}
+
+/* 分隔线加重 */
+.care .card, .care .msg-item, .care .form-group { border-color: #E3DAC0; }
+
+/* 输入框:加深边框便于识别 */
+.care .form-input, .care input, .care .form-picker, .care .search-input, .care .chat-input {
+  background: #FFFFFF !important;
+  border: 2rpx solid #C0AE84;
+  color: #24211C !important;
+}
+
+/* 关怀模式下 tabBar 整体不渲染(见 custom-tab-bar/index.wxml),不需要底部预留。
+   ⚠️ 原规则写的是 `.care .tab-content-safe`(后代选择器),但 careRootClass 与 tab-content-safe
+   挂在同一个元素上,所以那条从未生效过 —— 改成同元素写法。 */
+.care.tab-content-safe { padding-bottom: 0; }
+
+/* 答题页题号导航:放大触控块 */
+.care .nav-dot {
+  width: 118rpx;
+  height: 104rpx;
+  border-radius: 10rpx;
+}
+.care .nav-dot.current {
+  border-color: #A32A29 !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+/* ── 四、字号覆盖(自动生成,勿手工调序)──────────────────────────────────── */
+/* 规则由 tools 脚本按 app 内实际字号生成:每一档都乘 --care-scale */
+
+/* Font sizes scale with --care-scale (base = most common value in source) */
+.care .action-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .ai-bank { font-size: calc(22rpx * var(--care-scale)); }
+.care .ai-btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .ai-close { font-size: calc(34rpx * var(--care-scale)); }
+.care .ai-copy { font-size: calc(26rpx * var(--care-scale)); }
+.care .ai-cursor { font-size: calc(28rpx * var(--care-scale)); }
+.care .ai-error-text { font-size: calc(28rpx * var(--care-scale)); }
+.care .ai-note { font-size: calc(22rpx * var(--care-scale)); }
+.care .ai-retry { font-size: calc(26rpx * var(--care-scale)); }
+.care .ai-text { font-size: calc(28rpx * var(--care-scale)); }
+.care .ai-thinking { font-size: calc(28rpx * var(--care-scale)); }
+.care .ai-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .answered-info { font-size: calc(22rpx * var(--care-scale)); }
+.care .app-desc { font-size: calc(28rpx * var(--care-scale)); }
+.care .app-name { font-size: calc(40rpx * var(--care-scale)); }
+.care .article-body { font-size: calc(32rpx * var(--care-scale)); }
+.care .article-text { font-size: calc(32rpx * var(--care-scale)); }
+.care .attempt-arrow { font-size: calc(30rpx * var(--care-scale)); }
+.care .attempt-index { font-size: calc(30rpx * var(--care-scale)); }
+.care .attempt-score { font-size: calc(32rpx * var(--care-scale)); }
+.care .attempt-time { font-size: calc(24rpx * var(--care-scale)); }
+.care .avatar-btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .back-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .basis-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .basis-title { font-size: calc(26rpx * var(--care-scale)); }
+.care .btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .bubble { font-size: calc(28rpx * var(--care-scale)); }
+.care .card-date { font-size: calc(26rpx * var(--care-scale)); }
+.care .card-level { font-size: calc(28rpx * var(--care-scale)); }
+.care .card-summary { font-size: calc(28rpx * var(--care-scale)); }
+.care .card-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .chat-input { font-size: calc(28rpx * var(--care-scale)); }
+.care .check-arrow { font-size: calc(30rpx * var(--care-scale)); }
+.care .check-item-done { font-size: calc(24rpx * var(--care-scale)); }
+.care .check-item-pct { font-size: calc(24rpx * var(--care-scale)); }
+.care .checklist-subtitle { font-size: calc(26rpx * var(--care-scale)); }
+.care .checklist-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .check-step { font-size: calc(28rpx * var(--care-scale)); }
+.care .check-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .comment-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .complete-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .completed-icon { font-size: calc(40rpx * var(--care-scale)); }
+.care .completed-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .content-deadline { font-size: calc(24rpx * var(--care-scale)); }
+.care .content-desc { font-size: calc(26rpx * var(--care-scale)); }
+.care .content-extra { font-size: calc(24rpx * var(--care-scale)); }
+.care .content-status { font-size: calc(24rpx * var(--care-scale)); }
+.care .content-summary { font-size: calc(28rpx * var(--care-scale)); }
+.care .content-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .continue-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .counter { font-size: calc(22rpx * var(--care-scale)); }
+.care .cursor { font-size: calc(28rpx * var(--care-scale)); }
+.care .deadline-icon { font-size: calc(24rpx * var(--care-scale)); }
+.care .deadline-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .dim-label { font-size: calc(28rpx * var(--care-scale)); }
+.care .dim-pct { font-size: calc(28rpx * var(--care-scale)); }
+.care .divider-text { font-size: calc(28rpx * var(--care-scale)); }
+.care .done-check { font-size: calc(28rpx * var(--care-scale)); }
+.care .done-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .empty-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .empty-desc { font-size: calc(28rpx * var(--care-scale)); }
+.care .empty-hint { font-size: calc(26rpx * var(--care-scale)); }
+.care .empty-sub { font-size: calc(26rpx * var(--care-scale)); }
+.care .empty-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .empty-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .error-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .explanation-text { font-size: calc(28rpx * var(--care-scale)); }
+.care .explanation-title { font-size: calc(28rpx * var(--care-scale)); }
+.care .external-video-hint { font-size: calc(26rpx * var(--care-scale)); }
+.care .external-video-label { font-size: calc(34rpx * var(--care-scale)); }
+.care .external-video-url { font-size: calc(24rpx * var(--care-scale)); }
+.care .followup-item { font-size: calc(26rpx * var(--care-scale)); }
+.care .followups-tip { font-size: calc(24rpx * var(--care-scale)); }
+.care .foot-clear { font-size: calc(24rpx * var(--care-scale)); }
+.care .foot-note { font-size: calc(22rpx * var(--care-scale)); }
+.care .form-input { font-size: calc(30rpx * var(--care-scale)); }
+.care .form-label { font-size: calc(28rpx * var(--care-scale)); }
+.care .form-picker { font-size: calc(30rpx * var(--care-scale)); }
+.care .generate-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .greeting { font-size: calc(36rpx * var(--care-scale)); }
+.care .group-count { font-size: calc(22rpx * var(--care-scale)); }
+.care .group-title { font-size: calc(28rpx * var(--care-scale)); }
+.care .hero-bar-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .hero-date { font-size: calc(24rpx * var(--care-scale)); }
+.care .hero-desc { font-size: calc(28rpx * var(--care-scale)); }
+.care .hero-level { font-size: calc(36rpx * var(--care-scale)); }
+.care .hero-title { font-size: calc(38rpx * var(--care-scale)); }
+.care .history-clear { font-size: calc(28rpx * var(--care-scale)); }
+.care .history-tag { font-size: calc(28rpx * var(--care-scale)); }
+.care .history-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .info-label { font-size: calc(30rpx * var(--care-scale)); }
+.care .info-value { font-size: calc(30rpx * var(--care-scale)); }
+.care .item-meta { font-size: calc(22rpx * var(--care-scale)); }
+.care .item-summary { font-size: calc(24rpx * var(--care-scale)); }
+.care .item-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .join-btn { font-size: calc(28rpx * var(--care-scale)); }
+.care .legend-item { font-size: calc(24rpx * var(--care-scale)); }
+.care .loading-more { font-size: calc(28rpx * var(--care-scale)); }
+.care .loading-row { font-size: calc(28rpx * var(--care-scale)); }
+.care .loading-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .loading-wrap { font-size: calc(30rpx * var(--care-scale)); }
+.care .login-arrow { font-size: calc(36rpx * var(--care-scale)); }
+.care .login-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .login-close-icon { font-size: calc(34rpx * var(--care-scale)); }
+.care .menu-arrow { font-size: calc(32rpx * var(--care-scale)); }
+.care .menu-desc { font-size: calc(26rpx * var(--care-scale)); }
+.care .menu-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .meta-duration { font-size: calc(24rpx * var(--care-scale)); }
+.care .meta-icon { font-size: calc(26rpx * var(--care-scale)); }
+.care .meta-item { font-size: calc(26rpx * var(--care-scale)); }
+.care .meta-text { font-size: calc(26rpx * var(--care-scale)); }
+.care .meta-time { font-size: calc(24rpx * var(--care-scale)); }
+.care .mini-bar-pct { font-size: calc(24rpx * var(--care-scale)); }
+.care .mini-dim-name { font-size: calc(24rpx * var(--care-scale)); }
+.care .mode-tab { font-size: calc(32rpx * var(--care-scale)); }
+.care .more-bar-action { font-size: calc(24rpx * var(--care-scale)); }
+.care .more-bar-text { font-size: calc(26rpx * var(--care-scale)); }
+.care .nav-btn { font-size: calc(28rpx * var(--care-scale)); }
+.care .nav-close { font-size: calc(36rpx * var(--care-scale)); }
+.care .nav-dot { font-size: calc(26rpx * var(--care-scale)); }
+.care .nav-dot-num { font-size: calc(28rpx * var(--care-scale)); }
+.care .nav-dot-type { font-size: calc(20rpx * var(--care-scale)); }
+.care .nav-subtitle { font-size: calc(26rpx * var(--care-scale)); }
+.care .nav-toggle { font-size: calc(24rpx * var(--care-scale)); }
+.care .no-more { font-size: calc(26rpx * var(--care-scale)); }
+.care .option-check { font-size: calc(34rpx * var(--care-scale)); }
+.care .option-key { font-size: calc(28rpx * var(--care-scale)); }
+.care .option-label { font-size: calc(28rpx * var(--care-scale)); }
+.care .option-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .opt-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .opt-text { font-size: calc(28rpx * var(--care-scale)); }
+.care .org-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .org-name { font-size: calc(28rpx * var(--care-scale)); }
+.care .pass-badge { font-size: calc(30rpx * var(--care-scale)); }
+.care .phone-btn { font-size: calc(28rpx * var(--care-scale)); }
+.care .picker-arrow { font-size: calc(24rpx * var(--care-scale)); }
+.care .practice-arrow { font-size: calc(36rpx * var(--care-scale)); }
+.care .practice-desc { font-size: calc(26rpx * var(--care-scale)); }
+.care .practice-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .pro-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .profile-name { font-size: calc(36rpx * var(--care-scale)); }
+.care .profile-org { font-size: calc(26rpx * var(--care-scale)); }
+.care .profile-role { font-size: calc(28rpx * var(--care-scale)); }
+.care .progress-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .progress-pct { font-size: calc(26rpx * var(--care-scale)); }
+.care .progress-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .pro-stat { font-size: calc(28rpx * var(--care-scale)); }
+.care .q-note { font-size: calc(26rpx * var(--care-scale)); }
+.care .q-stem { font-size: calc(34rpx * var(--care-scale)); }
+.care .question-counter { font-size: calc(26rpx * var(--care-scale)); }
+.care .quick-ask { font-size: calc(26rpx * var(--care-scale)); }
+.care .quiz-close { font-size: calc(32rpx * var(--care-scale)); }
+.care .quiz-stem { font-size: calc(30rpx * var(--care-scale)); }
+.care .quiz-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .record-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .rec-reason { font-size: calc(26rpx * var(--care-scale)); }
+.care .rec-score { font-size: calc(24rpx * var(--care-scale)); }
+.care .rec-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .rec-type-badge { font-size: calc(24rpx * var(--care-scale)); }
+.care .result-arrow { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-desc { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-line { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-max { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-meta { font-size: calc(24rpx * var(--care-scale)); }
+.care .result-score { font-size: calc(42rpx * var(--care-scale)); }
+.care .results-count { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-time { font-size: calc(26rpx * var(--care-scale)); }
+.care .result-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .retry-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .retry-hint { font-size: calc(26rpx * var(--care-scale)); }
+.care .reveal-ai-btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .reveal-analysis { font-size: calc(26rpx * var(--care-scale)); }
+.care .reveal-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .reveal-result { font-size: calc(28rpx * var(--care-scale)); }
+.care .reveal-tip { font-size: calc(24rpx * var(--care-scale)); }
+.care .review-entry-arrow { font-size: calc(34rpx * var(--care-scale)); }
+.care .review-entry-badge { font-size: calc(24rpx * var(--care-scale)); }
+.care .review-entry-sub { font-size: calc(24rpx * var(--care-scale)); }
+.care .review-entry-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .review-q-num { font-size: calc(28rpx * var(--care-scale)); }
+.care .review-q-score { font-size: calc(26rpx * var(--care-scale)); }
+.care .review-q-stem { font-size: calc(30rpx * var(--care-scale)); }
+.care .review-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .ring-label { font-size: calc(22rpx * var(--care-scale)); }
+.care .ring-pct { font-size: calc(36rpx * var(--care-scale)); }
+.care .ring-unit { font-size: calc(24rpx * var(--care-scale)); }
+.care .rule-item { font-size: calc(28rpx * var(--care-scale)); }
+.care .rules-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .save-btn { font-size: calc(30rpx * var(--care-scale)); }
+.care .scope-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .score-divider { font-size: calc(32rpx * var(--care-scale)); }
+.care .score-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .score-total { font-size: calc(32rpx * var(--care-scale)); }
+.care .score-unit { font-size: calc(24rpx * var(--care-scale)); }
+.care .search-clear { font-size: calc(34rpx * var(--care-scale)); }
+.care .search-input { font-size: calc(30rpx * var(--care-scale)); }
+.care .section-count { font-size: calc(26rpx * var(--care-scale)); }
+.care .section-more { font-size: calc(28rpx * var(--care-scale)); }
+.care .section-title { font-size: calc(34rpx * var(--care-scale)); }
+.care .send-btn { font-size: calc(28rpx * var(--care-scale)); }
+.care .start-btn { font-size: calc(34rpx * var(--care-scale)); }
+.care .state-btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .state-text { font-size: calc(24rpx * var(--care-scale)); }
+.care .state-title { font-size: calc(30rpx * var(--care-scale)); }
+.care .stat-item { font-size: calc(24rpx * var(--care-scale)); }
+.care .stat-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .stat-lbl { font-size: calc(24rpx * var(--care-scale)); }
+.care .stat-num { font-size: calc(36rpx * var(--care-scale)); }
+.care .stat-val { font-size: calc(36rpx * var(--care-scale)); }
+.care .step-text { font-size: calc(22rpx * var(--care-scale)); }
+.care .stop-btn { font-size: calc(26rpx * var(--care-scale)); }
+.care .stopped { font-size: calc(22rpx * var(--care-scale)); }
+.care .submit-btn { font-size: calc(32rpx * var(--care-scale)); }
+.care .suggest-num { font-size: calc(26rpx * var(--care-scale)); }
+.care .suggest-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .summary-label { font-size: calc(24rpx * var(--care-scale)); }
+.care .summary-line { font-size: calc(24rpx * var(--care-scale)); }
+.care .summary-num { font-size: calc(40rpx * var(--care-scale)); }
+.care .tag { font-size: calc(22rpx * var(--care-scale)); }
+.care .task-arrow-icon { font-size: calc(44rpx * var(--care-scale)); }
+.care .task-dates { font-size: calc(24rpx * var(--care-scale)); }
+.care .task-desc { font-size: calc(26rpx * var(--care-scale)); }
+.care .task-icon { font-size: calc(24rpx * var(--care-scale)); }
+.care .task-name { font-size: calc(26rpx * var(--care-scale)); }
+.care .task-org { font-size: calc(26rpx * var(--care-scale)); }
+.care .task-org-icon { font-size: calc(24rpx * var(--care-scale)); }
+.care .task-title { font-size: calc(32rpx * var(--care-scale)); }
+.care .test-attempts { font-size: calc(24rpx * var(--care-scale)); }
+.care .test-meta { font-size: calc(26rpx * var(--care-scale)); }
+.care .test-score-label { font-size: calc(26rpx * var(--care-scale)); }
+.care .test-score-placeholder { font-size: calc(26rpx * var(--care-scale)); }
+.care .test-score-value { font-size: calc(30rpx * var(--care-scale)); }
+.care .test-time { font-size: calc(26rpx * var(--care-scale)); }
+.care .test-title { font-size: calc(36rpx * var(--care-scale)); }
+.care .test-type { font-size: calc(26rpx * var(--care-scale)); }
+.care .timer-icon { font-size: calc(26rpx * var(--care-scale)); }
+.care .timer-text { font-size: calc(30rpx * var(--care-scale)); }
+.care .tip { font-size: calc(22rpx * var(--care-scale)); }
+.care .wechat-btn { font-size: calc(32rpx * var(--care-scale)); }
+
+/* ── 语音胶囊占位 ──────────────────────────────────────────────────
+   接入胶囊的页面根容器加 has-speak-bar 类。
+   72px = 胶囊 56(固定 px) + 底边距 4 + 呼吸 12。
+   ⚠️ 这里刻意用 px 而不是 rpx —— 胶囊尺寸在组件里就是 px,
+   用 rpx 会在大屏机型上错位。
+   ⚠️ 必须带 3 类名版本:tab 页同时有 tab-content-safe,而 reset 规则与 2 类名版本
+   优先级相同、靠书写顺序决定胜负 —— 显式拉高优先级,不依赖顺序。 */
+.care.tab-content-safe.has-speak-bar,
+.care.has-speak-bar { padding-bottom: 72px; }
+
+/* ═══════════ 关怀模式内容页通用排版块(第二期) ═══════════
+   四条规则:一屏一件事 · 超大数字 · 每张卡一个大按钮 · 隐藏搜索框。
+   6 个内容页共用这一份,页面只拼结构、不再各写一套 CSS。
+   全部带 .care 前缀 —— 只有关怀模式渲染出来的分支才会命中。
+   1rpx = 0.5px:120rpx=60px,128rpx=64px,44rpx=22px。 */
+
+.care .big-card {
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 40rpx 36rpx;
+  margin-bottom: 28rpx;
+}
+.care .big-label { font-size: 38rpx; color: #6B665C; }
+.care .item-name { font-size: 44rpx; line-height: 1.5; }
+.care .big-num {
+  font-size: 120rpx;
+  line-height: 1.1;
+  color: #A32A29;
+  margin-top: 12rpx;
+}
+.care .big-num-sm { font-size: 88rpx; line-height: 1.15; color: #A32A29; margin-top: 16rpx; }
+.care .big-unit { font-size: 40rpx; color: #6B665C; margin-left: 8rpx; }
+
+.care .big-btn {
+  margin-top: 28rpx;
+  height: 128rpx;
+  border-radius: 16rpx;
+  background: #A32A29;
+  color: #FFFDF5;
+  font-size: 48rpx;
+  letter-spacing: 6rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.care .big-btn.ghost {
+  background: #FFFDF5;
+  color: #A32A29;
+  border: 2rpx solid #B08D57;
+}
+
+.care .care-bar {
+  height: 28rpx;
+  background: #EDE6CE;
+  border-radius: 14rpx;
+  margin-top: 20rpx;
+  overflow: hidden;
+}
+.care .care-bar-fill { height: 100%; background: #A32A29; border-radius: 14rpx; }
+
+.care .big-deadline { font-size: 36rpx; color: #A32A29; margin-top: 20rpx; }
+.care .big-date { font-size: 32rpx; color: #9A948A; margin-top: 16rpx; }
+.care .big-pass {
+  display: inline-block;
+  font-size: 38rpx;
+  color: #2E5C3B;
+  background: #E3EDE3;
+  border-radius: 12rpx;
+  padding: 6rpx 24rpx;
+  margin-top: 16rpx;
+}
+.care .big-fail {
+  display: inline-block;
+  font-size: 38rpx;
+  color: #A32A29;
+  background: rgba(163, 42, 41, 0.10);
+  border-radius: 12rpx;
+  padding: 6rpx 24rpx;
+  margin-top: 16rpx;
+}
+
+/* 卡片按压反馈。原先只在 pages/index/index.wxss 里(页面级),其它页面用不到,
+   这里提到全局一份。 */
+.care .care-tap-hover { opacity: 0.75; }
+
+/* ═══════════ 正在朗读的模块高亮(第三期) ═══════════
+   组件每开始念一块就 triggerEvent + 给宿主页面 setData({ speakIndex: i }),
+   页面在各模块上写 {{speakIndex === n ? 'speaking' : ''}}。
+
+   ⚠️ 配色踩过一次坑:第一版用 #FDF0EC(近白粉),而 .summary-card 之类本来就是白底 #FFFFFF、
+   .group 是透明底压在米黄 #F6F1DE 上 —— 叠上去几乎看不出差别,真机上就是"没有高亮"。
+   现在改成三件套,任何底色上都一眼可见:
+     ① 明显的浅红底 #FBE0D8
+     ② 左侧 10rpx 红竖条(用 inset box-shadow,不影响布局)
+     ③ 红描边 */
+.care .speaking {
+  background: #FBE0D8 !important;
+  border-color: #A32A29 !important;
+  border-radius: 12rpx;
+  box-shadow: inset 10rpx 0 0 #A32A29 !important;
+}
+/* 红色渐变区里的模块(首页三个主功能):红底上盖暖白 + 白色内描边,不能再用红调 */
+.care .care-hero .speaking,
+.care .care-p-item.speaking {
+  background: rgba(255, 253, 245, 0.34) !important;
+  border-color: #FFFDF5 !important;
+  border-radius: 20rpx;
+  box-shadow: inset 0 0 0 4rpx #FFFDF5 !important;
+}
+/* 首页三个主功能原本没有内边距,高亮块贴太紧,给一点呼吸 */
+.care .care-p-item { padding: 12rpx 8rpx 10rpx; }
+
+/* ═══════════ 关怀版底部:「AI助手」按钮(左半边) ═══════════
+   与 care-speak-bar 的 compact 规则对称:左右各 12px、中间 10px 间隙。
+   ⚠️ 尺寸必须与 care-speak-bar/index.wxss 逐字对齐(左 12px / 底 4px+安全区 / 高 56px)——
+      那两个值改过几轮(26px → 10px → 4px),两个按钮不等高会非常明显。 */
+.care-ai-entry {
+  position: fixed;
+  left: 12px;
+  right: calc(50% + 5px);   /* 与胶囊的 left: calc(50% + 5px) 对称，中间留 10px 间隙 */
+  bottom: 4px;
+  bottom: calc(4px + env(safe-area-inset-bottom));
+  height: 56px;
+  /* ⚠️ 比胶囊高一层：万一几何算错，也是「AI按钮盖住胶囊」（还看得见），
+     而不是反过来被胶囊盖住（点了没反应）。 */
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 999px;
+  background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
+  box-shadow: 0 4px 14px rgba(163, 42, 41, 0.35);
+  color: #FFFDF5;
+}
+.care-ai-entry-icon { width: 26px; height: 26px; display: block; }
+.care-ai-entry-text { font-size: 20px; letter-spacing: 2px; }
+
+/* ── 入口按钮里的机器人脸 ──
+   与 care-ai-sheet 面板里那张是同一套画法(红底白脸),只是这里按钮本身是红的,
+   所以省掉外面的红圆、直接白脸 + 深红眼睛,视觉上和面板里那张是同一个东西。
+   页面自己定义这些 class 没问题:组件样式隔离挡的是"组件的样式往外漏"。 */
+.cae-robot { position: relative; width: 30px; height: 30px; flex: 0 0 auto; }
+.cae-an {
+  position: absolute; left: 13px; top: 0; width: 5px; height: 5px;
+  border-radius: 50%; background: #FFFDF5;
+}
+.cae-fa {
+  position: absolute; left: 3px; top: 6px; width: 24px; height: 19px;
+  border-radius: 6px; background: #FFFDF5;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.cae-ey { display: flex; gap: 3.5px; margin-bottom: 2px; }
+.cae-e { width: 4px; height: 7px; border-radius: 50%/40%; background: #A82A20; }
+.cae-mo { width: 7px; height: 2px; border-radius: 40%; background: #A82A20; }
