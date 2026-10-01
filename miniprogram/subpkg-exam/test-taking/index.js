@@ -3,7 +3,7 @@ const { streamNdjson } = require('../../utils/stream')
 const tts = require('../../utils/tts')
 const careModeUtil = require('../../utils/care-mode')
 // 选项字母:纯函数在 utils/option-label.js(真机上"圈里空白"就是没先转数字,见那里的注释)
-const { optionLabel } = require('../../utils/option-label')
+const { optionLabel, withLabels } = require('../../utils/option-label')
 
 // ⚠️ 相对路径纠正：计划写的是 require('../../../behaviors/voice-quiz')，多了一层「..」——
 //    本文件在 miniprogram/subpkg-exam/test-taking/，正确路径是 ../../behaviors/。
@@ -80,13 +80,14 @@ Page({
           ...q,
           question_type: q.question_type || 'single_choice',
           stem: q.stem || '',
-          options: Object.keys(optionMap).map(k => ({ key: k, text: optionMap[k] })),
-          _options: Object.keys(optionMap).map(k => ({
+          options: withLabels(Object.keys(optionMap).map(k => ({ key: k, text: optionMap[k] }))),
+          // 字母(_label)必须进数据:WXML 的 `{{getOptionLabel(optIdx)}}` 真机不显示(2026-10-01 真机截图)
+          _options: withLabels(Object.keys(optionMap).map(k => ({
             key: k,
             text: optionMap[k],
             _selected: false,
             _isCorrect: correctKeys.indexOf(k) > -1,
-          })),
+          }))),
         }
       })
       this.setData({
@@ -173,8 +174,9 @@ Page({
         ...q,
         question_type: q.question_type || q.type || 'single_choice',
         stem: q.stem || q.content || q.question || '',
-        options: (q.options || q.choices || []).map(o => ({ ...o, _selected: false })),
-        _options: (q.options || q.choices || []).map(o => ({ ...o, _selected: false })),
+        // 选项统一带 _label:WXML 里 `{{item._label}}` 是唯一字母来源(表达式那条路真机不显示)
+        options: withLabels((q.options || q.choices || []).map(o => ({ ...o, _selected: false }))),
+        _options: withLabels((q.options || q.choices || []).map(o => ({ ...o, _selected: false }))),
         score: q.score || 0
       }))
 
@@ -371,10 +373,10 @@ Page({
 
     const updated = {
       ...question,
-      _options: (question.options || []).map(opt => ({
+      _options: withLabels((question.options || []).map(opt => ({
         ...opt,
         _isCorrect: correctKeys.indexOf(String(opt.key || opt.value)) > -1,
-      })),
+      }))),
       _isCorrect: isCorrect,
       _resultText: isCorrect
         ? '回答正确'
@@ -521,12 +523,12 @@ Page({
     const ans = newAnswers[question.id]
     const updatedQuestion = {
       ...question,
-      _options: (question.options || []).map(opt => ({
+      _options: withLabels((question.options || []).map(opt => ({
         ...opt,
         _selected: isMulti
           ? (Array.isArray(ans) && ans.includes(opt.key || opt.value))
           : (ans === (opt.key || opt.value))
-      }))
+      })))
     }
     const questions = this.data.questions.map(q =>
       q.id === question.id ? updatedQuestion : q
@@ -809,7 +811,7 @@ Page({
     // 选项高亮（_selected）也要清掉：onRevealAnswer 之后 _selected 已丢，
     // 但没说「查看对错」直接说「重答」时它还留在选项上（WXML:122/134 会画成已选）
     const questions = this.data.questions.map(item => item.id === q.id
-      ? { ...item, _options: (item.options || []).map(opt => ({ ...opt, _selected: false })) }
+      ? { ...item, _options: withLabels((item.options || []).map(opt => ({ ...opt, _selected: false }))) }
       : item)
 
     this.setData({

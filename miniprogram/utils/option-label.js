@@ -12,4 +12,22 @@ function optionLabel(index) {
   return String.fromCharCode(65 + n)
 }
 
-module.exports = { optionLabel }
+/**
+ * 给选项数组的每一项算好字母,**写进数据**(`_label`)。
+ *
+ * 为什么不让 WXML 去算:真机上 `{{getOptionLabel(optIdx)}}` 这条路试了两轮(几何、包 `<text>`)都还是空圈,
+ * 所以字母一律在 JS 侧算好,WXML 退化成 `{{item._label}}` 的哑渲染。
+ *
+ * 返回**新数组**,不改入参;`null` / `undefined` / 非数组 / 空数组一律给 `[]`(页面里这些来源都可能是空的)。
+ * 字符串选项会被包成 `{ text }` —— 直接 spread 一个字符串会得到 `{0:'甲',…}`,
+ * WXML 的 `{{item.text || … || item}}` 就会渲染成 `[object Object]`。
+ */
+function withLabels(options) {
+  if (!Array.isArray(options)) return []
+  return options.map((opt, i) => {
+    const base = (opt && typeof opt === 'object') ? opt : { text: opt }
+    return Object.assign({}, base, { _label: optionLabel(i) })
+  })
+}
+
+module.exports = { optionLabel, withLabels }

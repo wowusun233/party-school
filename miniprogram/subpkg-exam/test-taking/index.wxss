@@ -401,6 +401,20 @@ nav-bar {
   color: #fff;
 }
 
+/* 字母:数据里的 item._label 渲染到这个 <text>。
+   真机上出现过的"圈里空白"有两条独立原因,所以这里 display/line-height/color 一个都不继承:
+   ① WXML 表达式不显示 → 已改成数据驱动;② <text> 在 flex 圆里量不到尺寸 → 显式 block + line-height:1。 */
+.option-label-text {
+  display: block;
+  line-height: 1;
+  font-size: 28rpx;
+  color: #6B665C;
+}
+
+.option-item.selected .option-label-text {
+  color: #fff;
+}
+
 .option-text {
   flex: 1;
   font-size: 30rpx;
@@ -429,6 +443,10 @@ nav-bar {
 
 .option-item.revealed-correct .option-label {
   background: #3F7A4F;
+  color: #fff;
+}
+
+.option-item.revealed-correct .option-label-text {
   color: #fff;
 }
 
