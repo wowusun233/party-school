@@ -22,6 +22,12 @@ const WINDOW_MS = 5000      // 固定作答窗
 const FIX_MS = 3000         // 3 秒纠错窗
 // 播完音到真正开录之间的缓冲 —— 真机上刚播完就抢音频通道会 operateRecorder:fail
 const RECORD_ARM_MS = 250
+// ⚠️ Task 16:「停止录音」的回调是异步的,upload() 必须先等它把文件交上来;
+//    但真机上录音被系统打断 / 与扬声器抢通道失败时,onDone 可能**根本不来** ——
+//    没有这个上限,界面就永远停在「正在识别…」(既不重念也不报错)。
+//    契约值放这里(和 WINDOW_MS/FIX_MS/RECORD_ARM_MS 一起),别再挂到 Behavior 导出对象上
+//    —— Behavior 顶层只许框架认得的那几个字段(definitions.test.js A 段守着)。
+const UPLOAD_WAIT_MS = 1500
 
 function st(s, over) { return Object.assign({}, s, over) }
 
@@ -154,4 +160,4 @@ function handleCommand(s, event) {
   }
 }
 
-module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS }
+module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS }

@@ -19,7 +19,7 @@
 const tts = require('../utils/tts')
 const asr = require('../utils/asr')
 const { parseAnswer } = require('../utils/voice-answer')
-const { reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS } = require('../utils/voice-quiz-core')
+const { reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS } = require('../utils/voice-quiz-core')
 
 const IDLE_TICK_MS = 20000  // waiting 20 秒提醒一次
 const SHOW_STEM_KEY = 'voiceQuizShowStem'
@@ -176,11 +176,24 @@ module.exports = Behavior({
         //    所以必须把 onDone 接住;开录前先把上一轮的路径作废,免得拿旧文件去识别(答错题)。
         this._lastFile = ''
         this._uploadPending = false
+        // Task 16:上一轮"等文件"的兜底定时器一并作废(这一轮有自己的)
+        clearTimeout(this._uploadTimer)
+        this._uploadTimer = null
         // ⚠️ Task 4c:自己收口必须自己知道"在不在录"—— abortRecording() 靠这个标志决定要不要丢
         this._recording = true
         asr.startRecord({
           onDone: (res) => {
-            this._lastFile = (res && res.tempFilePath) || ''
+            const p = (res && res.tempFilePath) || ''
+            // ⚠️ Task 16 硬要求②:录音**结束了却没交出文件**(真机被系统打断、与扬声器抢通道失败)
+            //    —— 必须**当场**走失败分支说人话并收尾。旧代码只把空路径记下来、等 upload() 那边
+            //    再置一次 pending,于是界面永远停在「正在识别…」。
+            //    只在"这一轮还在意这个文件"时报错(_recording:还没停录;_uploadPending:窗口已收、
+            //    正在等文件);已经收尾(退出语音/跳题)之后迟到的空回调不该再弹提示。
+            if (!p) {
+              if (this._recording || this._uploadPending) this.failNoAudio()
+              return
+            }
+            this._lastFile = p
             if (this._uploadPending) this.upload()   // 停止回调晚于 windowEnd 时补上这次上传
           },
           // ⚠️ 硬要求②:没有这个回调,真机录音失败就是"界面上什么都不发生"
@@ -220,7 +233,23 @@ module.exports = Behavior({
       const filePath = this._lastFile || ''
       // ⚠️ 计划缺口(已补):「停止录音」的回调是异步的,原稿在同一个 tick 里就 transcribe,
       //    真机上只会拿到空路径(第一题)或上一题的文件 —— 这里等回调把路径交上来再传。
-      if (!filePath) { this._uploadPending = true; return }
+      if (!filePath) {
+        this._uploadPending = true
+        // ⚠️ Task 16 硬要求①(用户原话「感觉也没在识别」可能有一部分就是它):5 秒窗到点走的正是
+        //    stopWindow → stopRecord(false) → 这里,而录音 onDone **还没到**。旧代码只置一个
+        //    pending 就 return,若 onDone 最终不来(被打断/抢通道失败),界面就**永远**停在
+        //    「正在识别…」,既不重念也不报错。挂一个 UPLOAD_WAIT_MS 兜底:到点还没文件就说人话收尾。
+        clearTimeout(this._uploadTimer)
+        this._uploadTimer = setTimeout(() => {
+          self._uploadTimer = null
+          if (!self._uploadPending) return          // 已经收尾/已经开始识别了,别补刀
+          self._uploadPending = false
+          self.failNoAudio()
+        }, UPLOAD_WAIT_MS)
+        return
+      }
+      clearTimeout(this._uploadTimer)
+      this._uploadTimer = null
       this._uploadPending = false
       asr.transcribe(filePath, {
         onDone(res) {
@@ -242,6 +271,18 @@ module.exports = Behavior({
       })
     },
 
+    /**
+     * 录音没交出文件(或等文件超时):给用户一句人话 + 收尾,绝不静默、绝不无限转圈。
+     * 硬要求①/② 共用这一个失败分支 —— 两条路都必须落到同一个"说没有录到声音 + dispatch(error)"。
+     */
+    failNoAudio() {
+      this.setData({ voiceHeard: '（没有录到声音）' })
+      wx.showToast({ title: '没有录到声音，再说一次', icon: 'none' })
+      // error → reduce 给 ['stopAll','exit']:停播放、丢录音、退出语音模式(回手动答题)。
+      // 注意 runActions 里 'exit' 走的是 voiceTeardown(false) —— 不会抹掉刚写下的这句提示。
+      this.dispatch({ type: 'error' })
+    },
+
     hintFor(phase) {
       return {
         reading: '读完自动开始听 5 秒',
@@ -258,6 +299,10 @@ module.exports = Behavior({
       clearTimeout(this._idle)
       clearTimeout(this._fix)
       clearTimeout(this._arm)
+      // ⚠️ Task 16 硬要求③:等文件的兜底定时器也得清 —— 否则退出语音模式后它还会到点,
+      //    在一个已经离开的页面上弹「没有录到声音」。
+      clearTimeout(this._uploadTimer)
+      this._uploadTimer = null
       this._uploadPending = false
       tts.stopAll()
       this.abortRecording()

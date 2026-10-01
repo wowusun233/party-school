@@ -9,7 +9,7 @@ global.wx = global.wx || {
 global.Behavior = global.Behavior || ((def) => def)
 
 const path = require('path')
-const { reduce, INITIAL, RECORD_ARM_MS } = require('../utils/voice-quiz-core')
+const { reduce, INITIAL, RECORD_ARM_MS, UPLOAD_WAIT_MS } = require('../utils/voice-quiz-core')
 
 let passed = 0, failed = 0
 function ok(m) { passed++; console.log('  ok   ' + m) }
@@ -679,6 +679,143 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     clearTimeout(host._arm)
     clearTimeout(host._idle)
     clearTimeout(host._fix)
+  }
+
+  console.log('W. Task 16 录音交不出文件:不许永久停在「正在识别…」')
+  {
+    // ⚠️ Task 16(用户原话「感觉也没在识别」可能有一部分就是它):5 秒窗到点走的是
+    //    stopWindow → stopRecord(false) → upload(),**录音 onDone 这时还没到**;
+    //    若 onDone 最终交回的 tempFilePath 仍是空(录音被系统打断、或与扬声器抢通道失败),
+    //    旧代码只会把 _uploadPending 再置一次 —— 没有任何超时 → 界面**永远**写着「正在识别…」,
+    //    既不重念也不报错。本段钉三条硬要求:
+    //      ① 等文件超时(UPLOAD_WAIT_MS)→ 说「没有录到声音」+ 收尾,不停在 recognizing;
+    //      ② 录音 onDone 拿到空路径 → **当场**走失败分支(不是再置一次 pending);
+    //      ③ voiceTeardown 清 `_uploadTimer`(退出后定时器不许再来报错)。
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts = []
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
+
+    // ⚠️ 假 asr 必须由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)。
+    //    先清掉前几段塞进来的替身,拿真模块当底,再只覆盖碰硬件/网络的那几个方法。
+    delete require.cache[asrPath]
+    const realAsr = require('../utils/asr')
+    let recHooks = null
+    let transcribeCalls = 0
+    const fakeAsr = Object.assign({}, realAsr, {
+      ensureRecordAuth: (h) => { if (h && h.onGranted) h.onGranted() },   // 直接放行,专心测"文件交不出来"
+      startRecord: (h) => { recHooks = h || {} },
+      stopRecord: () => {},                        // 真机这里异步回调 onStop;本段手动触发
+      transcribe: () => { transcribeCalls++ },
+      cleanupFile: () => {},
+    })
+    const extraKeys = Object.keys(fakeAsr).filter((k) => !(k in realAsr))
+    if (!extraKeys.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extraKeys.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll() {}, play() {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def = require('../behaviors/voice-quiz')
+
+    function makeHost() {
+      const host = {
+        data: { voiceMode: true, voicePhase: 'reading', voicePick: [], voiceRetryCount: 0, showStem: true },
+        setData(o) { Object.assign(this.data, o) },
+        voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit() {}, voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def.methods)) host[k] = def.methods[k].bind(host)
+      return host
+    }
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    const ARM = (typeof RECORD_ARM_MS === 'number' ? RECORD_ARM_MS : 250) + 50
+    const WAIT = (typeof UPLOAD_WAIT_MS === 'number' ? UPLOAD_WAIT_MS : 1500) + 250
+    const NO_AUDIO = '（没有录到声音）'
+    const saidNoAudio = () => toasts.some((t) => /没有录到声音|没录到声音/.test(String(t)))
+    // 「开录 → 等实缓冲 → 手动收 5 秒窗」的公共前戏(测试不等真的 5 秒)
+    async function armAndEndWindow(host) {
+      host.dispatch({ type: 'readEnd' })      // -> listening,授权放行后走 RECORD_ARM_MS 缓冲再开录
+      await sleep(ARM)
+      clearTimeout(host._win)                 // 窗口手动收,不等 5 秒
+      host.dispatch({ type: 'windowEnd' })    // stopRecord + transcribe:此时还没有文件
+    }
+
+    is(UPLOAD_WAIT_MS, 1500, 'UPLOAD_WAIT_MS = 1500(和 WINDOW_MS/FIX_MS 一起放 core,不挂 Behavior 导出)')
+
+    // ── ① 录音回调**始终不来**:5 秒窗收掉之后必须靠超时说人话,而不是永远转圈
+    {
+      const host = makeHost()
+      transcribeCalls = 0
+      toasts.length = 0
+      await armAndEndWindow(host)
+      is(host.data.voicePhase, 'recognizing', '窗口到点先进入 recognizing(等录音回调交文件)')
+      await sleep(WAIT)
+      if (host.data.voicePhase !== 'recognizing') ok('等文件超时 -> 不再停在「正在识别…」')
+      else bad('等文件超时仍停在 recognizing(界面永远转圈)')
+      is(host.data.voicePhase, 'idle', '超时后收尾回 idle(退回手动答题)')
+      is(host.data.voiceHeard, NO_AUDIO, '超时要说出来:voiceHeard = 没有录到声音')
+      if (saidNoAudio()) ok('超时给用户提示: ' + toasts.join(' / '))
+      else bad('超时一声不吭: ' + JSON.stringify(toasts))
+      is(transcribeCalls, 0, '根本没文件就不该发识别请求')
+    }
+
+    // ── ②a 录音 onDone **当场**交回空路径(5 秒窗还没到):立刻失败,不许干等
+    {
+      const host = makeHost()
+      transcribeCalls = 0
+      toasts.length = 0
+      host.dispatch({ type: 'readEnd' })
+      await sleep(ARM)
+      is(typeof (recHooks && recHooks.onDone), 'function', 'startRecord 交了 onDone(否则永远等不到文件)')
+      recHooks.onDone({ tempFilePath: '' })          // 录音结束,但没交出文件
+      await sleep(60)
+      is(host.data.voicePhase, 'idle', 'onDone 空路径 -> 当场失败收尾(不在 listening 干等)')
+      is(host.data.voiceHeard, NO_AUDIO, '空路径当场说「没有录到声音」')
+      if (saidNoAudio()) ok('空路径当场给提示: ' + toasts.join(' / '))
+      else bad('空路径一声不吭: ' + JSON.stringify(toasts))
+      is(transcribeCalls, 0, '空路径不该发识别请求')
+      clearTimeout(host._win)
+    }
+
+    // ── ②b 窗口已收、正在等文件时 onDone 交回空路径:立刻失败,不等 1.5 秒兜底
+    {
+      const host = makeHost()
+      transcribeCalls = 0
+      toasts.length = 0
+      await armAndEndWindow(host)
+      is(host.data.voicePhase, 'recognizing', '窗口收掉后进入等文件态')
+      recHooks.onDone({ tempFilePath: '' })          // 回调到了,但没文件
+      await sleep(60)                                // 远小于 UPLOAD_WAIT_MS
+      is(host.data.voicePhase, 'idle', 'onDone 空路径 -> 当场失败,不靠 1.5 秒兜底')
+      is(host.data.voiceHeard, NO_AUDIO, '这条路上也要说「没有录到声音」')
+      is(transcribeCalls, 0, '空路径不该发识别请求')
+    }
+
+    // ── ③ 收尾要清 `_uploadTimer`:退出之后 1.5 秒到了不许再来报错
+    {
+      const host = makeHost()
+      toasts.length = 0
+      await armAndEndWindow(host)
+      is(typeof host._uploadTimer, 'object', 'upload() 在等文件时挂了兜底定时器')
+      host.voiceTeardown()
+      is(host._uploadTimer, null, 'voiceTeardown 清掉 _uploadTimer(不留悬空定时器)')
+      is(host._uploadPending, false, 'voiceTeardown 同时撤销"还在等文件"')
+      toasts.length = 0
+      await sleep(WAIT)
+      if (!toasts.length) ok('退出后超时到点也不会再来报错(界面已经不在语音模式)')
+      else bad('退出后悬空定时器又报了错: ' + JSON.stringify(toasts))
+    }
   }
 
   console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
