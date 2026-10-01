@@ -113,5 +113,42 @@ eq(parseAnswer('A', FOUR).indexes, [0], '单选听到 A 照常')
 eq(parseAnswer('A和C', FOUR, 'multi_choice').indexes, [0, 2], '多选 A和C 仍然正常')
 eq(parseAnswer('ABCD', FOUR, 'multi_choice').kind, 'options', '多选听到 ABCD 仍是多个选项')
 
+console.log('J. Task 26 真机实测(2026-10-01 21:12):相似音与重复音')
+// ⚠️ 这些**不是编的**,是腾讯云在用户真机上对这些语音返回的原文:
+//    - `She.`        = 「C」的英语发音 /siː/ 被识别成单词 she
+//    - `谁谁谁谁。`  = 「C」被识别成「谁(shéi)」,而且重复了四遍
+//    - `BBB BB.` / `AAA.` = 同一个字母被拖长,识别成重复字母(引擎把句号也带回来了)
+//    规则升级为「**整串**归一化 + 重复音」:把整串里的同音词/字逐个换成字母,归一化后
+//    若只剩**同一个**字母(CCCC / BBBBB / C),就选那一个。英文词按**整词**匹配 ——
+//    否则 `see` 里的 `ee` 会被拆错。
+eq(parseAnswer('She.', FOUR).indexes, [2], '⚠️真机 She. -> C(「C」的英语发音)')
+eq(parseAnswer('She.', FOUR).kind, 'option', 'She. 是"选中",不是"没听清"')
+eq(parseAnswer('谁谁谁谁。', FOUR).indexes, [2], '⚠️真机 谁谁谁谁。-> C(谁=shéi≈C,重复四遍)')
+eq(parseAnswer('BBB BB.', FOUR).indexes, [1], '⚠️真机 BBB BB. -> B(重复同一个音)')
+eq(parseAnswer('AAA.', FOUR).indexes, [0], '⚠️真机 AAA. -> A(重复同一个音)')
+eq(parseAnswer('sea', FOUR).indexes, [2], 'sea -> C(整词)')
+eq(parseAnswer('dee', FOUR).indexes, [3], 'dee -> D(整词)')
+eq(parseAnswer('bee', FOUR).indexes, [1], 'bee -> B(整词)')
+eq(parseAnswer('谁', FOUR).indexes, [2], '单个「谁」 -> C')
+eq(parseAnswer('地地地', FOUR).indexes, [3], '地地地 -> D')
+// 边界:整串**必须**由同音词/字母构成 —— 混进别的字就一律 unknown
+eq(parseAnswer('地铁是第几项', FOUR).kind, 'unknown', '⚠️「地铁是第几项」整句不是同音词,不能因为含"地"就选 D')
+eq(parseAnswer('这个选西', FOUR).kind, 'unknown', '⚠️「这个选西」同上')
+eq(parseAnswer('see you', FOUR).kind, 'unknown', '⚠️「see you」里有个没归一化的词,不能猜 C')
+
+console.log('K. Task 26:单选听到多个**不同**字母 —— 不猜,但要能说明原因')
+// ⚠️ 真机 `A.C.`(用户说 "AC"):两个不同字母。
+//    单选**保持"没听清"**(绝不替用户选),但 parseAnswer 要带上可区分的 reason,
+//    页面才能说到底为什么(「听到多个选项,请只说一个」而不是"没听清")。
+eq(parseAnswer('A.C.', FOUR).kind, 'unknown', '⚠️ 单选 A.C. 不猜')
+eq(parseAnswer('A.C.', FOUR).reason, 'multi_letters', '⚠️ 单选多字母:带 reason=multi_letters 给页面说清楚')
+eq(parseAnswer('A和C', FOUR).kind, 'unknown', '单选 A和C 仍是"没听清"')
+eq(parseAnswer('ABCD', FOUR).reason, 'multi_letters', '单选 ABCD 也带同一个 reason')
+eq(parseAnswer('地铁是第几项', FOUR).reason, undefined, '普通听不懂**不带** reason(别混为一谈)')
+// 多选契约**不变**:
+eq(parseAnswer('A和C', FOUR, 'multi_choice').indexes, [0, 2], '多选 A和C 照旧 [0,2]')
+eq(parseAnswer('A.C.', FOUR, 'multi_choice').indexes, [0, 2], '多选 A.C. 照旧 [0,2]')
+eq(parseAnswer('谁谁谁谁。', FOUR, 'multi_choice').indexes, [2], '多选听到重复的同一个音 -> 单个选项')
+
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)

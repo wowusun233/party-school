@@ -57,12 +57,60 @@ const LETTER_HOMOPHONE = {
   地: 3, 第: 3, 弟: 3, 低: 3, 滴: 3, dee: 3,
 }
 
-/** 整句只有一个音节且是同音字/英文读音时返回字母下标(0-3);否则 -1 */
+/**
+ * ⚠️ Task 26(真机 2026-10-01 21:12 实测原文):
+ *   `She.`      —— 「C」的英语发音 /siː/ 被 16k_zh 识别成单词 she
+ *   `谁谁谁谁。` —— 「C」被识别成「谁(shéi)」,而且重复了四遍
+ *   `BBB BB.` / `AAA.` —— 同一个字母被拖长,识别成重复字母
+ * 上面两种「重复同一个音」原来都不认(旧兜底只认**单字**)。升级成「整串归一化」:
+ * 把整串里的同音词/字**逐个**换成字母(`谁谁谁谁`→`CCCC`、`She.`→`C`),
+ * 归一化后只要还剩**同一个**字母就选它。
+ *
+ * ⚠️ 边界(本文件最容易出事的地方,靠 tests/voice-answer.test.js J 段钉死):
+ *   ① **整串**必须全部由「同音词/字」「英文字母 a-d」构成 —— 只要有一个字没被归一化就不认。
+ *      `地铁是第几项` → `DD是DDD`(「是」「几」「项」都在) → 含非字母 → unknown;
+ *      `这个选西` → `这个选C` → 同样 unknown。绝不允许"句子里出现这个字就算"。
+ *   ② 英文**按整词匹配**:`see` 整词换成 C,但绝不能把词里的 `ee` 拆开去凑 A;
+ *      `she`/`see`/`sea` 一律是 C。
+ *   ③ 归一化后**只有一个**字母才认:`A.C.` → `AC` 是两个不同字母 → 单选不猜。
+ *      (重复音是"同一个字母重复",`CCCC` 去重后只剩一个 —— 这才是本次要放开的。)
+ */
+// ⚠️ 只放**任务书列明**的那些,不自作主张扩表:每多一个字就多一份"把正常说话听成选项"的风险
+//    (`币`/`逼` 已在旧表 LETTER_HOMOPHONE 里;`水` 这种读音是推测出来的,**不加**)。
+const LETTER_HOMOPHONE_EXTRA = {
+  she: 2, // 「C」的英语发音 /siː/(真机原词)
+  谁: 2,  // shéi ≈ /siː/(真机原词,而且重复了四遍)
+}
+const HOMOPHONE_TABLE = Object.assign({}, LETTER_HOMOPHONE, LETTER_HOMOPHONE_EXTRA)
+// 英文按**整词**匹配(长词优先:'see' 不能先被 'ee' 之类拆掉)
+const HOMOPHONE_WORD_RE = new RegExp(
+  '(?:' + Object.keys(HOMOPHONE_TABLE).filter((k) => /^[a-z]+$/.test(k)).sort((a, b) => b.length - a.length).join('|') + ')',
+  'g'
+)
+
+/**
+ * 整串归一化:同音字/词 → 字母,原样字母 a-d 保留,其余字符**保留**(用来打破边界)。
+ * @returns {string} 例如 `谁谁谁谁` -> `CCCC`;`She.` -> `C`;`地铁是第几项` -> `DD是DDD`
+ */
+function homophoneFold(s) {
+  const t = String(s == null ? '' : s).toLowerCase()
+  return t
+    .replace(HOMOPHONE_WORD_RE, (w) => String.fromCharCode(97 + HOMOPHONE_TABLE[w]))
+    .replace(/[\u4e00-\u9fa5]/g, (c) => (
+      Object.prototype.hasOwnProperty.call(HOMOPHONE_TABLE, c)
+        ? String.fromCharCode(97 + HOMOPHONE_TABLE[c])
+        : c
+    ))
+}
+
+/** 整串只有一个音节(或同一个音的重复)且是同音字/英文读音时返回字母下标(0-3);否则 -1 */
 function letterHomophone(text) {
-  const t = String(text == null ? '' : text)
-    .replace(/[\s。，,.!！?？、]/g, '')
-    .toLowerCase()
-  return Object.prototype.hasOwnProperty.call(LETTER_HOMOPHONE, t) ? LETTER_HOMOPHONE[t] : -1
+  const folded = homophoneFold(
+    String(text == null ? '' : text).replace(/[\s。，,.!！?？、]/g, '')
+  )
+  if (!folded || /[^a-d]/.test(folded)) return -1 // 有没归一化的字 → 整串不是同音词
+  const uniq = folded.split('').filter((c, i, a) => a.indexOf(c) === i)
+  return uniq.length === 1 ? uniq[0].charCodeAt(0) - 97 : -1 // 只剩同一个字母 → 就是它
 }
 
 /** 从一段文字里抽出选项下标:字母 a-d / 数字 1-4 / 中文一二三四 / 序数词「第二个」 */
@@ -110,7 +158,9 @@ function parseAnswer(text, options, qtype) {
   }
 
   // 2) 字母同音兜底(放指令之后:本文件的第一条规矩是"指令优先于选项")。
-  //    整句精确等于表里的某一个音节才认 —— 所以它不可能和任何指令词撞车(指令都是多字词)。
+  //    ⚠️ Task 26 起是"整串归一化 + 重复音":`谁谁谁谁` / `She.` / `BBB BB.` 都归 `BBBB`/`C`/`BBBBB`
+  //    → 去重后只剩一个字母 → 就是它。整串里混进任何别的字都不认(边界见 homophoneFold 注释),
+  //    所以它不可能和任何指令词撞车(指令都是多字词,且第 1 步已经先返回了)。
   const homophone = letterHomophone(s)
   if (homophone >= 0) return { kind: 'option', indexes: [homophone], command: null }
 
@@ -136,7 +186,12 @@ function parseAnswer(text, options, qtype) {
     //    单选题只认"恰好一个选项":多个字母一律 unknown,让状态机按"没听清"重念题目。
     //    多选题**不受影响**(组合答案本来就该是多个)。
     if (multi) return { kind: 'options', indexes: idx, command: null }
-    return { kind: 'unknown', indexes: [], command: null }
+    // ⚠️ Task 26(真机 21:13,用户问「还有单选题我说 AC 不会选择」):此时**不能**只回一句笼统的
+    //    "没听清" —— 用户明明说了两个字母,页面却说没听到,用户会一直重复说同一句。
+    //    带 `reason:'multi_letters'` 让页面能说清「听到多个选项,请只说一个」。
+    //    ⚠️ 页面接入(voiceHint)在 behaviors/voice-quiz.js,不在本任务允许改的文件里 ——
+    //    这里只保证**信息够用**(契约:`kind:'unknown'` + `reason:'multi_letters'` + `indexes:[]`)。
+    return { kind: 'unknown', indexes: [], command: null, reason: 'multi_letters' }
   }
 
   return { kind: 'unknown', indexes: [], command: null }
