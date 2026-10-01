@@ -176,7 +176,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [] },
       setData(o) { Object.assign(this.data, o) },
       voiceQuestionText: () => '题干',
-      voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
+      // Task 15:四个选项(C 要真的存在,才验得出「说 C 被听成『西』」这条真机路径)
+      voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+        { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
       voiceCommit(indexes) { calls.push('commit:' + indexes.join(',')) },
       voiceGoto(d) { calls.push('goto:' + d) },
       voiceReveal() { calls.push('reveal') },
@@ -210,6 +212,30 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
     if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
     else bad('识别后没停录音')
+
+    // ⚠️ Task 15(真机反馈「我说了c，结果它没有帮我选择，还重新读题」)两条:
+    //    ① 识别原文原来在 onDone 里被**直接丢弃** —— 用户看不到"它听成了什么",也无法远程判断
+    //       是"没识别"还是"听错了";② 中文引擎把字母转成同音汉字("C" → 西)时,要兜底成 C,
+    //       而不是归 unknown 让状态机按"没听清"把题目重念一遍。
+    calls.length = 0
+    hooks.onDone && hooks.onDone({ text: '西', filePath: '' })
+    is(host.data.voiceHeard, '西', '识别原文进了 voiceHeard(用户能看到"它听成了什么")')
+    if (calls.indexOf('commit:2') >= 0) ok('说 C 被听成「西」-> 兜底成 C 并落答案(不再重念题)')
+    else bad('「西」没兜底成 C: ' + JSON.stringify(calls))
+
+    // 没听清(解析不出来)时原文同样要留着 —— 用户才知道刚才为什么又念了一遍
+    hooks.onDone && hooks.onDone({ text: '西区', filePath: '' })
+    is(host.data.voiceHeard, '西区', '解析不出来时 voiceHeard 也保留原文')
+
+    // 识别服务失败:不能留着上一次的原文(用户会以为那就是这一次听到的)
+    hooks.onFail && hooks.onFail()
+    if (host.data.voiceHeard && host.data.voiceHeard !== '西区' && /失败/.test(host.data.voiceHeard)) {
+      ok('识别失败 -> voiceHeard 变成失败提示,不是上一次的原文')
+    } else bad('识别失败后 voiceHeard 不对: ' + JSON.stringify(host.data.voiceHeard))
+
+    // 退出语音模式要清干净(下次进来/下一题不能显示上一轮的「听到：X」)
+    host.voiceTeardown()
+    is(host.data.voiceHeard, '', 'voiceTeardown 清空 voiceHeard')
 
     // ⚠️ Task 4c:假 asr 必须由真实模块派生:否则"假实现比真实现宽"会掩盖 asr.abortRecording 这类 bug
     global.wx.getRecorderManager = () => ({

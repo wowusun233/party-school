@@ -339,6 +339,8 @@ Page({
       voiceHint: '读完自动开始听 5 秒',
       voicePick: [],
       voiceRetryCount: 0,
+      // Task 15:新一轮语音复习从"什么都没听到"起(上一轮的「听到：X」不能留着)
+      voiceHeard: '',
       // Task 11:每次开始/续播都从"没在念卡片正文"起 —— 免得上一轮留下的 true 让
       // 「去读原文 / 下一项」胶囊挂在微测验上(reviewReadCard 进入时才置 true)。
       voiceCardReading: false
@@ -481,7 +483,7 @@ Page({
     const next = this.data.reviewIndex + 1
     if (next >= (this.data.reviewScript || []).length) { this.finishReviewVoice(); return }
     if (this.data.quiz) this.onCloseQuiz()   // 复用既有收层逻辑(已交卷会顺手刷新队列)
-    this.setData({ reviewIndex: next, voicePick: [], voiceRetryCount: 0 })
+    this.setData({ reviewIndex: next, voicePick: [], voiceRetryCount: 0, voiceHeard: '' })
     this.reviewPlayCurrent()
   },
 

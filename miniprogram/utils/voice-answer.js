@@ -35,6 +35,31 @@ function normalize(text) {
     .toLowerCase()
 }
 
+/**
+ * ⚠️ Task 15(真机反馈「我说了c，结果它没有帮我选择，还重新读题」):中文引擎(16k_zh)听中国人说
+ * 英文字母,常转成**同音汉字**("C" -> 西/细/喜),parseAnswer 认不出 → 归 unknown →
+ * 状态机按"没听清"把题目重念一遍(用户看到的就是"没帮我选、还重新读题")。
+ *
+ * 兜底**只认"整句就是一个音节"**(整串与下面这张表精确相等):
+ *   绝不能放宽成"句子里出现这个字就算" —— 选项文案里到处是「地」「第」「西」
+ *   (例如「实事求是」的选项、「第一个」的序数词),按"含字"兜底会把正常说话误判成选项。
+ *   反例见 tests/voice-answer.test.js:「西区」「选西」必须仍是 unknown。
+ */
+const LETTER_HOMOPHONE = {
+  诶: 0, 欸: 0, 哎: 0, 埃: 0, ay: 0, eh: 0,
+  必: 1, 比: 1, 币: 1, 毕: 1, 逼: 1, bee: 1, be: 1,
+  西: 2, 细: 2, 喜: 2, 希: 2, 溪: 2, see: 2, sea: 2,
+  地: 3, 第: 3, 弟: 3, 低: 3, 滴: 3, dee: 3,
+}
+
+/** 整句只有一个音节且是同音字/英文读音时返回字母下标(0-3);否则 -1 */
+function letterHomophone(text) {
+  const t = String(text == null ? '' : text)
+    .replace(/[\s。，,.!！?？、]/g, '')
+    .toLowerCase()
+  return Object.prototype.hasOwnProperty.call(LETTER_HOMOPHONE, t) ? LETTER_HOMOPHONE[t] : -1
+}
+
 /** 从一段文字里抽出选项下标:字母 a-d / 数字 1-4 / 中文一二三四 / 序数词「第二个」 */
 function pickIndexes(s) {
   const out = []
@@ -77,7 +102,12 @@ function parseAnswer(text, options) {
     }
   }
 
-  // 2) 「去掉 C / 取消第二个」
+  // 2) 字母同音兜底(放指令之后:本文件的第一条规矩是"指令优先于选项")。
+  //    整句精确等于表里的某一个音节才认 —— 所以它不可能和任何指令词撞车(指令都是多字词)。
+  const homophone = letterHomophone(s)
+  if (homophone >= 0) return { kind: 'option', indexes: [homophone], command: null }
+
+  // 3) 「去掉 C / 取消第二个」
   const removeRe = /(去掉|取消|不要|删掉)(.+)/
   const rm = s.match(removeRe)
   if (rm) {
@@ -85,11 +115,11 @@ function parseAnswer(text, options) {
     if (idx.length) return { kind: 'remove', indexes: idx, command: null }
   }
 
-  // 3) 判断题
+  // 4) 判断题
   const tf = pickTrueFalse(s, options)
   if (tf) return { kind: 'option', indexes: tf, command: null }
 
-  // 4) 选项(多选就是多个)
+  // 5) 选项(多选就是多个)
   const idx = pickIndexes(s)
   if (idx.length === 1) return { kind: 'option', indexes: idx, command: null }
   if (idx.length > 1) return { kind: 'options', indexes: idx, command: null }

@@ -183,7 +183,9 @@
     </view>
     <view class="voice-text">
       <text class="vt-main">{{voiceMode ? voiceMainText : '语音模式 · 免手听题答题'}}</text>
-      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHint}}</text>
+      <!-- Task 15:副文案优先显示**识别原文** —— 用户要能看见"它听成了什么",
+           否则分不清是"没识别"还是"听错了"(真机反馈「我说了c，结果它没有帮我选择」) -->
+      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
     </view>
     <block wx:if="{{!voiceMode}}">
       <switch class="voice-switch" checked="{{false}}" bindchange="onToggleVoice" color="#D94234" />

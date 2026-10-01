@@ -761,6 +761,11 @@ Page({
   },
 
   voiceGoto(delta) {
+    // ⚠️ Task 15:「听到：X」只属于**当前这一题**。翻页时不清掉,下一题读题期间还挂着
+    //    上一题的原文(界面会同时说「正在读题…」和「听到：西」,自相矛盾)。
+    //    故意**不**在 behavior 的 play 分支清:同一题"没听清自动重念"时,那句
+    //    「听到：西区」正是用户最需要看见的东西(解释它为什么又念了一遍)。
+    this.setData({ voiceHeard: '' })
     if (delta > 0) this.onNextQuestion()
     else this.onPrevQuestion()
   },

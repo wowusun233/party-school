@@ -30,6 +30,10 @@ module.exports = Behavior({
     voicePhase: 'idle',
     voicePick: [],
     voiceHint: '',
+    // ⚠️ Task 15:本次识别到的**原文**(用户要能看见"它听成了什么")。
+    //    以前 res.text 在 upload() 里被直接丢掉 —— 用户分不清是"没识别"还是"听错了",
+    //    也没法远程判断。页面把它显示在语音行副文案「听到：X」上。
+    voiceHeard: '',
     showStem: true,
     voiceBusy: false,
   },
@@ -51,7 +55,8 @@ module.exports = Behavior({
     onToggleVoice() {
       if (this.data.voiceMode) { this.voiceTeardown(); return }
       wx.setKeepScreenOn({ keepScreenOn: true })
-      this.setData({ voiceMode: true, voicePick: [] })
+      // Task 15:每次开启都从"什么都没听到"起,别把上一轮的「听到：X」带进来
+      this.setData({ voiceMode: true, voicePick: [], voiceHeard: '' })
       // ⚠️ 计划缺口(已补):开语音模式必须让状态机自己走 'start' —— reduce('start') 给的正是
       //    ['stopAll','play'],但顺手把 phase 顶到了 reading。原稿直接 runActions(..., true)
       //    跳过了 phase,读题播完的 readEnd 会落在 idle 上 → 永远开不了录音(计划 K 段第 2 条就查这个)。
@@ -220,11 +225,18 @@ module.exports = Behavior({
       asr.transcribe(filePath, {
         onDone(res) {
           asr.cleanupFile(filePath)
-          const parsed = parseAnswer(res.text, self.voiceOptions ? self.voiceOptions() : [])
+          const text = (res && res.text) || ''
+          const parsed = parseAnswer(text, self.voiceOptions ? self.voiceOptions() : [])
+          // ⚠️ Task 15(真机反馈「我说了c，结果它没有帮我选择，还重新读题」):识别原文原来在这里
+          //    被**直接丢掉**,只派发解析结果 —— 用户看不到"它听成了什么",也就无从判断
+          //    是"没识别"还是"听错了"。成功的、以及没听清(解析不出)的两种情况下都要留着原文。
+          self.setData({ voiceHeard: text })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
         },
         onFail() {
           asr.cleanupFile(filePath)
+          // ⚠️ 失败时不能留着上一次的原文(用户会以为那就是这一次听到的):给一句明确的失败提示
+          self.setData({ voiceHeard: '（识别失败）' })
           self.dispatch({ type: 'error' })
         },
       })
@@ -251,7 +263,11 @@ module.exports = Behavior({
       this.abortRecording()
       wx.setKeepScreenOn({ keepScreenOn: false })
       if (alsoSetData !== false) {
-        this.setData({ voiceMode: false, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0 })
+        // ⚠️ Task 15:「听到：X」属于**这一次作答**,真正退出语音模式时必须清干净
+        //    (下次进来不能显示上一轮的原文)。注意只在 alsoSetData 时清:
+        //    状态机自己 'exit' 走的是 voiceTeardown(false),那条路上刚写下的
+        //    「（识别失败）」不能被抹掉,否则用户什么提示都看不到。
+        this.setData({ voiceMode: false, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0, voiceHeard: '' })
       }
     },
 

@@ -80,5 +80,20 @@ eq(parseAnswer('交卷', SINGLE), { kind: 'command', indexes: [], command: 'subm
 eq(parseAnswer('交卷了', SINGLE), { kind: 'command', indexes: [], command: 'submit' }, '交卷了 -> submit')
 eq(parseAnswer('提交答案', SINGLE), { kind: 'command', indexes: [], command: 'submit' }, '提交答案 -> submit')
 
+console.log('H3. 字母同音兜底(中文引擎把 C 听成"西")')
+// ⚠️ Task 15 真机反馈「我说了c，结果它没有帮我选择，还重新读题」:16k_zh 引擎听中国人说英文字母,
+//    常转成同音汉字("C" -> 西/细/喜),parseAnswer 认不出 → 归 unknown → 状态机按"没听清"重念题目。
+//    兜底**只认"整句就是一个音节"** —— 绝不能放宽成"句子里出现这个字就算":
+//    选项文案里到处是「地」「第」「西」,放宽会把正常说话误判成选项。
+const FOUR = [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }, { key: 'C', text: '丙' }, { key: 'D', text: '丁' }]
+eq(parseAnswer('西', FOUR).indexes, [2], '"西" -> C')
+eq(parseAnswer('细', FOUR).indexes, [2], '"细" -> C')
+eq(parseAnswer('必', FOUR).indexes, [1], '"必" -> B')
+eq(parseAnswer('第', FOUR).indexes, [3], '"第" -> D')
+eq(parseAnswer('诶', FOUR).indexes, [0], '"诶" -> A')
+eq(parseAnswer('see', FOUR).indexes, [2], '"see" -> C(英文读音)')
+eq(parseAnswer('西区', FOUR).kind, 'unknown', '⚠️ 只有整句就一个字才兜底,"西区"这种不能瞎猜')
+eq(parseAnswer('选西', FOUR).kind, 'unknown', '「选西」不是单个音节,同样不兜底')
+
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)

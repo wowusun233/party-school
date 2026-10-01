@@ -13,6 +13,10 @@ nav-bar {
 }
 
 /* Top Bar */
+/* ⚠️ Task 15(真机反馈「没居中」):下面的 .timer 用绝对定位取屏幕正中。
+   这里**不能**再写 position: relative —— 本规则已经是 sticky,它同样是"定位祖先"
+   (绝对定位子元素以它为参照),而同一规则里再写 relative 会把 sticky 覆盖掉。
+   左右两块(progress-info / nav-toggle)布局照旧,不受影响。 */
 .top-bar {
   display: flex;
   align-items: center;
@@ -41,12 +45,18 @@ nav-bar {
   color: #9A948A;
 }
 
+/* 计时器真居中:space-between 下三块宽度不等,中间那块根本不在屏幕正中
+   (真机截图像素:屏幕中心 270,计时器中心 ≈238,偏左 32px)。
+   绝对定位 + translateX(-50%) 后与左右两块的宽度彻底无关。 */
 .timer {
   display: flex;
   align-items: center;
   background: #F6F1DE;
   padding: 8rpx 16rpx;
   border-radius: 20rpx;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .timer.timer-warning {
