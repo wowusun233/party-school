@@ -10,8 +10,12 @@
       <text class="timer-icon">⏱</text>
       <text class="timer-text">{{timerText}}</text>
     </view>
-    <view class="nav-toggle" bindtap="toggleNavigator">
-      <text>答题卡 {{answeredCount}}/{{questionCount}}</text>
+    <!-- ⚠️ 外面这层只负责"占位"(与左块等宽,让中间计时器居中),
+         粉色胶囊样式留在里面的 .nav-toggle 上 —— 否则 flex:1 会把粉色底一起撑满(改坏过) -->
+    <view class="nav-side">
+      <view class="nav-toggle" bindtap="toggleNavigator">
+        <text>答题卡 {{answeredCount}}/{{questionCount}}</text>
+      </view>
     </view>
   </view>
 

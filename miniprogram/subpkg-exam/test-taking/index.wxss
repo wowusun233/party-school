@@ -78,6 +78,16 @@ nav-bar {
   color: #9A6111;
 }
 
+/* 右侧"占位层":与左块等宽(flex:1 1 0)把中间计时器顶到正中;
+   ⚠️ 它自己**不能有任何外观**(无背景无内边距),粉色胶囊留在里面的 .nav-toggle 上。
+   踩过的坑:直接把 flex:1 加在 .nav-toggle 上,粉色底被一起撑满,变成了半屏宽的粉条。 */
+.nav-side {
+  flex: 1 1 0;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
 .nav-toggle {
   font-size: 24rpx;
   color: #D94234;
@@ -86,9 +96,7 @@ nav-bar {
   border-radius: 24rpx;
   font-weight: 500;
   white-space: nowrap;
-  flex: 1 1 0;          /* 右块等宽(与左块同基准)→ 中间计时器必然居中 */
-  text-align: right;
-  margin-left: auto;
+  flex: 0 0 auto;
 }
 
 /* Navigator Overlay */
