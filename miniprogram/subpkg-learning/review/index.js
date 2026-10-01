@@ -2,7 +2,7 @@ const api = require('../../services/api')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
-const { buildQueueScript, summarize } = require('../../utils/voice-review')
+const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../../utils/voice-review')
 
 const GROUP_LABEL = { overdue: '已逾期', today: '今天到期', upcoming: '未来 3 天' }
 const GROUP_ORDER = ['overdue', 'today', 'upcoming']
@@ -347,7 +347,7 @@ Page({
     this.syncReviewRow()
   },
 
-  /** 读当前项：卡片 = 标题 + 摘要；微测验 = 题干 + 选项(读完进 5 秒录音窗) */
+  /** 读当前项：卡片 = 取正文分块朗读(见 reviewReadCard)；微测验 = 题干 + 选项(读完进 5 秒录音窗) */
   reviewPlayCurrent() {
     if (!this.data.reviewVoiceMode) return
     const item = this.reviewItem()
@@ -366,14 +366,65 @@ Page({
   },
 
   playReviewItem(item) {
-    const text = item.type === 'quiz' ? this.quizReadText(item) : (item.text || item.title || '')
-    tts.play(text, {
+    // 卡片:先取正文再念(Task 10);微测验:题干 + 选项,读完开 5 秒录音窗
+    if (item.type === 'card') { this.reviewReadCard(item); return }
+    tts.play(this.quizReadText(item), {
       onEnd: () => {
         if (!this.data.reviewVoiceMode) return
-        if (item.type === 'card') this.reviewMoveOn()   // 卡片：念完就下一项，不开录音窗
-        else this.dispatch({ type: 'readEnd' })         // 微测验：开 5 秒录音窗
+        this.dispatch({ type: 'readEnd' })   // 微测验：开 5 秒录音窗
       },
       onError: () => this.dispatch({ type: 'error' })
+    })
+  },
+
+  /**
+   * 卡片项：取**正文**再读，不是念标题。
+   * ⚠️ Task 10(真机反馈「你要点卡片就读个标题是什么意思，要么不读，要么可以读文章」):
+   *    原来卡片念的是 `item.text`(= buildQueueScript 的 title + summary)，而真机卡片大多没有
+   *    summary(见 index.wxml 的 `wx.if="{{it.summary}}"`)，于是语音只念了一句标题 —— 等于没念。
+   * 三条硬要求：
+   *   ① 先播开场白点题(cardIntroText)，再按 500 字分块念正文
+   *      —— 取正文的路径与 content-detail/index.js:86-99,200-207 完全一致
+   *      (`api.getContentDetail(id)` → `body_text` → `splitForTTS(text, 500)` → `playChunks`);
+   *   ② 取不到正文(没 source_id / 接口失败 / 正文为空)就播「这一项没有正文，跳过。」然后下一项,
+   *      **绝不回退成念标题**;
+   *   ③ `playChunks` 的 onEnd / onError 都要接:语音服务挂了也必须能继续下一项,不能卡死在卡片上。
+   */
+  async reviewReadCard(item) {
+    // 取正文要走网络:期间用户可能已经说「下一项」/退出 —— 迟到的结果必须作废,
+    // 否则会把上一项的正文插播到当前项上(同 Task 6「翻页后念的是翻页前那一题」的坑)。
+    this._cardSeq = (this._cardSeq || 0) + 1
+    const seq = this._cardSeq
+    this.setData({ voiceHint: '正在取正文…' })
+    this.syncReviewRow()
+    let text = ''
+    try {
+      if (!item.source_id) throw new Error('no source')
+      const res = await api.getContentDetail(item.source_id)
+      // 与 content-detail 页同一口径(那边也是 `res.data || res`)
+      text = pickBodyText((res && res.data) || res)
+    } catch (e) {
+      text = ''
+    }
+    if (!this.data.reviewVoiceMode || seq !== this._cardSeq || this.reviewItem() !== item) return
+    if (!text) {
+      this.setData({ voiceHint: '这一项没有正文，跳过' })
+      this.syncReviewRow()
+      tts.play('这一项没有正文，跳过。', {
+        onEnd: () => this.reviewGoNext(),
+        onError: () => this.reviewGoNext()
+      })
+      return
+    }
+    tts.stopAll()
+    tts.play(cardIntroText(item.title), {
+      onEnd: () => {
+        tts.playChunks(tts.splitForTTS(text, 500), {
+          onEnd: () => this.reviewGoNext(),
+          onError: () => this.reviewGoNext()
+        })
+      },
+      onError: () => this.reviewGoNext()
     })
   },
 
@@ -567,6 +618,10 @@ Page({
     })
     rest.forEach((a) => this.runOneAction(a))
     if (wantNext) {
+      // ⚠️ Task 10:说「下一项」必须**立刻**掐掉正在念的正文。
+      //    reducer 给的 `['next','play']` 里没有 stopAll(只有 quit/source 有),而卡片正文是
+      //    几分钟的长音频、且要 await 取回正文才播下一项 —— 不在这里停,旧声音会一直念下去。
+      tts.stopAll()
       this._suppressPlay = true   // 'next' 自己负责接着念，别让随后的 'play' 再念一遍
       this.reviewGoNext()
     }
@@ -583,8 +638,10 @@ Page({
     else if (a === 'commit') this.voiceCommit(this.data.voicePick)
     else if (a === 'askRepeat') tts.play('没听清，再说一遍', {})
     else if (a === 'remind') tts.play('说「下一题」可以跳过', {})
-    else if (a === 'openSource') this.voiceOpenSource()
-    else if (a === 'exit') this.voiceExit()
+    // ⚠️ Task 10:跳原文 / 退出之前先掐掉正文朗读 —— 卡片正文是长音频,
+    //    不能让它在收尾流程走完(或页面跳走)之前还响着。'next' 的停播在 runActions 里(见上)。
+    else if (a === 'openSource') { tts.stopAll(); this.voiceOpenSource() }
+    else if (a === 'exit') { tts.stopAll(); this.voiceExit() }
     else if (a === 'reveal' && this.voiceReveal) this.voiceReveal()
     else if (a === 'retry' && this.voiceRetry) this.voiceRetry()
     // 'prev'：复习队列只向前，忽略

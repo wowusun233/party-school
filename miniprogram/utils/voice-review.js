@@ -60,4 +60,29 @@ function summarize(r) {
     (s.mastered || 0) + ' 项已掌握移出队列'
 }
 
-module.exports = { buildQueueScript, summarize }
+/**
+ * 卡片的开场白:先点题,再说明可以跳过。
+ * ⚠️ Task 10(真机反馈「你要点卡片就读个标题是什么意思,要么不读,要么可以读文章」):
+ *    原来卡片的朗读稿是 `title + summary`,而真机上多数卡片**没有 summary**
+ *    (review/index.wxml 的 `wx.if="{{it.summary}}"`),于是语音只念了一句标题 —— 等于没念。
+ *    所以卡片改成「开场白(本函数) → 正文(pickBodyText + 分块朗读)」,
+ *    标题只在开场白里点一下题,不再是朗读的全部。
+ */
+function cardIntroText(title) {
+  return '要点卡片：' + (title || '') + '。下面读正文，说「下一项」可以跳过。'
+}
+
+/**
+ * 从 content 详情里取可朗读的正文(与 subpkg-learning/content-detail/index.js:91 同一口径:
+ * `body_text || body || content`)。
+ * ⚠️ 这里**故意不 require utils/tts.js** 去复用它的 stripHtml:tts.js 依赖 services/api 与
+ *    wx.*,一引进来本文件就不再是"零依赖纯函数",voice-review.test.js 也就跑不起来了。
+ *    所以只留去标签/去实体/trim 这份最小等价实现。
+ * 返回 '' 时调用方**必须跳过这一项**,绝不回退成"念标题"。
+ */
+function pickBodyText(content) {
+  const raw = (content && (content.body_text || content.body || content.content)) || ''
+  return String(raw).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+}
+
+module.exports = { buildQueueScript, summarize, cardIntroText, pickBodyText }

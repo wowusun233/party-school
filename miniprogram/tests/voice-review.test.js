@@ -7,7 +7,7 @@
  *   behaviors/voice-quiz.js     —— 状态机 + 5 秒录音窗(voice-quiz.test.js 盯)
  *   subpkg-learning/review/*    —— 队列驱动 / 跳文章 / 暂停续播(页面级,无单测)
  */
-const { buildQueueScript, summarize } = require('../utils/voice-review')
+const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../utils/voice-review')
 let passed = 0, failed = 0
 const ok = (m) => { passed++; console.log('  ok   ' + m) }
 const bad = (m) => { failed++; console.log('  FAIL ' + m) }
@@ -31,6 +31,17 @@ console.log('A2. 卡片要带上 source_id(「去读原文」靠它跳文章)')
 const withSrc = buildQueueScript([{ key: 'due', items: [{ id: 9, action: 'card', source_id: 42, title: '中华人民共和国宪法修正案' }] }])
 eq(withSrc[0].source_id, 42, 'source_id 透传')
 eq(withSrc[0].text, '中华人民共和国宪法修正案', '没有摘要时朗读稿只有标题(不能出现多余的句号)')
+
+console.log('C. 卡片:念标题没用,要能取到正文')
+eq(cardIntroText('中华人民共和国宪法修正案'), '要点卡片：中华人民共和国宪法修正案。下面读正文，说「下一项」可以跳过。', '开场白点题')
+eq(pickBodyText({ body_text: '<p>第一条　中华人民共和国是工人阶级领导的、以工农联盟为基础的人民民主专政的社会主义国家。</p>' }),
+  '第一条　中华人民共和国是工人阶级领导的、以工农联盟为基础的人民民主专政的社会主义国家。', '取 body_text 并去标签')
+eq(pickBodyText({ body: '正文在 body 字段' }), '正文在 body 字段', '退回 body 字段')
+eq(pickBodyText({}), '', '没有正文时返回空串(调用方据此跳过,而不是念标题)')
+eq(pickBodyText({ content: '<div>正文在 content 字段</div>' }), '正文在 content 字段', '退回 content 字段(与 content-detail 同一口径)')
+eq(pickBodyText({ body_text: '甲&nbsp;乙' }), '甲 乙', '&nbsp; 变普通空格')
+eq(pickBodyText(null), '', 'content 为空也不炸')
+eq(cardIntroText(''), '要点卡片：。下面读正文，说「下一项」可以跳过。', '没有标题也不炸(不产生 undefined)')
 
 console.log('B. 完成总结')
 eq(summarize({ total: 6, right: 4, wrong: 2, mastered: 1 }),
