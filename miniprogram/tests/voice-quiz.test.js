@@ -138,17 +138,18 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
   const calls = []
   let hooks = {}
-  const fakeAsr = {
+  // ⚠️ Task 4c:假 asr 必须**以真实模块为底**,只覆盖碰硬件/网络的方法(其余保持真实行为,
+  //    接口天然一致)。原稿自己多写了一个 abortRecording —— 假实现比真实现宽,把
+  //    「asr.js 根本没导出这个方法」的真 bug 盖住了(真机一开语音模式就 TypeError)。
+  const realAsrBase = require('../utils/asr')
+  const fakeAsr = Object.assign({}, realAsrBase, {
     // ⚠️ 计划 K 段补丁:startRecord(hooks) 必须把录音回调接住 ——
     //    本次录音的文件路径只能从 onStop 的 tempFilePath 拿(见 utils/asr.js:117)
     startRecord: (h) => { calls.push('record'); hooks = h || {} },
-    stopRecord: (d) => calls.push('stopRecord:' + !!d),
-    abortRecording: () => calls.push('abort'),
-    isRecording: () => false,
-    cleanupFile: () => calls.push('cleanup'),
-    clampText: (t) => t,
+    stopRecord: (d) => { calls.push('stopRecord:' + !!d) },
     transcribe: (p, o) => { calls.push('transcribe'); hooks = o },
-  }
+    cleanupFile: () => calls.push('cleanup'),
+  })
   const fakeTts = {
     stopAll: () => calls.push('stopAll'),
     play: (text, o) => { calls.push('play'); hooks = o || {} },
@@ -192,6 +193,27 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
   if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
   else bad('识别后没停录音')
+
+  // ⚠️ Task 4c:假 asr 必须由真实模块派生:否则"假实现比真实现宽"会掩盖 asr.abortRecording 这类 bug
+  global.wx.getRecorderManager = () => ({
+    start() {}, stop() {}, onStart() {}, onStop() {}, onError() {}, onFrameRecorded() {},
+  })
+  const realAsr = require('../utils/asr')
+  const fakeKeys = Object.keys(fakeAsr)
+  const extra = fakeKeys.filter((k) => !(k in realAsr))
+  if (!extra.length) ok('假 asr 没有真 asr 不存在的方法')
+  else bad('假 asr 多出真 asr 没有的方法: ' + extra.join(','))
+  // ⚠️ 上面这行 require 命中的其实是塞进 require.cache 的假模块(所以恒真);
+  //    真正钉住"假实现不比真实现宽"的是派生时留下的真模块引用 realAsrBase。
+  const extraVsReal = fakeKeys.filter((k) => !(k in realAsrBase))
+  if (!extraVsReal.length) ok('假 asr 相对真模块没多出方法(派生式保证真实现是下限)')
+  else bad('假 asr 相对真模块多出方法: ' + extraVsReal.join(','))
+
+  // 开语音模式不许抛错(真机上这一步会真的调录音器收口)
+  let threw = null
+  try { host.onToggleVoice() } catch (e) { threw = e }
+  if (!threw) ok('开启语音模式不抛错(不依赖不存在的 asr 方法)')
+  else bad('开启语音模式抛错: ' + (threw && threw.message))
 }
 
 console.log('N. waiting 20 秒:只播提醒,不重念题目')

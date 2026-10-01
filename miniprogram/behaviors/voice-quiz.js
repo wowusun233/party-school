@@ -101,10 +101,10 @@ module.exports = Behavior({
     runActions(actions, first) {
       const texts = this.voiceTexts ? this.voiceTexts() : {}
       for (const a of actions) {
-        if (a === 'stopAll') { tts.stopAll(); asr.abortRecording() }
+        if (a === 'stopAll') { tts.stopAll(); this.abortRecording() }
         else if (a === 'play') {
           // ⚠️ 播放前必须丢录音:麦克风和扬声器互抢
-          asr.abortRecording()
+          this.abortRecording()
           tts.play(first && texts.question ? texts.question : (texts.question || ''), {
             onEnd: () => this.dispatch({ type: 'readEnd' }),
             onError: () => this.dispatch({ type: 'error' }),
@@ -128,7 +128,7 @@ module.exports = Behavior({
 
     // 固定 5 秒作答窗(微信录音没有静音检测,只能定时停)
     startWindow() {
-      asr.abortRecording()
+      this.abortRecording()
       tts.stopAll()
       this.setData({ voiceBusy: false })
       // ⚠️ 计划缺口(已补):upload() 读的 this._lastFile 在原稿里没人赋值 —— 本次录音的文件
@@ -136,6 +136,8 @@ module.exports = Behavior({
       //    所以必须把 onDone 接住;开录前先把上一轮的路径作废,免得拿旧文件去识别(答错题)。
       this._lastFile = ''
       this._uploadPending = false
+      // ⚠️ Task 4c:自己收口必须自己知道"在不在录"—— abortRecording() 靠这个标志决定要不要丢
+      this._recording = true
       asr.startRecord({
         onDone: (res) => {
           this._lastFile = (res && res.tempFilePath) || ''
@@ -148,7 +150,20 @@ module.exports = Behavior({
 
     stopWindow() {
       clearTimeout(this._win)
+      this._recording = false
       asr.stopRecord(false)   // false = 保留结果去识别
+    },
+
+    /**
+     * 丢弃当前录音(播放前、开录前、切页、关模式都要)。
+     * ⚠️ Task 4c:utils/asr.js **没有** abortRecording 这个语义别名(它只有 stopRecord(discard)),
+     *    直接 asr.abortRecording() 在真机上是 TypeError(一开语音模式就崩)。
+     *    与既有惯例一致(behaviors/voice-input.js:68),由 behavior 自己守卫"在不在录"。
+     */
+    abortRecording() {
+      if (!this._recording) return
+      this._recording = false
+      asr.stopRecord(true)
     },
 
     upload() {
@@ -188,7 +203,7 @@ module.exports = Behavior({
       clearTimeout(this._fix)
       this._uploadPending = false
       tts.stopAll()
-      asr.abortRecording()
+      this.abortRecording()
       wx.setKeepScreenOn({ keepScreenOn: false })
       if (alsoSetData !== false) {
         this.setData({ voiceMode: false, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0 })
