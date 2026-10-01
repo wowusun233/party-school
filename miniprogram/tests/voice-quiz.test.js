@@ -9,7 +9,8 @@ global.wx = global.wx || {
 global.Behavior = global.Behavior || ((def) => def)
 
 const path = require('path')
-const { reduce, INITIAL, RECORD_ARM_MS, UPLOAD_WAIT_MS } = require('../utils/voice-quiz-core')
+const { reduce, INITIAL, RECORD_ARM_MS, UPLOAD_WAIT_MS,
+  PRESS_ARM_MS, MIN_RECORD_MS } = require('../utils/voice-quiz-core')
 
 let passed = 0, failed = 0
 function ok(m) { passed++; console.log('  ok   ' + m) }
@@ -934,15 +935,19 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       auth && auth.onGranted()                           // 授权通过
       // ⚠️ Task 19 改了这里的契约:以前是"授权通过立刻开录"(注释写着"不走 RECORD_ARM_MS 缓冲"),
       //    但真机上 TTS 刚停、音频通道没释放就抢 → operateRecorder:fail(用户看到「录音失败」)。
-      //    现在按住这条路**也要**留 RECORD_ARM_MS 缓冲(见 Y 段),所以"立刻开录"不再成立。
-      is(started, 0, '⚠️ 授权通过后也不当场开录(Task 19:先等 RECORD_ARM_MS 让出音频通道)')
-      await new Promise((r) => setTimeout(r, RECORD_ARM_MS + 60))   // 等实缓冲
-      is(started, 1, '缓冲结束才真的开录(同一次手势的调用链上,只是晚 250ms)')
-      // 真机上是"按住 ≥300ms 再松手":这一步不能省 —— 少了它 held<PRESS_MIN_MS,
-      // 会被当成误触,下面的 stopped/discard 断言的就不是这条路了
-      await new Promise((r) => setTimeout(r, 320))
+      //    现在按住这条路**也要**留缓冲(见 Y 段)。
+      // ⚠️ Task 23(真机 20:35:朗读刚被掐掉就开录 → 录到的是静音):这条缓冲从
+      //    RECORD_ARM_MS(250ms)加长到 **PRESS_ARM_MS(600ms)** —— iOS 的音频通道还在从
+      //    "播放"切到"录音",250ms 只够拿到一段空气。所以这里必须按 PRESS_ARM_MS 等。
+      is(started, 0, '⚠️ 授权通过后也不当场开录(Task 19/23:先等 PRESS_ARM_MS 让出音频通道)')
+      await new Promise((r) => setTimeout(r, PRESS_ARM_MS + 60))   // 等实缓冲
+      is(started, 1, '缓冲结束才真的开录(同一次手势的调用链上,只是晚 ' + PRESS_ARM_MS + 'ms)')
+      // 真机上是"按住一段再松手":这一步不能省 —— 少了它 held<PRESS_MIN_MS,
+      // 会被当成误触;Task 23 之后还要录满 MIN_RECORD_MS,否则停录会被推到补足定时器上
+      // (那条路由 AA 段单独钉)。
+      await new Promise((r) => setTimeout(r, MIN_RECORD_MS + 60))
       host.onVoicePressEnd()                             // touchend
-      is(stopped, 1, '松手就停录')
+      is(stopped, 1, '松手就停录(录够 MIN_RECORD_MS 时当场停)')
       is(lastStopDiscard, false, '松手 = 保留录音去识别(不是丢弃)')
       is(host.data.voicePress, false, '退出按住态')
       is(host.data.voicePhase, 'recognizing', '松手后进入 recognizing(等录音回调交文件)')
@@ -992,6 +997,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     // 收尾:本段起的定时器不能干扰别的段
     for (const h of pressHosts) {
       clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+      clearTimeout(h._minRec)   // ⚠️ Task 23:补足最短录音的定时器也要清(否则会去 stopRecord)
     }
   }
 
@@ -1081,7 +1087,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       return host
     }
     const sleep19 = (ms) => new Promise((r) => setTimeout(r, ms))
-    const ARM19 = RECORD_ARM_MS + 60
+    // ⚠️ Task 23:按住这条路的开录缓冲是 PRESS_ARM_MS(600ms),不再是 RECORD_ARM_MS(250ms) ——
+    //    真机上朗读刚被 tts.stopAll() 掐掉时,音频通道还在从"播放"切到"录音"。
+    const ARM19 = PRESS_ARM_MS + 60
 
     // ── ① 按下瞬间进 listening + 只 stopAll(不自己开录):录音归页面手势那条路
     {
@@ -1126,6 +1134,8 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       auth19 && auth19.onGranted()
       await sleep19(ARM19)
       await sleep19(320)                          // 真机上"按住 ≥300ms"才不算误触
+      // ⚠️ Task 23:录满 MIN_RECORD_MS 才停 —— 只录几百毫秒时停录会被推到补足定时器上(AA 段钉)
+      await sleep19(MIN_RECORD_MS + 60)
       host.onVoicePressEnd()
       is(stopped19, 1, '松手就停录(且只停一次)')
       is(host.data.voicePhase, 'recognizing', '松手后进入 recognizing(等录音回调交文件)')
@@ -1154,6 +1164,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     for (const h of hosts19) {
       clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
       clearTimeout(h._uploadTimer)
+      clearTimeout(h._minRec)   // ⚠️ Task 23:补足最短录音的定时器也要清
     }
   }
 
@@ -1223,7 +1234,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       return host
     }
     const sleep21 = (ms) => new Promise((r) => setTimeout(r, ms))
-    const ARM21 = RECORD_ARM_MS + 60
+    // ⚠️ Task 23:按住这条路的开录缓冲已加长到 PRESS_ARM_MS(600ms,给音频通道切换留时间)
+    //    typeof 兜底只为 RED 可读:常量还没导出时退回旧缓冲,让本段跑到断言而不是崩在空回调上。
+    const ARM21 = (typeof PRESS_ARM_MS === 'number' ? PRESS_ARM_MS : RECORD_ARM_MS) + 60
 
     // ── ① 第一次失败 → 自动重试(且不弹提示):同一轮按住内只重试一次
     {
@@ -1263,6 +1276,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
         bad('startRecord 没传 onError(真机录音失败会被静默吞掉)')
       }
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix); clearTimeout(host._uploadTimer)
+      clearTimeout(host._minRec)   // ⚠️ Task 23:补足最短录音的定时器也要清
     }
 
     // ── ② 两次都失败 → 才提示 + 收尾(不许卡在 listening)
@@ -1287,7 +1301,161 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
 
     for (const h of hosts21) {
       clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
-      clearTimeout(h._uploadTimer)
+      clearTimeout(h._uploadTimer); clearTimeout(h._minRec)
+    }
+  }
+
+  console.log('AA. Task 23 朗读刚被掐掉就开录:等音频通道切换(600ms)+最短录音 800ms+摊开录音信息')
+  {
+    // ⚠️ 现场(2026-10-01 20:28 / 20:35,用户两张图):
+    //    20:28 AI 助手识别出了话 —— 同一台手机、同一个 `wx.getRecorderManager()` 单例、
+    //    同一条后端,**麦克风与识别都正常**;那之前没有播放过音频。
+    //    20:35 语音答题**在题目朗读过程中**按住说话 → 语音行显示「听到：（没听到声音）」→
+    //    录到的文件是静音的(识别回来是空文本)。
+    //    唯一差别:`pressStart` 会 `tts.stopAll()`(销毁 innerAudioContext),250ms 后开录时
+    //    iOS 的音频通道**还在从"播放"切到"录音"**,于是只录到空气。
+    //    本段钉三条硬要求:
+    //      ① 按住后要等 **PRESS_ARM_MS = 600ms** 才开录(不是 250ms);
+    //      ② 实际录音时长 < **MIN_RECORD_MS = 800ms** 时**不许立刻停**,要补到 800ms 再
+    //         `stopRecord(false)` —— "按住的时长 ≠ 录音的时长",基准是**开录那一刻**;
+    //      ③ 录音回调的 `duration` / `fileSize` 要落成 data `voiceRecInfo`
+    //         (形如「录音 0.8 秒 · 12KB」)—— 识别为空时用户才分得出"录到的是空气"
+    //         与"识别坏了"(用户原话:「能不能有反馈」)。
+    //    假 asr 仍由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)。
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts23 = []
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts23.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
+
+    delete require.cache[asrPath]
+    const realAsrBase23 = require('../utils/asr')
+    let auth23 = null, recHooks23 = null, transHooks23 = null, transCalls23 = 0
+    const startAt23 = [], stopCalls23 = []
+    const fakeAsr23 = Object.assign({}, realAsrBase23, {
+      ensureRecordAuth: (h) => { auth23 = h || {} },        // 手动放行:时机由测试掌握
+      startRecord: (h) => { startAt23.push(Date.now()); recHooks23 = h || {} },
+      stopRecord: (d) => { stopCalls23.push({ discard: !!d, at: Date.now() }) },
+      transcribe: (p, h) => { transCalls23++; transHooks23 = h || {} },
+      cleanupFile: () => {},
+    })
+    const extra23 = Object.keys(fakeAsr23).filter((k) => !(k in realAsrBase23))
+    if (!extra23.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extra23.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr23 }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll() {}, play() {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def23 = require('../behaviors/voice-quiz')
+
+    const hosts23 = []
+    function makeHost23(over) {
+      const host = {
+        data: Object.assign({ voiceMode: true, voicePhase: 'listening', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '', voiceRecInfo: '' }, over || {}),
+        setData(o) { Object.assign(this.data, o) },
+        voiceTexts: () => ({ question: '题干。A。甲。B。乙。C。丙。D。丁' }),
+        voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+          { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit(indexes) { host.committed = indexes.slice() },
+        voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def23.methods)) host[k] = def23.methods[k].bind(host)
+      hosts23.push(host)
+      return host
+    }
+    const sleep23 = (ms) => new Promise((r) => setTimeout(r, ms))
+    // RED 友好:常量还没导出时也能跑到断言的"人话",而不是 sleep(NaN)
+    const ARM23 = (typeof PRESS_ARM_MS === 'number' ? PRESS_ARM_MS : 600) + 80
+    const MIN23 = (typeof MIN_RECORD_MS === 'number' ? MIN_RECORD_MS : 800)
+
+    is(PRESS_ARM_MS, 600, 'PRESS_ARM_MS = 600(朗读刚被掐掉时,音频通道还在从播放切到录音)')
+    is(MIN_RECORD_MS, 800, 'MIN_RECORD_MS = 800(太短的录音就是空气)')
+
+    // ── ① 按住后要等 600ms 才开录:老的 250ms 缓冲只能录到静音
+    {
+      const host = makeHost23()
+      startAt23.length = 0; stopCalls23.length = 0
+      host.onVoicePressStart()
+      auth23 && auth23.onGranted()
+      await sleep23(RECORD_ARM_MS + 60)          // 老缓冲(250ms)早就该到点了
+      is(startAt23.length, 0, '⚠️ 按住后 ' + (RECORD_ARM_MS + 60) + 'ms 还不许开录(通道还在切换)')
+      await sleep23(Math.max(ARM23 - (RECORD_ARM_MS + 60), 0))
+      is(startAt23.length, 1, '按住 ' + PRESS_ARM_MS + 'ms 后才真的开录')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+      clearTimeout(host._minRec)
+    }
+
+    // ── ②③ 只录到几百毫秒:不许立刻停,补到 800ms;录音信息摊到 voiceRecInfo
+    {
+      const host = makeHost23()
+      startAt23.length = 0; stopCalls23.length = 0; transCalls23 = 0
+      toasts23.length = 0
+      host.onVoicePressStart()
+      auth23 && auth23.onGranted()
+      await sleep23(ARM23)
+      is(startAt23.length, 1, '前置:这一轮确实开录了')
+      await sleep23(320)                          // 真录音只有 ~320ms
+      host.onVoicePressEnd()                      // 松手
+      is(stopCalls23.length, 0, '⚠️ 只录到 ~320ms 时松手不许当场 stopRecord(那文件里是空气)')
+      is(host.data.voicePhase, 'recognizing', '松手照常进 recognizing(补时长不改变流程)')
+      await sleep23(MIN23 - 320 + 200)
+      is(stopCalls23.length, 1, '补到 ' + MIN23 + 'ms 才 stopRecord(只停一次)')
+      if (stopCalls23.length === 1) {
+        is(stopCalls23[0].discard, false, '补足那次是 stopRecord(false):保留录音去识别(不是丢弃)')
+        const realHeld = stopCalls23[0].at - startAt23[0]
+        is(realHeld >= MIN23, true, '⚠️ 实际录音时长 ' + realHeld + 'ms ≥ ' + MIN23 +
+          'ms(按住的时长 ≠ 录音的时长,用开录时刻算)')
+      }
+
+      // ③ 录音回调交文件 + duration/fileSize → voiceRecInfo(用户要能看见"录到了多长")
+      recHooks23 && recHooks23.onDone && recHooks23.onDone({ tempFilePath: 'a23.mp3', duration: 820, fileSize: 12040 })
+      is(transCalls23, 1, '补足之后照常上传识别(补时长没弄坏主路径)')
+      const info = String(host.data.voiceRecInfo || '')
+      is(/0\.8/.test(info), true, 'voiceRecInfo 含录音时长 0.8 秒: ' + JSON.stringify(info))
+      is(/12KB/.test(info), true, 'voiceRecInfo 含文件大小 12KB: ' + JSON.stringify(info))
+
+      // ⚠️ 用户要求①：「空识别时用户能看出"录到的是空气"」—— 时长/大小与"没听到声音"同时在场
+      transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: '' })
+      is(host.data.voiceHeard, '（没听到声音）', '空识别:voiceHeard 说「没听到声音」')
+      is(/0\.8/.test(String(host.data.voiceRecInfo || '')), true,
+        '⚠️ 空识别时录音信息仍在(时长/大小能区分"录到空气"与"识别失败")')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
+      clearTimeout(host._minRec); clearTimeout(host._uploadTimer)
+    }
+
+    // ── ④ 收尾要清 `_minRec`:退出语音后补足定时器到点不许再去 stopRecord
+    {
+      const host = makeHost23()
+      startAt23.length = 0; stopCalls23.length = 0
+      host.onVoicePressStart()
+      auth23 && auth23.onGranted()
+      await sleep23(ARM23)
+      await sleep23(320)
+      host.onVoicePressEnd()                      // 补足定时器已挂上
+      const pendingOk = typeof host._minRec === 'object' || typeof host._minRec === 'number'
+      is(pendingOk, true, '补足最短录音的定时器挂在 _minRec 上')
+      host.voiceTeardown()
+      is(host._minRec, null, '⚠️ voiceTeardown 清掉 _minRec(退出后不许再去 stopRecord)')
+      is(host.data.voiceRecInfo, '', '收尾清掉 voiceRecInfo(下一轮不显示上一轮的录音信息)')
+      const stoppedBefore = stopCalls23.length
+      await sleep23(MIN23 + 300)
+      is(stopCalls23.length, stoppedBefore, '⚠️ 退出后补足定时器到点也没再 stopRecord(没有悬空定时器)')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix); clearTimeout(host._uploadTimer)
+    }
+
+    for (const h of hosts23) {
+      clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+      clearTimeout(h._minRec); clearTimeout(h._uploadTimer)
     }
   }
 

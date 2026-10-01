@@ -23,7 +23,8 @@
 const tts = require('../utils/tts')
 const asr = require('../utils/asr')
 const { parseAnswer } = require('../utils/voice-answer')
-const { reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS } = require('../utils/voice-quiz-core')
+const { reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS,
+  PRESS_ARM_MS, MIN_RECORD_MS } = require('../utils/voice-quiz-core')
 
 const IDLE_TICK_MS = 20000  // waiting 20 秒提醒一次
 const SHOW_STEM_KEY = 'voiceQuizShowStem'
@@ -44,6 +45,11 @@ module.exports = Behavior({
     //    以前 res.text 在 upload() 里被直接丢掉 —— 用户分不清是"没识别"还是"听错了",
     //    也没法远程判断。页面把它显示在语音行副文案「听到：X」上。
     voiceHeard: '',
+    // ⚠️ Task 23(用户要求①「能不能有反馈」):识别为空时光有「（没听到声音）」分不清
+    //    "录到的是空气"还是"识别失败了"。这里把这次录音的**时长/大小**(录音回调的
+    //    duration / fileSize)摊在语音行副文案上,形如「录音 0.8 秒 · 12KB」——
+    //    0.2 秒 / 3KB 一眼就是没录到人声。
+    voiceRecInfo: '',
     showStem: true,
     voiceBusy: false,
     // ⚠️ Task 17(真机反馈「ai 助手的语音识别可用,自主练习和正式考试和我的复习里的语音识别
@@ -108,9 +114,12 @@ module.exports = Behavior({
      * ⚠️ Task 19(真机反馈「按住说答案,说完也没帮我答题」):这里必须做两件事 ——
      *   ① **按下瞬间就把相位推进到 listening**(dispatch pressStart)。以前相位还停在 reading,
      *      松手的 windowEnd 没人处理、识别结果被当"迟到结果"丢掉 → 界面「说完什么都不发生」;
-     *   ② 授权通过后**留 RECORD_ARM_MS 缓冲**再开录。以前是同一次手势里 `tts.stopAll()` 后
+     *   ② 授权通过后**留 PRESS_ARM_MS(600ms)缓冲**再开录。以前是同一次手势里 `tts.stopAll()` 后
      *      **立刻** startRecord —— 真机上 TTS 刚停、音频通道还没释放 → `operateRecorder:fail`
      *      → 用户看到「录音失败,请重试」(自动听那条路一直有缓冲,只有这条路漏了)。
+     *      ⚠️ Task 23:这个缓冲从 RECORD_ARM_MS(250ms)加长到 PRESS_ARM_MS(600ms) ——
+     *      语音答题是**在题目朗读过程中**按下的,250ms 时 iOS 的音频通道还在从"播放"切到
+     *      "录音",录到的文件是**静音**(真机 20:35:腾讯云返回空文本)。
      *   缓冲期间用户已松手/退出就不开录(否则会留下一段没人管的半截录音)。
      * ⚠️ Task 21:上面②那段"缓冲后开录"已抽成 `armRecord(retry)` —— 真机上这次开录仍偶发
      *   `operateRecorder:fail`,失败自动再等一轮重试一次(细节见 armRecord)。
@@ -123,8 +132,13 @@ module.exports = Behavior({
       this._uploadPending = false
       clearTimeout(this._uploadTimer)
       this._uploadTimer = null
+      // ⚠️ Task 23:上一轮"补足最短录音"的定时器必须作废 —— 它到点会去 `stopRecord(false)`,
+      //    不掐掉就会把**这一轮**刚开始的录音提前停掉(用户看到"刚按住就说没听到")。
+      clearTimeout(this._minRec)
+      this._minRec = null
+      this._recordStartedAt = 0
       this._pressAt = Date.now()
-      this.setData({ voicePress: true })
+      this.setData({ voicePress: true, voiceRecInfo: '' })
       // ⚠️ Task 19 关键①:先把相位推到 listening(动作只含 stopAll —— 停朗读,不在这里开录)
       this.dispatch({ type: 'pressStart' })
       asr.ensureRecordAuth({
@@ -142,7 +156,7 @@ module.exports = Behavior({
     /**
      * ⚠️ Task 21:开录(**带一次自动重试**)。Task 22:每次开录前先让录音器自愈。
      * 真机上"刚播完就抢音频通道"偶发 `operateRecorder:fail` 是常态 —— 一次失败直接弹
-     * 「录音失败,请重试」体验太差,所以第一次失败**不提示**,只再等一轮 RECORD_ARM_MS
+     * 「录音失败,请重试」体验太差,所以第一次失败**不提示**,只再等一轮 PRESS_ARM_MS
      * 重试一次;两次都失败才提示 + dispatch(error) 收尾(不许卡在 listening)。
      * @param {number} retry 0 = 首次,1 = 重试那一次(同一轮按住内只重试一次)
      */
@@ -154,6 +168,11 @@ module.exports = Behavior({
       //    只是在撞同一堵墙)。放在缓冲之前:reset 里那次 stop 的迟到回调能在这段缓冲里
       //    落地,不会窜到新一轮录音上。
       asr.resetRecorder()
+      // ⚠️ Task 23:缓冲期间给用户一个交代(设计里那句「准备中…」),别让 600ms 看起来像卡住
+      this.setData({ voiceHint: '准备中…（继续说）' })
+      // ⚠️ Task 23(真机 20:35):**这条缓冲必须是 PRESS_ARM_MS(600ms)**,不能用
+      //    RECORD_ARM_MS(250ms)—— 朗读刚被 tts.stopAll() 掐掉,音频通道还在从"播放"切到
+      //    "录音",250ms 后开录只会录到空气(识别回来是空文本)。
       this._arm = setTimeout(() => {
         // 缓冲期间用户已经松手 / 退出语音模式:这次不算,别录
         if (!this.data.voicePress) return
@@ -161,9 +180,16 @@ module.exports = Behavior({
         //    与自动听那条路(beginWindow 的注释③)同一个理由:播放和录音互抢音频通道。
         tts.stopAll()
         this._recording = true
+        // ⚠️ Task 23 硬要求②:最短录音的基准是**开录这一刻**,不是按下那一刻 ——
+        //    按住的时长 ≠ 录音的时长(前面还有 PRESS_ARM_MS 缓冲)。
+        this._recordStartedAt = Date.now()
+        this.setData({ voiceHint: this.hintFor(this.data.voicePhase, this.data.voiceAuto) })
         asr.startRecord({
           onDone: (res) => {
             this._recording = false
+            // ⚠️ Task 23 硬要求③:先把"录到了多长/多大"记下来(空识别时用户靠它分辨
+            //    "录到的是空气"还是"识别失败")—— 必须在下面的失败分支之前。
+            this.setRecInfo(res)
             const p = (res && res.tempFilePath) || ''
             // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
             if (!p) { if (this._uploadPending) this.failNoAudio(); return }
@@ -187,32 +213,52 @@ module.exports = Behavior({
             this.dispatch({ type: 'error' })   // error → ['stopAll','exit']:收尾回 idle
           },
         })
-      }, RECORD_ARM_MS)
+      }, PRESS_ARM_MS)
     },
 
     /**
      * 松开(touchend / touchcancel)= 停录并识别。
-     * ⚠️ Task 19:若**还没真正开录**(松手早于 RECORD_ARM_MS 缓冲,或权限还没回来),
+     * ⚠️ Task 19:若**还没真正开录**(松手早于 PRESS_ARM_MS 缓冲,或权限还没回来),
      *    这一次不算作答 —— 提示「按住说完再松手」并**不**进识别(绝不产生半截录音)。
+     * ⚠️ Task 23:真的开录了但**只录到几百毫秒**(用户按得短,或缓冲吃掉了大半按住时长)时
+     *    **不许立刻停** —— 那么短的文件里就是空气,补到 MIN_RECORD_MS 再停(基准是开录时刻)。
      */
     onVoicePressEnd() {
-      const held = Date.now() - (this._pressAt || 0)
+      const pressed = Date.now() - (this._pressAt || 0)
       this.setData({ voicePress: false })
       this._pressAt = 0
       clearTimeout(this._arm)                // 缓冲到点也别再开录了
       if (!this._recording) {                // 还没真的开录:这次不算
+        this.setData({ voiceHint: this.hintFor(this.data.voicePhase, this.data.voiceAuto) })
         wx.showToast({ title: '按住说完再松手', icon: 'none' })
         return                               // 相位停在 listening,题目不用重念
       }
-      if (held < PRESS_MIN_MS) { this.abortRecording(); return }
+      // 误触判定看**按住时长**(按一下就松);最短录音判定看**录音时长**(下面 held)。
+      if (pressed < PRESS_MIN_MS) { this._recordStartedAt = 0; this.abortRecording(); return }
+      // ⚠️ Task 23 硬要求②:按住的时长 ≠ 录音的时长 —— 开录前还有 PRESS_ARM_MS 缓冲,
+      //    所以基准必须是**开录那一刻**。真机 20:35 那张就是:文件里全是空气,识别回来是空。
+      const held = Date.now() - (this._recordStartedAt || Date.now())
       // ⚠️ Task 17 保持"状态机 owns phase"这条边界:阶段必须由 reduce 推进(和自动听的
       //    windowEnd 走同一个事件),behavior 不自己写 voicePhase。
-      //    stopWindow() 在 pressEnd 这一次不再停录 —— 停录由下面这行负责,
+      //    stopWindow() 在 pressEnd 这一次不再停录 —— 停录由下面这几行负责,
       //    否则真机上会 stopRecord 两次(第二次是个 no-op,但日志里像出了 bug)。
       this._pressEnd = true
       this._uploadPending = true             // 松手后的 onDone 会把文件交上来,再走 upload()
       this.dispatch({ type: 'windowEnd' })   // listening -> recognizing,并让 upload() 开始等文件
-      asr.stopRecord(false)                  // discard=false:这段录音要用来识别
+      const wait = Math.max(0, MIN_RECORD_MS - held)
+      clearTimeout(this._minRec)
+      if (wait <= 0) {                       // 录够了:当场停
+        this._minRec = null
+        asr.stopRecord(false)                // discard=false:这段录音要用来识别
+        return
+      }
+      // 录太短:等满 MIN_RECORD_MS 再停(定时器随时可能被"新一轮按住/退出语音"作废)
+      const t = setTimeout(() => {
+        if (this._minRec !== t) return       // 已被新的一轮或收尾作废
+        this._minRec = null
+        asr.stopRecord(false)                // discard=false:补足的这段照样去识别
+      }, wait)
+      this._minRec = t
     },
 
     onVoiceRepeat() { this.dispatch({ type: 'recognized', kind: 'command', command: 'repeat', indexes: [] }) },
@@ -338,6 +384,8 @@ module.exports = Behavior({
         this._recording = true
         asr.startRecord({
           onDone: (res) => {
+            // ⚠️ Task 23:自动听这条路也把"录到了多长/多大"摊出来(与按住说话同一个契约)
+            this.setRecInfo(res)
             const p = (res && res.tempFilePath) || ''
             // ⚠️ Task 16 硬要求②:录音**结束了却没交出文件**(真机被系统打断、与扬声器抢通道失败)
             //    —— 必须**当场**走失败分支说人话并收尾。旧代码只把空路径记下来、等 upload() 那边
@@ -449,6 +497,20 @@ module.exports = Behavior({
     },
 
     /**
+     * ⚠️ Task 23(用户要求①「能不能有反馈」):把这次录音的**时长/大小**落成 `voiceRecInfo`
+     * (形如「录音 0.8 秒 · 12KB」),由页面显示在语音行副文案末尾。
+     * 为什么必须有:识别为空时,界面上只有「（没听到声音）」—— 用户与我们都分不清
+     * "录到的是一段空气"(0.2 秒 / 3KB)还是"识别服务出错了"(3.0 秒 / 40KB)。
+     * 拿不到字段就如实写 `?`,不编数字。
+     */
+    setRecInfo(res) {
+      const r = res || {}
+      const dur = r.duration ? (r.duration / 1000).toFixed(1) : '?'
+      const kb = r.fileSize ? Math.round(r.fileSize / 1024) : '?'
+      this.setData({ voiceRecInfo: '录音 ' + dur + ' 秒 · ' + kb + 'KB' })
+    },
+
+    /**
      * 副文案(状态条与「只看状态」面板共用)。
      * ⚠️ reading 阶段会有两种提示:自动听打开时"读完自动听",关闭时"按住说答案"(主路径)。
      */
@@ -481,6 +543,11 @@ module.exports = Behavior({
       clearTimeout(this._uploadTimer)
       this._uploadTimer = null
       this._uploadPending = false
+      // ⚠️ Task 23:补足最短录音的定时器也要清 —— 它的回调会去 `asr.stopRecord(false)`,
+      //    放任它到点等于在一个已经离开语音模式的页面上停一次(不该存在的)录音。
+      clearTimeout(this._minRec)
+      this._minRec = null
+      this._recordStartedAt = 0
       this._pressAt = 0
       this._pressEnd = false
       // ⚠️ Task 19:不管这次有没有真的开录(按下→缓冲还没到→退出就是没开录),
@@ -496,7 +563,7 @@ module.exports = Behavior({
         //    状态机自己 'exit' 走的是 voiceTeardown(false),那条路上刚写下的
         //    「（识别失败）」不能被抹掉,否则用户什么提示都看不到。
         this.setData({ voiceMode: false, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0,
-          voiceHeard: '', voicePress: false })
+          voiceHeard: '', voicePress: false, voiceRecInfo: '' })
       }
     },
 

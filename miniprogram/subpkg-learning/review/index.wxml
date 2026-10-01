@@ -29,7 +29,8 @@
     <view class="voice-text">
       <text class="vt-main">{{reviewMainText}}</text>
       <!-- Task 15:副文案优先显示识别原文(与答题页同一契约),进行中才谈得上"听到什么" -->
-      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('听到：' + voiceHeard) : reviewSubText}}</text>
+      <!-- Task 23:末尾追加本次录音的时长/大小,识别为空时用户能分清"录到空气"与"识别失败" -->
+      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('听到：' + voiceHeard) : reviewSubText}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
     </view>
     <!-- Task 11:「跳过」入口必须在**念卡片正文**时也能看见。
          原来带「下一项」胶囊的语音行在微测验弹层内(本文件下方 quiz-mask 里),念卡片时不在屏幕上,
@@ -169,7 +170,8 @@
         <view class="voice-text">
           <text class="vt-main">{{voiceMainText}}</text>
           <!-- Task 15:优先显示识别原文(「听到：西」= 引擎把 C 听成了西) -->
-          <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+          <!-- Task 23:末尾追加本次录音的时长/大小(与答题页同一契约) -->
+          <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
         </view>
         <text class="voice-pill" catchtap="onReviewNext">下一项</text>
       </view>

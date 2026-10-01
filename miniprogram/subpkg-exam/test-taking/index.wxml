@@ -178,7 +178,9 @@
       <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
     </view>
     <text class="vs-main">{{voicePress ? '松开就识别…' : voiceMainText}}</text>
-    <text class="vs-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+    <!-- Task 23:副文案末尾追加本次录音的时长/大小(「听到：（没听到声音） · 录音 0.8 秒 · 12KB」)
+         —— 识别为空时用户能一眼看出是"录到的是空气"还是"识别失败"。 -->
+    <text class="vs-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
     <!-- 倒计时环只在「自动听」打开时才有意义（默认关时没有自动开的 5 秒窗，
          画一个 5 会让人以为它在听）。 -->
     <view class="vs-ring" wx:if="{{voicePhase === 'listening' && voiceAuto}}">
@@ -199,7 +201,8 @@
       <text class="vt-main">{{voiceMode ? voiceMainText : '语音模式 · 免手听题答题'}}</text>
       <!-- Task 15:副文案优先显示**识别原文** —— 用户要能看见"它听成了什么",
            否则分不清是"没识别"还是"听错了"(真机反馈「我说了c，结果它没有帮我选择」) -->
-      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+      <!-- Task 23:副文案末尾追加本次录音的时长/大小(与「只看状态」面板同一契约) -->
+      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}{{voiceRecInfo ? ' · ' + voiceRecInfo : ''}}</text>
     </view>
     <block wx:if="{{!voiceMode}}">
       <switch class="voice-switch" checked="{{false}}" bindchange="onToggleVoice" color="#D94234" />

@@ -28,6 +28,17 @@ const RECORD_ARM_MS = 250
 //    契约值放这里(和 WINDOW_MS/FIX_MS/RECORD_ARM_MS 一起),别再挂到 Behavior 导出对象上
 //    —— Behavior 顶层只许框架认得的那几个字段(definitions.test.js A 段守着)。
 const UPLOAD_WAIT_MS = 1500
+// ⚠️ Task 23(真机 2026-10-01 20:35:按住说话录到的文件是**静音**,识别回来是空文本):
+//    语音答题常是**在题目朗读过程中**按下的 —— pressStart 会 tts.stopAll()(销毁 innerAudioContext),
+//    iOS 的音频通道这时**还在从"播放"切到"录音"**;250ms(旧的 RECORD_ARM_MS)就开录,只录到空气。
+//    对照实验:同一台手机、同一个 wx.getRecorderManager() 单例、同一条后端,20:28 AI 助手
+//    (按之前没有播放)识别正常 → 所以不是权限/后端/录音器的问题,是**通道切换的时序**。
+//    按住这条路必须等够 PRESS_ARM_MS 再开录(自动听那条路保持 RECORD_ARM_MS=250 不动)。
+const PRESS_ARM_MS = 600
+// ⚠️ Task 23:录到的文件太短 = 里面就是空气(腾讯云只会返回空文本)。
+//    松手时若**实际录音时长**(开录时刻起算,不是按住的时长)不足 MIN_RECORD_MS,
+//    **不许立刻停**,要补到 800ms 再 stopRecord(false) —— 让这段录音真的有内容可识别。
+const MIN_RECORD_MS = 800
 
 function st(s, over) { return Object.assign({}, s, over) }
 
@@ -171,4 +182,5 @@ function handleCommand(s, event) {
   }
 }
 
-module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS }
+module.exports = { INITIAL, reduce, WINDOW_MS, FIX_MS, RECORD_ARM_MS, UPLOAD_WAIT_MS,
+  PRESS_ARM_MS, MIN_RECORD_MS }
