@@ -336,3 +336,46 @@
 .quiz-foot {
   margin-top: 26rpx;
 }
+
+/* ── 语音复习：入口行 / 状态条 / 遮罩内语音行 ───────────────────────────────
+   小程序样式是页面级的、不能跨页复用，所以这里是 subpkg-exam/test-taking/index.wxss
+   里那套类名与数值的**照抄**（数值即设计契约 §Global Constraints）：
+   状态条 46px / 圆角 8px / 左右各 14px、文字 28rpx、副文案 19rpx、
+   胶囊高 28px / 字号 24rpx / 间距 8px、红 = 正在听 #A32A29 / #FBE3DF。
+   改这里之前先改契约 —— 两个页面必须长得一样。 */
+.voice-row {
+  display: flex; align-items: center; height: 46px; margin: 0 14px 8px;
+  border-radius: 8px; background: #FFFFFF; padding: 0 10px;
+}
+.voice-row.on.reading  { background: #F1ECDD; }
+.voice-row.on.listening { background: #FBE3DF; border: 1px solid #A32A29; }
+.voice-row.on.listening .vt-main, .voice-row.on.listening .vi-cap,
+.voice-row.on.listening .vi-arc, .voice-row.on.listening .vi-stem { color: #A32A29; }
+.voice-row.on.fixing, .voice-row.on.waiting { background: #FBF0DC; border: 1px solid #B8741A; }
+.voice-row.on.revealed { background: #EBF1EB; }
+.voice-text { flex: 1; display: flex; flex-direction: column; margin-left: 8px; }
+.vt-main { font-size: 28rpx; color: #3A362F; }
+.vt-sub  { font-size: 19rpx; color: #6B665C; }
+.voice-pill {
+  font-size: 24rpx; color: #6B665C; background: #EFE9DA;
+  height: 28px; line-height: 28px; padding: 0 12px; border-radius: 14px; margin-left: 8px;
+}
+.voice-icon { position: relative; width: 18px; height: 18px; }
+.vi-cap { position: absolute; left: 50%; top: 3px; width: 8px; height: 12px; margin-left: -4px;
+          border-radius: 4px; background: #6B665C; }
+.vi-arc { position: absolute; left: 50%; top: 5px; width: 16px; height: 16px; margin-left: -8px;
+          box-sizing: border-box; border: 1px solid #6B665C; border-top-color: transparent;
+          border-radius: 50%; }
+.vi-stem { position: absolute; left: 50%; top: 20px; width: 1px; height: 3px; margin-left: -0.5px;
+           background: #6B665C; }
+
+/* 复习页入口行只是位置不同（在概览卡下方），尺寸/配色全部沿用上面的 .voice-row */
+.voice-review-entry {
+  margin-top: 18rpx;
+}
+/* 遮罩内的语音行去掉左右外边距（弹层自己已经有 30rpx 内边距） */
+.quiz-panel .voice-row {
+  margin-left: 0;
+  margin-right: 0;
+}
+

@@ -1,6 +1,8 @@
 const api = require('../../services/api')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
+const tts = require('../../utils/tts')
+const { buildQueueScript, summarize } = require('../../utils/voice-review')
 
 const GROUP_LABEL = { overdue: '已逾期', today: '今天到期', upcoming: '未来 3 天' }
 const GROUP_ORDER = ['overdue', 'today', 'upcoming']
@@ -34,9 +36,24 @@ function markOptions(options, selectedKeys, correctAnswer, questionType, showRig
 }
 
 Page({
-  behaviors: [require('../../behaviors/care-mode')],
+  // 本页是 Page(不是 Component)，按项目既有惯例用字面量 require 挂 behavior：
+  //   care-mode      —— 只给 careMode / careRootClass 绑一个初始值(applyCare 仍由 onShow 显式调);
+  //   voice-quiz     —— 直接导出 Behavior 本身(纯逻辑在 utils/voice-quiz-core.js)。
+  behaviors: [require('../../behaviors/care-mode'), require('../../behaviors/voice-quiz')],
+
   onShow() {
     careModeUtil.applyCare(this)
+  },
+
+  // 离开就收尾(切页 / 跳文章 / 切后台)：停播放 + 丢录音 + 关屏幕常亮。
+  // 队列进度留在 reviewIndex 上 —— 回来时入口行显示「继续语音复习 · 第 N/M 项」，
+  // **不自动接着念**(突然出声会吓人)，用户点一下才继续。
+  onHide() {
+    this.pauseReviewVoice()
+  },
+
+  onUnload() {
+    this.voiceTeardown()
   },
 
   data: {
@@ -50,7 +67,16 @@ Page({
     quiz: null,   // 微测验弹层状态，null = 未打开
     speakParts: [],
     speakIndex: -1,
-    speakText: ''
+    speakText: '',
+    // ── 语音复习(队列流水线)：入口行 + 队列游标 + 状态文案 ──────────────
+    reviewVoiceMode: false,   // 语音复习进行中
+    reviewPaused: false,      // 暂停过(从文章返回 / 手动退出)—— 入口行显示「继续…」
+    reviewIndex: 0,           // 当前项(暂停续播靠它，不丢进度)
+    reviewScript: [],         // buildQueueScript 的产物
+    reviewMainText: '开始语音复习',
+    reviewSubText: '免手把今天的队列过一遍：听要点 + 语音答题',
+    voiceMainText: '语音模式',  // 遮罩内语音行的主文案(与答题页同名)
+    reviewStat: { total: 0, right: 0, wrong: 0, mastered: 0 }
   },
 
   onLoad() {
@@ -193,9 +219,13 @@ Page({
     })
   },
 
-  onSubmitQuiz() {
+  // done(可选)：语音复习要等判分回来才念「答对/答错」，其余调用方(按钮)不传，行为不变。
+  onSubmitQuiz(done) {
     const q = this.data.quiz
-    if (!q || q.submitted || q.submitting || q.selected.length === 0) return
+    if (!q || q.submitted || q.submitting || q.selected.length === 0) {
+      if (done) done(null)
+      return
+    }
     const answer = q.question.question_type === 'multi_choice' ? q.selected.join(',') : q.selected[0]
     this.setData({ 'quiz.submitting': true })
     api
@@ -217,10 +247,12 @@ Page({
           'quiz.nextDays': r.next_interval_days || 0,
           'quiz.mastered': !!r.mastered
         })
+        if (done) done(r)
       })
       .catch(() => {
         this.setData({ 'quiz.submitting': false })
         wx.showToast({ title: '提交失败', icon: 'none' })
+        if (done) done(null)
       })
   },
 
@@ -228,6 +260,327 @@ Page({
     const submitted = this.data.quiz && this.data.quiz.submitted
     this.setData({ quiz: null })
     if (submitted) this.load()
+  },
+
+  // ══ 语音复习(队列流水线)══════════════════════════════════════════════════
+  //  分工(别越界)：
+  //    · 队列(卡片/微测验怎么串、暂停续播、跳文章、念对错) —— 本页
+  //    · 状态机 + 5 秒录音窗 + 上传识别 + 收尾        —— behaviors/voice-quiz.js
+  //    · 纯函数(脚本 / 总结)                        —— utils/voice-review.js
+  //  判分与进度的唯一入口仍是 onSubmitQuiz / api.submitReviewQuiz，判分逻辑一行没改。
+
+  /** 当前队列项(卡片或微测验) */
+  reviewItem() {
+    return (this.data.reviewScript || [])[this.data.reviewIndex] || null
+  },
+
+  /** 队列项 id → 微测验题：真实接口把题面嵌在 it.quiz 里(backend review_service.py:386) */
+  quizById() {
+    const map = {}
+    const items = this._items || {}
+    Object.keys(items).forEach((id) => {
+      if (items[id] && items[id].quiz) map[id] = items[id].quiz
+    })
+    return map
+  },
+
+  /** 入口行/状态条文案：未开始 / 进行中 / 已暂停(从文章返回后) */
+  syncReviewRow() {
+    const total = (this.data.reviewScript || []).length
+    const pos = total ? Math.min(this.data.reviewIndex + 1, total) : 0
+    const patch = {}
+    if (this.data.reviewVoiceMode) {
+      patch.reviewMainText = '语音复习中 · 第 ' + pos + '/' + total + ' 项'
+      patch.reviewSubText = this.data.voiceHint || ({
+        reading: '读完自动开始听 5 秒', listening: '说 A / B / C / D', recognizing: '正在识别…',
+        fixing: '3 秒内可以改', waiting: '说「再说一遍」或「下一题」', revealed: '复习完成'
+      }[this.data.voicePhase] || '')
+    } else if (this.data.reviewPaused && total) {
+      patch.reviewMainText = '继续语音复习 · 第 ' + pos + '/' + total + ' 项'
+      patch.reviewSubText = '点一下从这一项接着走'
+    } else {
+      patch.reviewMainText = '开始语音复习'
+      patch.reviewSubText = '免手把今天的队列过一遍：听要点 + 语音答题'
+    }
+    // 遮罩内那一行(与答题页同名)：阶段 → 主文案
+    patch.voiceMainText = {
+      reading: '正在朗读…', listening: '正在听…', recognizing: '正在识别…',
+      fixing: '听到了', waiting: '没听清，再说一遍', revealed: '复习完成'
+    }[this.data.voicePhase] || '语音模式'
+    this.setData(patch)
+  },
+
+  /** 入口行：未开始 → 开始；进行中 → 退出；暂停过 → 从当前项接着走 */
+  onToggleReviewVoice() {
+    if (this.data.reviewVoiceMode) { this.pauseReviewVoice(); return }
+    let script = this.data.reviewScript || []
+    if (!script.length) script = buildQueueScript(this.data.groups, this.quizById())
+    if (!script.length) {
+      wx.showToast({ title: '今天没有到期的复习', icon: 'none' })
+      return
+    }
+    // ⚠️ 暂停续播：从 reviewIndex 接着走，不从头来(队列进度不丢)
+    const from = this.data.reviewPaused ? Math.min(this.data.reviewIndex, script.length - 1) : 0
+    wx.setKeepScreenOn({ keepScreenOn: true })
+    this._quizSubmitted = false
+    this.setData({
+      reviewVoiceMode: true,
+      reviewPaused: false,
+      reviewScript: script,
+      reviewIndex: from,
+      reviewStat: { total: script.length, right: 0, wrong: 0, mastered: 0 },
+      voiceMode: true,
+      voicePhase: 'reading',
+      voiceHint: '读完自动开始听 5 秒',
+      voicePick: [],
+      voiceRetryCount: 0
+    })
+    this.syncReviewRow()
+    this.reviewPlayCurrent()
+  },
+
+  /** 收尾三件事(停播放 + 丢录音 + 关屏幕常亮) + 进度留在 reviewIndex 上 */
+  pauseReviewVoice() {
+    if (!this.data.reviewVoiceMode) return
+    this.voiceTeardown()
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true })
+    this.syncReviewRow()
+  },
+
+  /** 读当前项：卡片 = 标题 + 摘要；微测验 = 题干 + 选项(读完进 5 秒录音窗) */
+  reviewPlayCurrent() {
+    if (!this.data.reviewVoiceMode) return
+    const item = this.reviewItem()
+    if (!item) { this.finishReviewVoice(); return }
+    if (item.type === 'quiz') {
+      this._quizSubmitted = false
+      this.openQuizForItem(item)   // 复用既有开层逻辑(题干/选项同源，不改判分)
+    }
+    this.setData({
+      voicePhase: 'reading',
+      voiceHint: item.type === 'quiz' ? '读完自动开始听 5 秒' : '听完自动进入下一项',
+      voicePick: []
+    })
+    this.syncReviewRow()
+    this.playReviewItem(item)
+  },
+
+  playReviewItem(item) {
+    const text = item.type === 'quiz' ? this.quizReadText(item) : (item.text || item.title || '')
+    tts.play(text, {
+      onEnd: () => {
+        if (!this.data.reviewVoiceMode) return
+        if (item.type === 'card') this.reviewMoveOn()   // 卡片：念完就下一项，不开录音窗
+        else this.dispatch({ type: 'readEnd' })         // 微测验：开 5 秒录音窗
+      },
+      onError: () => this.dispatch({ type: 'error' })
+    })
+  },
+
+  /** 微测验的朗读稿：题干 + 「A。选项文案」（题干常自带句号，拼接前先去尾，免得念出「。。」） */
+  quizReadText(item) {
+    const parts = [item.stem || item.title || '']
+    ;(item.options || []).forEach((o, i) => {
+      parts.push((o.key || String.fromCharCode(65 + i)) + '。' + (o.text || ''))
+    })
+    return parts
+      .map((p) => String(p || '').replace(/[。，、；：！!？?\s]+$/, ''))
+      .filter(Boolean)
+      .join('。')
+  },
+
+  /** 打开微测验弹层(复用 onOpenQuiz)；同一项已开着就别重置，免得把选择冲掉 */
+  openQuizForItem(item) {
+    if (this.data.quiz && this.data.quiz.itemId === item.id) return
+    this.onOpenQuiz({ currentTarget: { dataset: { id: item.id } } })
+  },
+
+  /** 队列往前走一项：微测验先交卷(把**最终**选择交上去、念一句对错)，再往下走 */
+  reviewGoNext() {
+    const item = this.reviewItem()
+    if (item && item.type === 'quiz' && !this._quizSubmitted) { this.submitCurrentQuiz(); return }
+    this.reviewMoveOn()
+  },
+
+  reviewMoveOn() {
+    if (!this.data.reviewVoiceMode) return
+    const next = this.data.reviewIndex + 1
+    if (next >= (this.data.reviewScript || []).length) { this.finishReviewVoice(); return }
+    if (this.data.quiz) this.onCloseQuiz()   // 复用既有收层逻辑(已交卷会顺手刷新队列)
+    this.setData({ reviewIndex: next, voicePick: [], voiceRetryCount: 0 })
+    this.reviewPlayCurrent()
+  },
+
+  /**
+   * 交当前微测验的卷。
+   * ⚠️ 只交一次、且交的是**最终**选择：状态机给的是 3 秒纠错窗(复习里说错了还能改)，
+   *    而后端 submit_quiz 每交一次都会 _advance 一次复习节奏 —— 边改边交会把节奏推快，
+   *    所以改选只更新高亮，提交统一放到「离开这一项」时。
+   */
+  submitCurrentQuiz() {
+    const q = this.data.quiz
+    if (!q || q.submitted || q.submitting || !(q.selected || []).length) { this.reviewMoveOn(); return }
+    this._quizSubmitted = true
+    this.onSubmitQuiz((r) => {
+      if (!this.data.reviewVoiceMode) return
+      this.noteQuizResult(r)
+      const line = this.quizResultLine(r)
+      if (!line) { this.reviewMoveOn(); return }
+      tts.play(line, { onEnd: () => this.reviewMoveOn(), onError: () => this.reviewMoveOn() })
+    })
+  },
+
+  noteQuizResult(r) {
+    if (!r) return
+    const s = Object.assign({ total: 0, right: 0, wrong: 0, mastered: 0 }, this.data.reviewStat || {})
+    if (r.is_correct) s.right += 1
+    else s.wrong += 1
+    if (r.mastered) s.mastered += 1
+    this.setData({ reviewStat: s })
+  },
+
+  quizResultLine(r) {
+    if (!r) return ''
+    if (r.is_correct) return '答对了。'
+    return '答错了，正确答案：' + (r.correct_answer || '') + '。'
+  },
+
+  /** 队列走完：念总结，然后退出语音 */
+  finishReviewVoice() {
+    const s = Object.assign(
+      { total: (this.data.reviewScript || []).length, right: 0, wrong: 0, mastered: 0 },
+      this.data.reviewStat || {}
+    )
+    this.setData({ voicePhase: 'revealed', voiceHint: '' })
+    this.syncReviewRow()
+    tts.play(summarize(s), {
+      onEnd: () => this.stopReviewVoice(),
+      onError: () => this.stopReviewVoice()
+    })
+  },
+
+  stopReviewVoice() {
+    this.voiceTeardown()
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: false })
+    this.syncReviewRow()
+  },
+
+  /** 遮罩里的「下一项」：手动兜底(不等状态机)，跳过当前项 */
+  onReviewNext() {
+    if (!this.data.reviewVoiceMode) return
+    clearTimeout(this._win)     // 别让 5 秒窗的回调追到下一项身上
+    this.abortRecording()
+    tts.stopAll()
+    this.setData({ voicePhase: 'reading', voicePick: [] })
+    this.reviewGoNext()
+  },
+
+  /**
+   * 「查看原文」= 跳文章详情页(与点按钮「去读原文」同一个动作)。
+   * 顺序**必须**是：先收尾(停播放 + 丢录音 + 关屏幕常亮) → 再跳；
+   * 不另写 URL —— 直接复用页面既有的 onGoContent(data-id = source_id)。
+   * 回来时不自动续播：入口行显示「继续语音复习 · 第 N/M 项」，用户点一下才接着走。
+   */
+  voiceOpenSource() {
+    const item = this.reviewItem()
+    this.voiceTeardown()
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true })
+    this.syncReviewRow()
+    if (!item || !item.source_id) {
+      wx.showToast({ title: '这一项没有原文', icon: 'none' })
+      return
+    }
+    this.onGoContent({ currentTarget: { dataset: { id: item.source_id } } })
+  },
+
+  // ── 状态机要的钩子：把复习页的数据喂给它 ───────────────────────────────
+  voiceMode2() { return 'review' },
+
+  voiceQtype() {
+    const q = this.data.quiz
+    const t = (q && q.question && q.question.question_type) || 'single_choice'
+    if (t === 'multi' || t === 'multi_choice') return 'multi_choice'
+    if (t === 'boolean' || t === 'true_false') return 'true_false'
+    return 'single_choice'
+  },
+
+  voiceOptions() {
+    const q = this.data.quiz
+    if (!q) return []
+    return (q.options || []).map((o) => ({ key: String(o.key), text: String(o.text) }))
+  },
+
+  /** behavior 的朗读文案钩子(本页自己播稿，留着是为了与答题页同一套契约) */
+  voiceTexts() {
+    const item = this.reviewItem()
+    if (!item) return { question: '' }
+    return { question: item.type === 'quiz' ? this.quizReadText(item) : (item.text || '') }
+  },
+
+  /** 语音答题：只把选择落到既有微测验状态上(提交仍走 onSubmitQuiz，判分一行没改) */
+  voiceCommit(indexes) {
+    const q = this.data.quiz
+    if (!q || q.submitted) return
+    const opts = q.options || []
+    const keys = (indexes || []).map((i) => (opts[i] || {}).key).filter(Boolean)
+    if (!keys.length) return
+    const isMulti = q.question.question_type === 'multi_choice'
+    const selected = isMulti ? keys.slice().sort() : [keys[keys.length - 1]]
+    this.setData({
+      'quiz.selected': selected,
+      'quiz.options': markOptions(q.question.options, selected, '', q.question.question_type, false)
+    })
+  },
+
+  /**
+   * 动作分发：只接管「复习队列特有」的两个动作，其余逐条转调 behavior 自己的方法。
+   *   'next' → 队列往前走(微测验要先交卷 / 念对错，再走)；
+   *   'play' → 读**当前**项的稿(卡片不开录音窗)。
+   * ⚠️ 为什么要接管(计划缺口，已补)：behavior 的 runActions 会在动手前先把朗读文案缓存好，
+   *    而 'next' 与 'play' 是连在一起的 ['next','play'] —— 它念的是**翻页前**那一项，
+   *    在复习队列里就是"刚答完一道微测验，又把这道题重念一遍"。同理，卡片要是走
+   *    behavior 的 play→readEnd→record，会白录 5 秒、甚至把录音当答案识别。
+   * ⚠️ 转调走 `this.startWindow()` 这类**合并到页面上的**方法(不碰 `.methods` 运行时形状)。
+   */
+  runActions(actions) {
+    this.syncReviewRow()   // behavior 已先 setData 过新阶段，这里同步状态条文案
+    const rest = []
+    let wantNext = false
+    let wantPlay = false
+    ;(actions || []).forEach((a) => {
+      if (a === 'next') wantNext = true
+      else if (a === 'play') wantPlay = true
+      else rest.push(a)
+    })
+    rest.forEach((a) => this.runOneAction(a))
+    if (wantNext) {
+      this._suppressPlay = true   // 'next' 自己负责接着念，别让随后的 'play' 再念一遍
+      this.reviewGoNext()
+    }
+    if (wantPlay && !this._suppressPlay) this.reviewPlayCurrent()
+    this._suppressPlay = false
+  },
+
+  /** 除 next/play 外的动作：与 behaviors/voice-quiz.js 的 runActions 逐条一致 */
+  runOneAction(a) {
+    if (a === 'stopAll') { tts.stopAll(); this.abortRecording() }
+    else if (a === 'record') this.startWindow()
+    else if (a === 'stopRecord') this.stopWindow()
+    else if (a === 'transcribe') this.upload()
+    else if (a === 'commit') this.voiceCommit(this.data.voicePick)
+    else if (a === 'askRepeat') tts.play('没听清，再说一遍', {})
+    else if (a === 'remind') tts.play('说「下一题」可以跳过', {})
+    else if (a === 'openSource') this.voiceOpenSource()
+    else if (a === 'exit') this.voiceExit()
+    else if (a === 'reveal' && this.voiceReveal) this.voiceReveal()
+    else if (a === 'retry' && this.voiceRetry) this.voiceRetry()
+    // 'prev'：复习队列只向前，忽略
+  },
+
+  /** 'exit'(说「退出」/服务异常)：先按 behavior 的语义收尾，再让页面进入「暂停」态 */
+  voiceExit() {
+    this.voiceTeardown(false)
+    this.pauseReviewVoice()
   },
 
   noop() {}
