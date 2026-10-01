@@ -45,7 +45,8 @@ const cmds = [['下一题', 'next'], ['跳过', 'next'], ['不知道', 'next'],
   ['退出', 'quit'], ['结束', 'quit'],
   ['查看对错', 'reveal'], ['重答', 'retry'], ['再来一次', 'retry'],
   ['确认', 'confirm'], ['就这样', 'confirm'],
-  ['重选', 'redo'], ['清空', 'redo']]
+  ['重选', 'redo'], ['清空', 'redo'],
+  ['查看原文', 'source'], ['去读原文', 'source'], ['原文', 'source']]
 for (const [word, cmd] of cmds) {
   eq(parseAnswer(word, SINGLE), { kind: 'command', indexes: [], command: cmd }, word + ' -> ' + cmd)
 }

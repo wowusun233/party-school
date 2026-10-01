@@ -16,6 +16,9 @@ const COMMANDS = [
   ['retry', ['重答', '重做', '再来一次', '再答一次']],
   ['confirm', ['确认', '对了', '好了', '就这样', '没问题']],
   ['redo', ['重选', '清空', '重新选', '都去掉']],
+  // 用户实测:复习里要点卡片的「去读原文」是跳转到文章详情页(review/index.js:137 →
+  // /subpkg-learning/content-detail/index?content_id=<source_id>),所以语音侧是"收尾 + 交给页面跳转"。
+  ['source', ['查看原文', '去读原文', '读原文', '原文']],
 ]
 
 function normalize(text) {

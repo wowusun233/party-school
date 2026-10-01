@@ -81,7 +81,8 @@ r = go(st({ phase: 'waiting' }), 'recognized', { kind: 'command', command: 'next
 has(r.actions, 'next', 'waiting + 下一题 -> 跳过')
 is(r.state.phase, 'reading', '跳过之后继续读题')
 r = go(st({ phase: 'waiting' }), 'tick20s')
-has(r.actions, 'play', '20 秒没动静只播一句提醒,不自动跳题')
+// ⚠️ Task 3b:20 秒到点只播一句提醒(remind),不再整段重念题目(play)
+has(r.actions, 'remind', '20 秒没动静只播一句提醒,不自动跳题')
 is(r.state.phase, 'waiting', '提醒后仍停在 waiting')
 
 console.log('G. 多选:必须说确认才提交')
@@ -191,6 +192,29 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
   if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
   else bad('识别后没停录音')
+}
+
+console.log('N. waiting 20 秒:只播提醒,不重念题目')
+{
+  const { reduce, INITIAL } = require('../behaviors/voice-quiz')
+  const r = reduce(Object.assign({}, INITIAL, { phase: 'waiting' }), { type: 'tick20s' })
+  if (r.actions.join(',') === 'remind') ok('tick20s -> 只 remind(不再整段 play)')
+  else bad('tick20s 动作不对: ' + JSON.stringify(r.actions))
+  if (r.state.phase === 'waiting') ok('提醒后仍停在 waiting,不自动跳题')
+  else bad('提醒后阶段被改了: ' + r.state.phase)
+}
+
+console.log('O. 说「查看原文」-> 退出语音并交给页面跳转')
+{
+  const { reduce, INITIAL } = require('../behaviors/voice-quiz')
+  const r = reduce(Object.assign({}, INITIAL, { phase: 'reading', mode: 'review' }),
+    { type: 'recognized', kind: 'command', command: 'source', indexes: [] })
+  if (r.actions.indexOf('openSource') >= 0) ok('含 openSource(页面去跳文章详情)')
+  else bad('没有 openSource: ' + JSON.stringify(r.actions))
+  if (r.actions.indexOf('stopAll') >= 0) ok('跳走前先停播放/丢录音')
+  else bad('跳走前没收尾')
+  if (r.state.phase === 'idle') ok('跳走时语音模式退出(idle)')
+  else bad('阶段没回 idle: ' + r.state.phase)
 }
 
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))

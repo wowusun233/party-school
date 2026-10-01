@@ -89,7 +89,8 @@ function reduce(state, event) {
     case 'waiting': {
       const cmd = handleCommand(s, event)
       if (cmd) return cmd
-      if (t === 'tick20s') return { state: s, actions: ['play'] }
+      // ⚠️ Task 3b:20 秒只播一句提醒(remind),不是整段重念题目;也不自动跳题。
+      if (t === 'tick20s') return { state: s, actions: ['remind'] }
       break
     }
 
@@ -123,6 +124,9 @@ function handleCommand(s, event) {
       return null
     case 'redo':
       return { state: st(s, { pick: [] }), actions: ['commit'] }
+    // 说「查看原文」= 收尾(停播放/丢录音)+ 退出语音,跳转交给页面钩子 voiceOpenSource()
+    case 'source':
+      return { state: st(s, { phase: 'idle', pick: [], retryCount: 0 }), actions: ['stopAll', 'exit', 'openSource'] }
     default:
       return null
   }
@@ -195,6 +199,12 @@ const behavior = Behavior({
           pick: this.data.voicePick || [], index: 0, mode: this.voiceMode2(), qtype: this.voiceQtype() },
         event
       )
+      // ⚠️ Task 3b:waiting 里 20 秒没动静 → tick20s 只播一句提醒(计划声明了 IDLE_TICK_MS 却没人接线)。
+      //    进入 waiting 起表;任何下一次 dispatch 或 voiceTeardown 都会清表。
+      clearTimeout(this._idle)
+      if (r.state.phase === 'waiting') {
+        this._idle = setTimeout(() => this.dispatch({ type: 'tick20s' }), IDLE_TICK_MS)
+      }
       this.setData({
         voicePhase: r.state.phase,
         voicePick: r.state.pick,
@@ -232,6 +242,9 @@ const behavior = Behavior({
         else if (a === 'reveal') this.voiceReveal && this.voiceReveal()
         else if (a === 'retry') this.voiceRetry && this.voiceRetry()
         else if (a === 'askRepeat') tts.play('没听清，再说一遍', {})
+        // ⚠️ Task 3b:remind 只播提醒,不重念题目;openSource 把跳转交给页面钩子
+        else if (a === 'remind') tts.play('说「下一题」可以跳过', {})
+        else if (a === 'openSource') this.voiceOpenSource && this.voiceOpenSource()
         else if (a === 'exit') this.voiceTeardown(false)
       }
     },
