@@ -8,7 +8,7 @@ global.wx = global.wx || {
 }
 global.Behavior = global.Behavior || ((def) => def)
 
-const { reduce, INITIAL } = require('../behaviors/voice-quiz')
+const { reduce, INITIAL } = require('../utils/voice-quiz-core')
 
 let passed = 0, failed = 0
 function ok(m) { passed++; console.log('  ok   ' + m) }
@@ -156,7 +156,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
   require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true, exports: fakeTts }
   delete require.cache[require.resolve('../behaviors/voice-quiz')]
-  const { behavior } = require('../behaviors/voice-quiz')
+  const quizBehavior = require('../behaviors/voice-quiz')
 
   const host = {
     // ⚠️ 计划 K 段补丁:voiceMode 必须是 false —— 为 true 时 onToggleVoice 是「关」(走收尾),不会读题
@@ -169,7 +169,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
     voiceReveal() { calls.push('reveal') },
     voiceRetry() { calls.push('retry') },
   }
-  for (const k of Object.keys(behavior.methods)) host[k] = behavior.methods[k].bind(host)
+  for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
 
   host.onToggleVoice()
   if (calls.indexOf('stopAll') >= 0 && calls.indexOf('play') >= 0) ok('开启语音模式 -> 停播放后再读题')
@@ -196,7 +196,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
 
 console.log('N. waiting 20 秒:只播提醒,不重念题目')
 {
-  const { reduce, INITIAL } = require('../behaviors/voice-quiz')
+  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
   const r = reduce(Object.assign({}, INITIAL, { phase: 'waiting' }), { type: 'tick20s' })
   if (r.actions.join(',') === 'remind') ok('tick20s -> 只 remind(不再整段 play)')
   else bad('tick20s 动作不对: ' + JSON.stringify(r.actions))
@@ -206,7 +206,7 @@ console.log('N. waiting 20 秒:只播提醒,不重念题目')
 
 console.log('O. 说「查看原文」-> 退出语音并交给页面跳转')
 {
-  const { reduce, INITIAL } = require('../behaviors/voice-quiz')
+  const { reduce, INITIAL } = require('../utils/voice-quiz-core')
   const r = reduce(Object.assign({}, INITIAL, { phase: 'reading', mode: 'review' }),
     { type: 'recognized', kind: 'command', command: 'source', indexes: [] })
   if (r.actions.indexOf('openSource') >= 0) ok('含 openSource(页面去跳文章详情)')

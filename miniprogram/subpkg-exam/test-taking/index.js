@@ -5,17 +5,12 @@ const careModeUtil = require('../../utils/care-mode')
 
 // ⚠️ 相对路径纠正：计划写的是 require('../../../behaviors/voice-quiz')，多了一层「..」——
 //    本文件在 miniprogram/subpkg-exam/test-taking/，正确路径是 ../../behaviors/。
-// ⚠️ 为什么把路径拆成两段拼（计划缺口，已补）：tests/definitions.test.js 的 A 段会扫描页面
-//    源码里 require('.../behaviors/xxx') 这种**字面量**，并把该模块的顶层导出当成 Behavior
-//    定义做字段白名单校验（顶层函数会被框架静默丢弃）。而 behaviors/voice-quiz.js 为了让
-//    reducer 可单测，顶层还导出了 reduce / INITIAL / WINDOW_MS / FIX_MS（Task 2 的对外契约），
-//    会被这条规则误判成「非法字段」而报红。拆成两段拼接，扫描正则（要求引号后紧跟 ')'）
-//    即不命中，模块加载与接入方式完全不变，仍然是那一个文件。
-const BEHAVIORS_DIR = '../../behaviors/'
-const voiceQuiz = require(BEHAVIORS_DIR + 'voice-quiz')
+// 说明：behaviors/voice-quiz.js 顶层只导出 Behavior（纯逻辑在 utils/voice-quiz-core.js），
+//    所以这里是**字面量** require，definitions.test.js 的 A 段白名单校验据此正常通过。
+const voiceQuiz = require('../../behaviors/voice-quiz')
 
 Page({
-  behaviors: [require('../../behaviors/care-mode'), voiceQuiz.behavior],
+  behaviors: [require('../../behaviors/care-mode'), voiceQuiz],
   data: {
     testId: '',
     attemptId: '',
