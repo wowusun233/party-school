@@ -43,7 +43,15 @@ function reduce(state, event) {
 
     case 'reading':
       if (t === 'readEnd') return { state: st(s, { phase: 'listening' }), actions: ['record'] }
-      if (t === 'recognized') return handleCommand(s, event)
+      // ⚠️ Task 6:这里**不能**直接 `return handleCommand(s, event)` —— 它可能返回 null
+      //    (指令只在特定阶段有意义,例如 confirm 只在 fixing),而 null 传给 behavior 的
+      //    dispatch 会在读 r.state.phase 时抛 TypeError。更要紧的是迟到的识别结果:
+      //    5 秒窗已结束、识别还在上传时用户点了「跳过本题」,阶段已翻到 reading,
+      //    识别结果随后才回来 —— 那时必须**忽略**它(它属于上一题),绝不能落到新题上。
+      if (t === 'recognized') {
+        const cmd = handleCommand(s, event)
+        if (cmd) return cmd
+      }
       break
 
     case 'listening':
@@ -112,6 +120,10 @@ function handleCommand(s, event) {
   switch (event.command) {
     case 'next':
       return { state: st(s, { phase: 'reading', pick: [], retryCount: 0 }), actions: ['next', 'play'] }
+    // Task 6:说「上一题」→ 翻回去并接着读题。答案存在**页面** data 里,reducer 一行都不碰
+    //    (所以「已答内容还在」),这里只清掉语音侧本题的 pick,免得它跟到上一题去。
+    case 'prev':
+      return { state: st(s, { phase: 'reading', pick: [], retryCount: 0 }), actions: ['prev', 'play'] }
     case 'repeat':
       return { state: st(s, { phase: 'reading', pick: [], retryCount: 0 }), actions: ['play'] }
     case 'quit':
@@ -125,6 +137,11 @@ function handleCommand(s, event) {
         return { state: st(s, { phase: 'reading', pick: [] }), actions: ['next', 'play'] }
       }
       return null
+    // ⚠️ Task 6 核心设计原则:不可逆动作(交卷/提交)不允许语音执行。
+    //    练习与考试一视同仁 —— 只播一句「这一步要你自己点」并停在 waiting,
+    //    真正的提交仍然只能靠用户手点按钮 + 原来的确认框。
+    case 'submit':
+      return { state: st(s, { phase: 'waiting' }), actions: ['askManual'] }
     case 'redo':
       return { state: st(s, { pick: [] }), actions: ['commit'] }
     // 说「查看原文」= 收尾(停播放/丢录音)+ 退出语音,跳转交给页面钩子 voiceOpenSource()

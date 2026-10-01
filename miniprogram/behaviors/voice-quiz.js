@@ -99,10 +99,14 @@ module.exports = Behavior({
     },
 
     runActions(actions, first) {
-      const texts = this.voiceTexts ? this.voiceTexts() : {}
       for (const a of actions) {
         if (a === 'stopAll') { tts.stopAll(); this.abortRecording() }
         else if (a === 'play') {
+          // ⚠️ Task 6:朗读文案必须在**执行到这个动作时**才取。'next'/'prev' 与 'play' 是连在一起
+          //    的 ['next','play'],翻页发生在前面 —— 若像原来那样在循环开头取一次,念的永远是
+          //    **翻页前**那一题(subpkg-learning/review/index.js:540 记的同一个坑)。
+          //    考试里念错题 = 用户照着上一题作答,必须修在这里。
+          const texts = this.voiceTexts ? this.voiceTexts() : {}
           // ⚠️ 播放前必须丢录音:麦克风和扬声器互抢
           this.abortRecording()
           tts.play(first && texts.question ? texts.question : (texts.question || ''), {
@@ -119,6 +123,13 @@ module.exports = Behavior({
         else if (a === 'reveal') this.voiceReveal && this.voiceReveal()
         else if (a === 'retry') this.voiceRetry && this.voiceRetry()
         else if (a === 'askRepeat') tts.play('没听清，再说一遍', {})
+        // ⚠️ Task 6:说「交卷/提交」时**只播一句话**——不调任何提交入口。
+        //    文案由页面按 mode 给(考试说「交卷需要手动确认」/练习说「提交需要你自己点一下」),
+        //    状态机不认识页面语义,所以这里只兜一句通用话术。
+        else if (a === 'askManual') {
+          const texts = this.voiceTexts ? this.voiceTexts() : {}
+          tts.play(texts.manualConfirm || '这一步需要你自己点，语音不能代劳', {})
+        }
         // ⚠️ Task 3b:remind 只播提醒,不重念题目;openSource 把跳转交给页面钩子
         else if (a === 'remind') tts.play('说「下一题」可以跳过', {})
         else if (a === 'openSource') this.voiceOpenSource && this.voiceOpenSource()

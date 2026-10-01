@@ -684,12 +684,17 @@ Page({
     const stem = q.content || q.stem || q.question || ''
     const opts = (q._options || q.options || []).map((o, i) =>
       this.getOptionLabel(i) + '。' + (o.text || o.label || o.content || o))
-    // 状态条主文案（计划缺口，已补）：计划只给了 voiceMainTextOf，没说谁来调。状态机每次派发
-    // 动作前都会先来这里取朗读文案（behavior 的 runActions 第一行），而此时它的 setData 已经
-    // 落过（voicePhase / voicePick 都是新的）—— 顺着这个固定调用点把主文案同步好，
-    // 页面就不必去改 behavior 内部的 setData / dispatch。
+    // 状态条主文案（计划缺口，已补）：计划只给了 voiceMainTextOf，没说谁来调。状态机每次要
+    // 「播一句话」之前都会先来这里取文案（behavior 的 runActions 里 play/askManual 两个分支），
+    // 而此时它的 setData 已经落过（voicePhase / voicePick 都是新的）—— 顺着这个固定调用点把
+    // 主文案同步好，页面就不必去改 behavior 内部的 setData / dispatch。
     this.syncVoiceStatusText()
-    return { question: '第 ' + (this.data.currentIndex + 1) + ' 题。' + stem + '。' + opts.join('。') }
+    // Task 6：说「交卷 / 提交」时状态机只会播一句提示（绝不提交），说什么由页面给 ——
+    // 只有页面知道自己在正式考试还是练习，文案必须不同。
+    const manualConfirm = this.data.mode === 'practice'
+      ? '提交需要你自己点一下'
+      : '交卷需要手动确认，请点右下角交卷'
+    return { question: '第 ' + (this.data.currentIndex + 1) + ' 题。' + stem + '。' + opts.join('。'), manualConfirm }
   },
 
   syncVoiceStatusText() {

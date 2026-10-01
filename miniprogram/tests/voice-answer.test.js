@@ -46,7 +46,10 @@ const cmds = [['下一题', 'next'], ['跳过', 'next'], ['不知道', 'next'],
   ['查看对错', 'reveal'], ['重答', 'retry'], ['再来一次', 'retry'],
   ['确认', 'confirm'], ['就这样', 'confirm'],
   ['重选', 'redo'], ['清空', 'redo'],
-  ['查看原文', 'source'], ['去读原文', 'source'], ['原文', 'source']]
+  ['查看原文', 'source'], ['去读原文', 'source'], ['原文', 'source'],
+  // Task 6:考试要能翻回上一题 / 说「交卷」
+  ['上一题', 'prev'], ['前一个', 'prev'],
+  ['交卷', 'submit'], ['提交', 'submit']]
 for (const [word, cmd] of cmds) {
   eq(parseAnswer(word, SINGLE), { kind: 'command', indexes: [], command: cmd }, word + ' -> ' + cmd)
 }
@@ -63,6 +66,19 @@ console.log('G. 听不懂 / 空')
 eq(parseAnswer('', SINGLE), { kind: 'unknown', indexes: [], command: null }, '空串')
 eq(parseAnswer('今天洗衣机响了', SINGLE), { kind: 'unknown', indexes: [], command: null }, '无关内容')
 eq(parseAnswer(null, SINGLE), { kind: 'unknown', indexes: [], command: null }, 'null 不崩')
+
+console.log('H. Task 6:「上一题」必须是指令,不能掉进选项解析')
+// ⚠️ 这条是 Task 6 的真 bug 证据:不显式认「上一题」时,pickIndexes 会把「一」当中文数字,
+//    解析成 option[0] —— 考试里说「上一题」= 把本题答案改成 A。
+eq(parseAnswer('上一题', SINGLE), { kind: 'command', indexes: [], command: 'prev' },
+  '上一题 -> prev(而不是选 A)')
+eq(parseAnswer('返回上一题', SINGLE), { kind: 'command', indexes: [], command: 'prev' }, '返回上一题 -> prev')
+eq(parseAnswer('前一个', SINGLE), { kind: 'command', indexes: [], command: 'prev' }, '前一个 -> prev')
+
+console.log('H2. Task 6:交卷 / 提交')
+eq(parseAnswer('交卷', SINGLE), { kind: 'command', indexes: [], command: 'submit' }, '交卷 -> submit')
+eq(parseAnswer('交卷了', SINGLE), { kind: 'command', indexes: [], command: 'submit' }, '交卷了 -> submit')
+eq(parseAnswer('提交答案', SINGLE), { kind: 'command', indexes: [], command: 'submit' }, '提交答案 -> submit')
 
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)
