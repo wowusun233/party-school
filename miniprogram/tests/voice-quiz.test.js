@@ -1,3 +1,13 @@
+// ⚠️ 小程序全局(Behavior/wx)在 Node 里不存在:必须在 require 行为文件之前补上
+//    (照 tests/voice-input.test.js:34,42 的做法)。K 段会再用假 tts/asr 覆盖一遍。
+global.wx = global.wx || {
+  getStorageSync: () => true,
+  setStorageSync: () => {},
+  setKeepScreenOn: () => {},
+  showToast: () => {},
+}
+global.Behavior = global.Behavior || ((def) => def)
+
 const { reduce, INITIAL } = require('../behaviors/voice-quiz')
 
 let passed = 0, failed = 0
@@ -110,6 +120,78 @@ console.log('J. 异常兜底')
 r = go(st({ phase: 'listening' }), 'error')
 is(r.state.phase, 'idle', '服务异常 -> 回 idle(回手动答题)')
 has(r.actions, 'stopAll', '异常要停播放/录音')
+
+console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
+{
+  // ⚠️ 小程序全局(Behavior/wx)在 Node 里不存在,必须先补上 —— 照 tests/voice-input.test.js:34,42 的做法
+  global.wx = {
+    getStorageSync: () => true,
+    setStorageSync: () => {},
+    setKeepScreenOn: () => {},
+    showToast: () => {},
+  }
+  global.Behavior = (def) => def
+
+  const path = require('path')
+  const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+  const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+  const calls = []
+  let hooks = {}
+  const fakeAsr = {
+    // ⚠️ 计划 K 段补丁:startRecord(hooks) 必须把录音回调接住 ——
+    //    本次录音的文件路径只能从 onStop 的 tempFilePath 拿(见 utils/asr.js:117)
+    startRecord: (h) => { calls.push('record'); hooks = h || {} },
+    stopRecord: (d) => calls.push('stopRecord:' + !!d),
+    abortRecording: () => calls.push('abort'),
+    isRecording: () => false,
+    cleanupFile: () => calls.push('cleanup'),
+    clampText: (t) => t,
+    transcribe: (p, o) => { calls.push('transcribe'); hooks = o },
+  }
+  const fakeTts = {
+    stopAll: () => calls.push('stopAll'),
+    play: (text, o) => { calls.push('play'); hooks = o || {} },
+  }
+  require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
+  require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true, exports: fakeTts }
+  delete require.cache[require.resolve('../behaviors/voice-quiz')]
+  const { behavior } = require('../behaviors/voice-quiz')
+
+  const host = {
+    // ⚠️ 计划 K 段补丁:voiceMode 必须是 false —— 为 true 时 onToggleVoice 是「关」(走收尾),不会读题
+    data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [] },
+    setData(o) { Object.assign(this.data, o) },
+    voiceQuestionText: () => '题干',
+    voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
+    voiceCommit(indexes) { calls.push('commit:' + indexes.join(',')) },
+    voiceGoto(d) { calls.push('goto:' + d) },
+    voiceReveal() { calls.push('reveal') },
+    voiceRetry() { calls.push('retry') },
+  }
+  for (const k of Object.keys(behavior.methods)) host[k] = behavior.methods[k].bind(host)
+
+  host.onToggleVoice()
+  if (calls.indexOf('stopAll') >= 0 && calls.indexOf('play') >= 0) ok('开启语音模式 -> 停播放后再读题')
+  else bad('开启没按顺序调 tts: ' + JSON.stringify(calls))
+
+  hooks.onEnd && hooks.onEnd()
+  if (calls.indexOf('record') >= 0) ok('读题播完 -> onEnd 自动开录音')
+  else bad('onEnd 没有触发录音')
+
+  // ⚠️ 计划 K 段补丁:① 录音停止回调是异步的,同步测试里手动把本次录音文件交给副作用层;
+  //    ② 5 秒窗到点(windowEnd)才会上传识别,这里手动收窗口(测试不等 5 秒)
+  hooks.onDone && hooks.onDone({ tempFilePath: 'a.mp3' })
+  clearTimeout(host._win)
+  host.dispatch({ type: 'windowEnd' })
+  if (calls.indexOf('transcribe') >= 0) ok('5 秒窗到点 -> 停止录音并上传识别')
+  else bad('窗口到点没上传识别: ' + JSON.stringify(calls))
+
+  hooks.onDone && hooks.onDone({ text: 'B', filePath: '' })
+  if (calls.indexOf('commit:1') >= 0) ok('识别到 B -> 调 voiceCommit([1]) 让页面落答案')
+  else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
+  if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
+  else bad('识别后没停录音')
+}
 
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)
