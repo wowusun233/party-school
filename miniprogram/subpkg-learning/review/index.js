@@ -2,7 +2,11 @@ const api = require('../../services/api')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
-const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../../utils/voice-review')
+const { buildQueueScript, summarize, cardIntroText, pickBodyText, cardWindowDecision } = require('../../utils/voice-review')
+// Task 12:念正文的插话窗常量(CARD_CMD_WINDOW_MS)与"播完到开录"的缓冲,与状态机共用一份
+const { CARD_CMD_WINDOW_MS, RECORD_ARM_MS } = require('../../utils/voice-quiz-core')
+// Task 12:插话窗的识别结果也只做"文本 → 指令"的解析,与答题页同一个解析器
+const { parseAnswer } = require('../../utils/voice-answer')
 // ⚠️ Task 11:voiceTeardown 是 behavior 的方法，页面要覆写(清 voiceCardReading)就得能转调它本身。
 //    这里保持**字面量** require —— tests/definitions.test.js 正是靠扫 `require('...behaviors/...')`
 //    才把 behaviors/voice-quiz.js 纳入「顶层字段白名单」检查(Task 4 记录里的"绕测"是反面教材)。
@@ -328,6 +332,8 @@ Page({
     const from = this.data.reviewPaused ? Math.min(this.data.reviewIndex, script.length - 1) : 0
     wx.setKeepScreenOn({ keepScreenOn: true })
     this._quizSubmitted = false
+    // Task 12:插话窗的授权提示一轮最多一次(见 cardListenWindow)
+    this._cardAuthAsked = false
     this.setData({
       reviewVoiceMode: true,
       reviewPaused: false,
@@ -350,6 +356,10 @@ Page({
   /** 收尾三件事(停播放 + 丢录音 + 关屏幕常亮) + 进度留在 reviewIndex 上 */
   pauseReviewVoice() {
     if (!this.data.reviewVoiceMode) return
+    // Task 12:退出/离开时插话窗的定时器必须清掉 —— 否则它到点还会去 stopRecord,
+    // 把一次"用户已经离开"的录音推到识别,识别结果再回来乱动队列。
+    clearTimeout(this._cardWin)
+    clearTimeout(this._cardArm)
     this.voiceTeardown()
     this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true, voiceCardReading: false })
     this.syncReviewRow()
@@ -363,6 +373,9 @@ Page({
    * (顶层 `voiceQuiz` 拿到的就是 Behavior 定义对象，方法在 `.methods` 里)。
    */
   voiceTeardown(alsoSetData = true) {
+    // Task 12:插话窗定时器也要清(同 pauseReviewVoice 的理由:退出后它还会去停录音)
+    clearTimeout(this._cardWin)
+    clearTimeout(this._cardArm)
     voiceQuiz.methods.voiceTeardown.call(this, alsoSetData)
     this.setData({ voiceCardReading: false })
   },
@@ -405,10 +418,15 @@ Page({
    * 三条硬要求：
    *   ① 先播开场白点题(cardIntroText)，再按 500 字分块念正文
    *      —— 取正文的路径与 content-detail/index.js:86-99,200-207 完全一致
-   *      (`api.getContentDetail(id)` → `body_text` → `splitForTTS(text, 500)` → `playChunks`);
+   *      (`api.getContentDetail(id)` → `body_text` → `splitForTTS(text, 500)` → 逐块朗读);
    *   ② 取不到正文(没 source_id / 接口失败 / 正文为空)就播「这一项没有正文，跳过。」然后下一项,
    *      **绝不回退成念标题**;
-   *   ③ `playChunks` 的 onEnd / onError 都要接:语音服务挂了也必须能继续下一项,不能卡死在卡片上。
+   *   ③ 播放的 onEnd / onError 都要接:语音服务挂了也必须能继续下一项,不能卡死在卡片上。
+   *
+   * ⚠️ Task 12(A 方案):原来这里是 `tts.playChunks(...)` 一口气念到底 —— 念正文期间
+   *    没有任何录音通道,想跳过只能擦手点屏幕。现在改成**逐块播 + 每块之间开插话窗**
+   *    (`playCardChunks` / `cardListenWindow`),说「下一项 / 退出 / 再说一遍」才动手,
+   *    听不懂就安静地继续念下一块。
    */
   async reviewReadCard(item) {
     // 取正文要走网络:期间用户可能已经说「下一项」/退出 —— 迟到的结果必须作废,
@@ -439,13 +457,107 @@ Page({
     }
     tts.stopAll()
     tts.play(cardIntroText(item.title), {
-      onEnd: () => {
-        tts.playChunks(tts.splitForTTS(text, 500), {
-          onEnd: () => this.reviewGoNext(),
-          onError: () => this.reviewGoNext()
+      onEnd: () => this.playCardChunks(item, tts.splitForTTS(text, 500), 0, seq),
+      onError: () => this.playCardChunks(item, tts.splitForTTS(text, 500), 0, seq)
+    })
+  },
+
+  /**
+   * Task 12:念正文的第 i 块。念完不直接接下一块,而是先开一个插话窗(`cardListenWindow`)。
+   * ⚠️ `seq` 一路带着走(与 `_cardSeq` 同一套守卫):取正文期间用户跳项/退出后,
+   *    迟到的 `onEnd` 不能把上一项的正文念到当前项头上。
+   */
+  playCardChunks(item, chunks, i, seq) {
+    if (!this.data.reviewVoiceMode || seq !== this._cardSeq) return
+    const list = chunks || []
+    if (i >= list.length) { this.reviewGoNext(); return }
+    tts.play(list[i], {
+      onEnd: () => this.cardListenWindow(item, list, i, seq),
+      onError: () => { if (this.data.reviewVoiceMode && seq === this._cardSeq) this.reviewGoNext() }
+    })
+  },
+
+  /**
+   * Task 12:每念完一块开 2.5 秒插话窗,只听「下一项 / 退出 / 再说一遍」。
+   *
+   * 三条硬要求(照 Global Constraints 的"严格交替"与"不能弹一堆提示"来):
+   *   ① **严格交替**:播放刚结束才轮到这里(要开录),开录前先 `abortRecording()` 丢旧录音;
+   *      开录前 `tts.stopAll()` 保证扬声器已让出音频通道 —— 两块之间来回切也不抢麦。
+   *   ② **安静地失败**:录音失败 / 没权限 / 听不懂 → 什么都不说、什么都不弹,
+   *      继续念下一块(`playCardChunks(i+1)`)—— 绝不能卡死,也不能每 40 秒弹一次提示。
+   *      唯一会出现的提示是 `asr.ensureRecordAuth` 自己的授权 modal,且**一轮语音复习最多一次**
+   *      (用户点「用打字」/拒绝过之后,本轮其余插话窗直接跳过,屏幕上的「下一项」胶囊仍然可用)。
+   *   ③ **迟到的结果作废**:`seq !== this._cardSeq`(用户中途跳项/退出)或已不在语音复习中时,
+   *      识别结果一律丢弃,不许再动队列。
+   */
+  cardListenWindow(item, chunks, i, seq) {
+    clearTimeout(this._cardWin)
+    if (CARD_CMD_WINDOW_MS <= 0) { this.playCardChunks(item, chunks, i + 1, seq); return }
+    if (!this.data.reviewVoiceMode || seq !== this._cardSeq) return
+    // ① 播放已结束(tts 的 token 已失效),这里再兜一次,并丢掉可能残留的录音
+    tts.stopAll()
+    this.abortRecording()
+    if (this._cardAuthAsked) { this.playCardChunks(item, chunks, i + 1, seq); return }
+
+    let hooked = false
+    const start = () => {
+      if (hooked) return              // 授权回调理论上只来一次,兜一手
+      hooked = true
+      clearTimeout(this._cardArm)
+      this._cardArm = setTimeout(() => {
+        if (!this.data.reviewVoiceMode || seq !== this._cardSeq) return
+        this._cardPending = false
+        this._recording = true        // 与 behavior 同款守卫:abortRecording() 据此决定要不要丢
+        asr.startRecord({
+          onDone: (res) => {
+            this._recording = false
+            const file = (res && res.tempFilePath) || ''
+            if (!file) { if (this._cardPending) this.playCardChunks(item, chunks, i + 1, seq); return }
+            if (this._cardPending) this.uploadCardWindow(file, item, chunks, i, seq)
+          },
+          onError: () => {
+            this._recording = false
+            this._cardPending = false
+            // ② 录音失败静默继续念(不弹提示)
+            if (this.data.reviewVoiceMode && seq === this._cardSeq) this.playCardChunks(item, chunks, i + 1, seq)
+          }
         })
+        this._cardWin = setTimeout(() => {
+          this._cardPending = true
+          asr.stopRecord(false)       // false = 保留结果去识别(与 behavior 的 stopWindow 一致)
+        }, CARD_CMD_WINDOW_MS)
+      }, RECORD_ARM_MS)
+    }
+
+    try {
+      asr.ensureRecordAuth({
+        onGranted: start,
+        // ② 没权限:标记本轮不再问,安静地继续念(ensureRecordAuth 自己会弹一次退路 modal)
+        onDenied: () => { this._cardAuthAsked = true; this.playCardChunks(item, chunks, i + 1, seq) }
+      })
+    } catch (e) {
+      this.playCardChunks(item, chunks, i + 1, seq)
+    }
+  },
+
+  /** Task 12:插话窗的录音去识别,再把结果交给 cardWindowDecision(只认指令,其余忽略) */
+  uploadCardWindow(filePath, item, chunks, i, seq) {
+    this._cardPending = false
+    asr.transcribe(filePath, {
+      onDone: (res) => {
+        asr.cleanupFile(filePath)
+        // ③ 用户已跳项/退出(迟到的识别结果):直接扔掉
+        if (!this.data.reviewVoiceMode || seq !== this._cardSeq) return
+        const act = cardWindowDecision(parseAnswer((res && res.text) || '', []))
+        if (act === 'next') { this.onReviewSkipCard(); return }
+        if (act === 'quit') { this.onToggleReviewVoice(); return }
+        if (act === 'repeat') { this.playCardChunks(item, chunks, i, seq); return }   // 重念这一块
+        this.playCardChunks(item, chunks, i + 1, seq)                                  // ignore → 继续念
       },
-      onError: () => this.reviewGoNext()
+      onFail: () => {
+        asr.cleanupFile(filePath)
+        if (this.data.reviewVoiceMode && seq === this._cardSeq) this.playCardChunks(item, chunks, i + 1, seq)
+      }
     })
   },
 
@@ -558,6 +670,12 @@ Page({
     if (!this.data.reviewVoiceMode) return
     // 正文是几分钟的长音频：先掐掉再走，否则旧声音会念到下一项头上
     // (同 runActions 里 'next' 的处理)。
+    // Task 12:插话窗里可能正录着音(用户手点胶囊跳过)—— 一并丢录音 + 清窗,
+    // 否则 2.5 秒到点它还会去 stopRecord/识别(Task 11 只有手点这一条路时还不需要这步)。
+    clearTimeout(this._cardWin)
+    clearTimeout(this._cardArm)
+    this.abortRecording()
+    this._cardPending = false
     tts.stopAll()
     this.setData({ voiceCardReading: false })
     this.reviewGoNext()
