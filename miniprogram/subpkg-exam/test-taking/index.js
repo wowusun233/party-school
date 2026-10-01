@@ -2,6 +2,8 @@ const api = require('../../services/api')
 const { streamNdjson } = require('../../utils/stream')
 const tts = require('../../utils/tts')
 const careModeUtil = require('../../utils/care-mode')
+// 选项字母:纯函数在 utils/option-label.js(真机上"圈里空白"就是没先转数字,见那里的注释)
+const { optionLabel } = require('../../utils/option-label')
 
 // ⚠️ 相对路径纠正：计划写的是 require('../../../behaviors/voice-quiz')，多了一层「..」——
 //    本文件在 miniprogram/subpkg-exam/test-taking/，正确路径是 ../../behaviors/。
@@ -575,7 +577,9 @@ Page({
   },
 
   getOptionLabel(index) {
-    return String.fromCharCode(65 + index) // A, B, C, D...
+    // ⚠️ 不能写 String.fromCharCode(65 + index):下标若是字符串 '0',65 + '0' = '650',
+    //    fromCharCode(650) 是个字体里没有的怪字符 —— 真机上表现为**选项圈里空白**。
+    return optionLabel(index)
   },
 
   // Submit Test / Practice
