@@ -90,8 +90,8 @@
     </view>
   </view>
 
-  <!-- Question Display -->
-  <scroll-view class="question-area" scroll-y scroll-top="{{scrollTop}}">
+  <!-- Question Display（语音模式切到「只看状态」时整块收起，只留底部状态条） -->
+  <scroll-view class="question-area" scroll-y scroll-top="{{scrollTop}}" wx:if="{{showStem}}">
     <view class="question-card" wx:if="{{currentQuestion}}">
       <!-- Question Type Badge -->
       <view class="tag tag-stamp tag-red q-type-badge">
@@ -101,8 +101,8 @@
         <text class="q-score" wx:if="{{currentQuestion.score}}">（{{currentQuestion.score}}分）</text>
       </view>
 
-      <!-- Question Stem -->
-      <view class="q-stem">
+      <!-- Question Stem（语音模式放大到 40rpx，契约见 §Global Constraints） -->
+      <view class="q-stem {{voiceMode ? 'q-stem--voice' : ''}}">
         <text>{{currentQuestion.content || currentQuestion.stem || currentQuestion.question || ''}}</text>
       </view>
 
@@ -159,6 +159,24 @@
       </view>
     </view>
   </scroll-view>
+
+  <!-- 语音模式：常驻一行（未开启=开关，开启=状态条）。位置固定，界面不跳 -->
+  <view class="voice-row {{voiceMode ? 'on' : ''}} {{voicePhase}}">
+    <view class="voice-icon">
+      <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
+    </view>
+    <view class="voice-text">
+      <text class="vt-main">{{voiceMode ? voiceMainText : '语音模式 · 免手听题答题'}}</text>
+      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHint}}</text>
+    </view>
+    <block wx:if="{{!voiceMode}}">
+      <switch class="voice-switch" checked="{{false}}" bindchange="onToggleVoice" color="#D94234" />
+    </block>
+    <block wx:else>
+      <text class="voice-pill" bindtap="onVoiceToggleStem">{{showStem ? '只看状态' : '显示题目'}}</text>
+      <text class="voice-pill" bindtap="onVoiceQuit">退出</text>
+    </block>
+  </view>
 
   <!-- Bottom Bar: Navigation + Submit -->
   <view class="bottom-bar">

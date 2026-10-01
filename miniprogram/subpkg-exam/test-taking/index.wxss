@@ -563,3 +563,34 @@ nav-bar {
   color: #A32A29;
 }
 .replay-stem-hover { opacity: 0.85; }
+
+/* ── 语音模式：常驻一行（关闭=开关，开启=状态条） ───────────────────── */
+/*  数值即设计契约（§Global Constraints），不要改。 */
+.voice-row {
+  display: flex; align-items: center; height: 46px; margin: 0 14px 8px;
+  border-radius: 8px; background: #FFFFFF; padding: 0 10px;
+}
+.voice-row.on.reading  { background: #F1ECDD; }
+.voice-row.on.listening { background: #FBE3DF; border: 1px solid #A32A29; }
+.voice-row.on.listening .vt-main, .voice-row.on.listening .vi-cap,
+.voice-row.on.listening .vi-arc, .voice-row.on.listening .vi-stem { color: #A32A29; }
+.voice-row.on.fixing, .voice-row.on.waiting { background: #FBF0DC; border: 1px solid #B8741A; }
+.voice-row.on.revealed { background: #EBF1EB; }
+.voice-text { flex: 1; display: flex; flex-direction: column; margin-left: 8px; }
+.vt-main { font-size: 28rpx; color: #3A362F; }
+.vt-sub  { font-size: 19rpx; color: #6B665C; }
+.voice-pill {
+  font-size: 24rpx; color: #6B665C; background: #EFE9DA;
+  height: 28px; line-height: 28px; padding: 0 12px; border-radius: 14px; margin-left: 8px;
+}
+.voice-icon { position: relative; width: 18px; height: 18px; }
+.vi-cap { position: absolute; left: 50%; top: 3px; width: 8px; height: 12px; margin-left: -4px;
+          border-radius: 4px; background: #6B665C; }
+.vi-arc { position: absolute; left: 50%; top: 5px; width: 16px; height: 16px; margin-left: -8px;
+          box-sizing: border-box; border: 1px solid #6B665C; border-top-color: transparent;
+          border-radius: 50%; }
+.vi-stem { position: absolute; left: 50%; top: 20px; width: 1px; height: 3px; margin-left: -0.5px;
+           background: #6B665C; }
+
+/* 语音模式：题干 40rpx（平时 34rpx，见 §Global Constraints 尺寸契约） */
+.q-stem--voice { font-size: 40rpx; }
