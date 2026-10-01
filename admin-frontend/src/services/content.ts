@@ -27,6 +27,15 @@ export const contentAPI = {
 }
 
 export const uploadAPI = {
+  /**
+   * 生成视频发布信息:标题/摘要/分类/标签(标签不存在会自动创建)。
+   * filename + hint(可选)是最低依据;传 url 且后端装了 Whisper 时,
+   * 会先做语音识别,让 AI 按视频实际讲的内容成文。
+   * 超时放宽到 120s —— 首次语音识别含模型加载,全局的 30s 会提前掐断。
+   */
+  videoMeta: (data: { filename: string; hint: string; url?: string; use_asr?: boolean }) =>
+    request.post('/upload/video/meta', data, { timeout: 120000 }),
+
   uploadVideo: (file: File) => {
     const formData = new FormData()
     formData.append('file', file)

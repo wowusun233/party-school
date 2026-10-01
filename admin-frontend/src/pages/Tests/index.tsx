@@ -17,6 +17,7 @@ import {
   Row,
   Col,
   TreeSelect,
+  Tag,
   theme,
 } from 'antd'
 import {
@@ -36,7 +37,7 @@ dayjs.extend(utc)
 dayjs.extend(timezone)
 import ReactECharts from 'echarts-for-react'
 import { testAPI } from '../../services/test'
-import { paperAPI } from '../../services/paper'
+import { paperAPI, paperGroupAPI } from '../../services/paper'
 import { orgAPI } from '../../services/organization'
 import { userAPI } from '../../services/user'
 import PageHeader from '../../components/PageHeader'
@@ -136,6 +137,9 @@ export default function Tests() {
 
   // Reference data
   const [papers, setPapers] = useState<PaperOption[]>([])
+  // 平行卷组(开考时按人随机分发,防作弊)
+  const [paperGroups, setPaperGroups] = useState<any[]>([])
+  const [paperMode, setPaperMode] = useState<'single' | 'parallel'>('single')
   const [orgTree, setOrgTree] = useState<OrgNode[]>([])
   const [users, setUsers] = useState<UserOption[]>([])
   const [assigneeType, setAssigneeType] = useState<string>('org')
@@ -170,6 +174,19 @@ export default function Tests() {
     }
   }
 
+  const loadPaperGroups = async () => {
+    try {
+      const responseData = await paperGroupAPI.getList({ page: 1, page_size: 100 })
+      if (responseData) {
+        const list = (responseData as any)?.items || responseData || []
+        // 只列出组内确实有卷的组(空组选了也发不出卷)
+        setPaperGroups(list.filter((g: any) => (g.paper_count || 0) > 0))
+      }
+    } catch {
+      // Silently fail
+    }
+  }
+
   const loadOrgTree = async () => {
     try {
       const tree = await orgAPI.getTree()
@@ -196,6 +213,7 @@ export default function Tests() {
   useEffect(() => {
     loadData()
     loadPapers()
+    loadPaperGroups()
     loadOrgTree()
     loadUsers()
   }, [loadData])
@@ -216,6 +234,7 @@ export default function Tests() {
       assignee_type: 'org',
     })
     setAssigneeType('org')
+    setPaperMode('single')
     setCreateModalOpen(true)
   }
 
@@ -226,7 +245,10 @@ export default function Tests() {
 
       const payload: any = {
         title: values.title,
-        paper_id: values.paper_id,
+        // 试卷来源二选一:单卷 paper_id,或平行卷组 paper_group_id(开考随机分发)
+        ...(values.paper_mode === 'parallel'
+          ? { paper_group_id: values.paper_group_id }
+          : { paper_id: values.paper_id }),
         test_type: values.test_type,
         start_time: values.time_range
           ? values.time_range[0].format('YYYY-MM-DD HH:mm:ss')
@@ -427,7 +449,20 @@ export default function Tests() {
       key: 'paper_title',
       width: 200,
       ellipsis: true,
-      render: (_: any, r: TestItem) => r.paper_title || '—',
+      render: (_: any, r: TestItem) => {
+        // 平行卷考试:显示组名 + 套数徽标
+        if (r.paper_group_id) {
+          return (
+            <span>
+              {r.paper_group_title || '平行卷'}
+              <Tag color="gold" style={{ marginLeft: 6 }}>
+                平行 {r.paper_group_count || 0} 套
+              </Tag>
+            </span>
+          )
+        }
+        return r.paper_title || '—'
+      },
     },
     {
       title: '考试类型',
@@ -445,14 +480,16 @@ export default function Tests() {
       dataIndex: 'start_time',
       key: 'start_time',
       width: 160,
-      render: (v: string | null) => v ? dayjs.utc(v).local().format('YYYY-MM-DD HH:mm:ss') : '-',
+      // 考试时间按北京时间存(见 result_service.LOCAL_TZ),直接按本地读,
+      // 不要走 dayjs.utc()：那会把 14:00 显示成 22:00,与编辑弹窗里看到的对不上
+      render: (v: string | null) => v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-',
     },
     {
       title: '结束时间',
       dataIndex: 'end_time',
       key: 'end_time',
       width: 160,
-      render: (v: string | null) => v ? dayjs.utc(v).local().format('YYYY-MM-DD HH:mm:ss') : '-',
+      render: (v: string | null) => v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-',
     },
     {
       title: '最大次数',
@@ -739,27 +776,61 @@ export default function Tests() {
             <Input placeholder="请输入考试标题" />
           </Form.Item>
 
-          <Form.Item
-            name="paper_id"
-            label="选择试卷"
-            rules={[{ required: true, message: '请选择试卷' }]}
-            extra="所有考生考同一份试卷。需要新建试卷？请前往「试卷管理」。"
-          >
-            <Select
-              placeholder={papers.length > 0 ? '请选择一份已发布的试卷' : '暂无已发布的试卷'}
-              showSearch
-              optionFilterProp="label"
-              notFoundContent={
-                <div style={{ padding: '12px 4px', fontSize: 12.5, color: 'var(--c-text-faint)' }}>
-                  没有已发布的试卷。请先到「试卷管理」创建并发布试卷。
-                </div>
-              }
-              options={papers.map((p) => ({
-                label: `${p.title}（总分 ${p.total_score}）`,
-                value: p.id,
-              }))}
+          <Form.Item name="paper_mode" label="试卷模式" initialValue="single">
+            <Radio.Group
+              onChange={(e) => setPaperMode(e.target.value)}
+              options={[
+                { label: '单份试卷', value: 'single' },
+                { label: '平行卷（随机分发）', value: 'parallel' },
+              ]}
             />
           </Form.Item>
+
+          {paperMode === 'parallel' ? (
+            <Form.Item
+              name="paper_group_id"
+              label="选择平行卷组"
+              rules={[{ required: true, message: '请选择平行卷组' }]}
+              extra="组内多份等值试卷，开考时按人随机分发，相邻考生拿到的题目不同，可有效防作弊。需新建？请前往「试卷管理 → 创建平行试卷」。"
+            >
+              <Select
+                placeholder={paperGroups.length > 0 ? '请选择平行卷组' : '暂无平行卷组'}
+                showSearch
+                optionFilterProp="label"
+                notFoundContent={
+                  <div style={{ padding: '12px 4px', fontSize: 12.5, color: 'var(--c-text-faint)' }}>
+                    没有可用的平行卷组。请先到「试卷管理」创建平行试卷（一次生成多套）。
+                  </div>
+                }
+                options={paperGroups.map((g) => ({
+                  label: `${g.title}（${g.paper_count} 套）`,
+                  value: g.id,
+                }))}
+              />
+            </Form.Item>
+          ) : (
+            <Form.Item
+              name="paper_id"
+              label="选择试卷"
+              rules={[{ required: true, message: '请选择试卷' }]}
+              extra="所有考生考同一份试卷。需要新建试卷？请前往「试卷管理」。"
+            >
+              <Select
+                placeholder={papers.length > 0 ? '请选择一份已发布的试卷' : '暂无已发布的试卷'}
+                showSearch
+                optionFilterProp="label"
+                notFoundContent={
+                  <div style={{ padding: '12px 4px', fontSize: 12.5, color: 'var(--c-text-faint)' }}>
+                    没有已发布的试卷。请先到「试卷管理」创建并发布试卷。
+                  </div>
+                }
+                options={papers.map((p) => ({
+                  label: `${p.title}（总分 ${p.total_score}）`,
+                  value: p.id,
+                }))}
+              />
+            </Form.Item>
+          )}
 
           <Form.Item
             name="test_type"

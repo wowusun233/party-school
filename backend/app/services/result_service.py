@@ -1,7 +1,7 @@
 """Test result service — attempt start, answer submission, grading, and results."""
 
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import func, select
@@ -22,6 +22,37 @@ from app.repositories.base import BaseRepository
 
 
 # ── Internal helpers ────────────────────────────────────────────────────────────
+
+# 系统面向国内党校,考试时间按北京时间理解(与 review_service 的 LOCAL_TZ 同一约定)。
+#
+# ⚠️ tests 表里的 start_time/end_time 存的是**北京时间的墙钟值**:管理后台的
+# rangePicker 用 format('YYYY-MM-DD HH:mm:ss') 提交本地时间(不带时区),小程序
+# 也用 new Date("2026-10-01T14:00:00")(无时区串 = 按本地时间解析)来读。
+# 这里若把裸时间当 UTC,北京 14:00 的考试会被算成 22:00,考生点「开始考试」就被
+# 「考试尚未开始」拦住 —— 2026-10-01 修的就是这个。
+#
+# 注意:test_results 表的时间戳是后端用 datetime.now(timezone.utc) 写的(真 UTC),
+# 两者约定不同,别互相套用。
+LOCAL_TZ = timezone(timedelta(hours=8))
+
+
+def exam_window_state(
+    start_time: datetime | None,
+    end_time: datetime | None,
+    now: datetime | None = None,
+) -> str:
+    """判断考试时间窗口:返回 'not_started' / 'ended' / 'open'。
+
+    start_time / end_time 是库里存的**裸北京时间**(见上面 LOCAL_TZ 说明);
+    now 省略时取当前真实时间。抽成纯函数是为了能直接单测 —— 这里判错一次,
+    考生就进不去考场(2026-10-01 的真实故障)。
+    """
+    now = now or datetime.now(timezone.utc)
+    if start_time and now < start_time.replace(tzinfo=LOCAL_TZ):
+        return "not_started"
+    if end_time and now > end_time.replace(tzinfo=LOCAL_TZ):
+        return "ended"
+    return "open"
 
 
 def _normalize_options(raw: Any) -> list[dict[str, str]]:
@@ -121,13 +152,10 @@ async def start_attempt(
         raise BadRequestException("考试未发布，无法开始答题")
 
     now = datetime.now(timezone.utc)
-    # SQLite stores naive datetimes — make them tz-aware for comparison
-    tz = timezone.utc
-    test_start = test.start_time.replace(tzinfo=tz) if test.start_time else None
-    test_end = test.end_time.replace(tzinfo=tz) if test.end_time else None
-    if test_start and now < test_start:
+    window = exam_window_state(test.start_time, test.end_time, now)
+    if window == "not_started":
         raise BadRequestException("考试尚未开始")
-    if test_end and now > test_end:
+    if window == "ended":
         raise BadRequestException("考试已结束")
 
     # Check attempt limits
