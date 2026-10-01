@@ -643,8 +643,8 @@ nav-bar {
            background: #6B665C; }
 .vi-cap, .vi-arc, .vi-stem { pointer-events: none; }
 
-/* 语音模式：题干 40rpx（平时 34rpx，见 §Global Constraints 尺寸契约） */
-.q-stem--voice { font-size: 40rpx; }
+/* ⚠️ 用户 2026-10-01 反馈「点了语音模式字会大一号，又不是关怀模式」→ 原来的 .q-stem--voice{font-size:40rpx}
+   已删：语音模式不再放大题干，字号与平时一致（34rpx）。 */
 
 /* ── 只看状态：大状态圆 + 倒计时环 + 两个兜底按钮（设计稿第②屏） ───────────── */
 /*  数值即设计契约（Task 4b Step 2）。下面三处标 ⚠️ 的补正是照设计稿/布局必需的，已写进交付说明。*/

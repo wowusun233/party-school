@@ -105,8 +105,8 @@
         <text class="q-score" wx:if="{{currentQuestion.score}}">（{{currentQuestion.score}}分）</text>
       </view>
 
-      <!-- Question Stem（语音模式放大到 40rpx，契约见 §Global Constraints） -->
-      <view class="q-stem {{voiceMode ? 'q-stem--voice' : ''}}">
+      <!-- ⚠️ 用户 2026-10-01 指出：语音模式把题干放大到 40rpx 看着像关怀模式 —— 去掉放大，字号与平时一致 -->
+      <view class="q-stem">
         <text>{{currentQuestion.content || currentQuestion.stem || currentQuestion.question || ''}}</text>
       </view>
 
