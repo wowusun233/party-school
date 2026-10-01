@@ -314,13 +314,16 @@ nav-bar {
 .question-area {
   flex: 1;
   overflow-y: auto;
-  padding: 20rpx;
+  /* ⚠️ 不要把 padding 写在这层:它是 <scroll-view>,会吃掉自己的 padding-right
+     —— 真机实测(像素扫描):左边有 13px 米色留白、右边 0,卡片直接顶到屏幕边,
+     用户看到的就是"题目的边框超出显示"。内边距改到 .question-card 的 margin。 */
 }
 
 .question-card {
   background: #fff;
   border-radius: 16rpx;
   padding: 30rpx;
+  margin: 20rpx;
 }
 
 .q-type-badge {margin-bottom: 20rpx; }
