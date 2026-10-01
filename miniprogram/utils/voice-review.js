@@ -67,12 +67,13 @@ function summarize(r) {
  *    (review/index.wxml 的 `wx.if="{{it.summary}}"`),于是语音只念了一句标题 —— 等于没念。
  *    所以卡片改成「开场白(本函数) → 正文(pickBodyText + 分块朗读)」,
  *    标题只在开场白里点一下题,不再是朗读的全部。
- * ⚠️ Task 12(插话窗):每念完一块开一个 2.5 秒录音窗(`cardListenWindow`),
- *    「下一项 / 退出 / 再说一遍」三条指令真的能生效 —— 所以开场白**重新承诺语音**,
- *    不再只说"点屏幕"(Task 11 那句"说了做不到"的教训:承诺必须与实现同步)。
+ * ⚠️ Task 11(「说了做不到」):念正文期间**没有录音窗** —— 原来那句「说『下一项』可以跳过」
+ *    只是句空话,用户说完什么也不会发生(带「下一项」胶囊的语音行在微测验弹层里,念卡片时
+ *    根本不在屏幕上)。所以不再承诺语音可跳过,改成指屏幕上的「下一项」胶囊
+ *    (review/index.wxml 常驻入口行,`voiceCardReading` 时露出)。
  */
 function cardIntroText(title) {
-  return '要点卡片：' + (title || '') + '。正在朗读正文，想跳过就说「下一项」，或点屏幕上的「下一项」。'
+  return '要点卡片：' + (title || '') + '。正在朗读正文，想跳过就点屏幕上的「下一项」。'
 }
 
 /**
@@ -88,21 +89,4 @@ function pickBodyText(content) {
   return String(raw).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
 }
 
-/**
- * ⚠️ Task 12 的核心:**念正文时的插话窗该干什么**。
- *
- * 只认三条指令(`next` / `quit` / `repeat`),其余一切 —— 选项字母、多选、
- * 「确认/重答/查看原文」、听不懂的环境噪音、空、null —— 一律 `'ignore'`。
- *
- * 为什么选项字母必须忽略:插话窗是**开着麦克风等噪音**的被动窗口,不是请用户作答。
- * 洗衣机响一声、旁边有人聊天、电视里念到"第二个",被 `parseAnswer` 认成选项时
- * 若照做,就会在用户什么都没说的情况下**静默跳题**(比"得用手点屏幕"糟糕得多)。
- * 所以这里故意不看 `indexes`,只看 `kind === 'command'` 且命令在白名单里。
- */
-const CARD_WINDOW_CMDS = { next: 'next', quit: 'quit', repeat: 'repeat' }
-function cardWindowDecision(parsed) {
-  if (!parsed || parsed.kind !== 'command') return 'ignore'
-  return CARD_WINDOW_CMDS[parsed.command] || 'ignore'
-}
-
-module.exports = { buildQueueScript, summarize, cardIntroText, pickBodyText, cardWindowDecision }
+module.exports = { buildQueueScript, summarize, cardIntroText, pickBodyText }
