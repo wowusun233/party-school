@@ -216,6 +216,99 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   else bad('开启语音模式抛错: ' + (threw && threw.message))
 }
 
+console.log('L. 练习钩子:reveal / retry 会回调页面')
+{
+  // ⚠️ 计划写的是 `const { behavior } = require('../behaviors/voice-quiz')` —— 实际(见 index.js:8-10)
+  //    该文件顶层**就是** Behavior 定义本身(纯逻辑已拆到 utils/voice-quiz-core.js),没有 .behavior 层,
+  //    也没有具名 `behavior` 导出。这里按实际写法取 .methods。
+  const quizBehavior = require('../behaviors/voice-quiz')
+  const calls = []
+  const host = {
+    data: { voicePhase: 'fixing', voicePick: [1], voiceMode: true },
+    setData(o) { Object.assign(this.data, o) },
+    voiceReveal() { calls.push('reveal') },
+    voiceRetry() { calls.push('retry') },
+    voiceCommit() {}, voiceGoto() {},
+    voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
+    voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+  }
+  for (const k of Object.keys(quizBehavior.methods)) host[k] = quizBehavior.methods[k].bind(host)
+
+  host.dispatch({ type: 'recognized', kind: 'command', command: 'reveal', indexes: [] })
+  if (calls.indexOf('reveal') >= 0) ok('说「查看对错」-> 调页面 voiceReveal()')
+  else bad('reveal 没回调页面')
+  is(host.data.voicePhase, 'revealed', 'reveal 后阶段 = revealed')
+
+  host.dispatch({ type: 'recognized', kind: 'command', command: 'retry', indexes: [] })
+  if (calls.indexOf('retry') >= 0) ok('说「重答」-> 调页面 voiceRetry()')
+  else bad('retry 没回调页面')
+  if (host.data.voicePick.length === 0) ok('重答后清空选择')
+  else bad('重答没有清空选择')
+}
+
+console.log('L2. 页面钩子:voiceReveal / voiceRetry 真的接到既有逻辑上')
+{
+  // 计划只验了「状态机会回调页面」——可页面若没实现这两个钩子,runActions 里的
+  // `this.voiceReveal && this.voiceReveal()` 会**静默跳过**(说「查看对错」毫无反应)。
+  // 本页是 Page({...}) 且依赖都能在 Node 里加载,所以直接把真实页面定义抓出来测。
+  let pageDef = null
+  global.Page = (def) => { pageDef = def }
+  require('../subpkg-exam/test-taking/index.js')
+
+  const pageCalls = []
+  const q1 = { id: 'q1', question_type: 'single_choice', content: '题干', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
+  const q2 = { id: 'q2', question_type: 'single_choice', content: '题干2', options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }] }
+  const pageHost = {
+    data: Object.assign({}, pageDef.data, {
+      mode: 'practice',
+      currentIndex: 0,
+      questions: [q1, q2],
+      currentQuestion: q1,
+      answers: { q1: 'B', q2: 'A' },
+      revealed: { q1: true },
+      markedQuestions: { q1: true, q2: true },
+      answeredCount: 2,
+      voicePick: [1],
+    }),
+    setData(o) { Object.assign(this.data, o) },
+  }
+  for (const k of Object.keys(pageDef)) {
+    if (typeof pageDef[k] === 'function') pageHost[k] = pageDef[k].bind(pageHost)
+  }
+  // 既有核对入口只验「被调到」,不重测它的判分逻辑
+  pageHost.onRevealAnswer = () => pageCalls.push('reveal')
+
+  if (typeof pageDef.voiceReveal === 'function') {
+    ok('页面声明了 voiceReveal')
+    pageHost.voiceReveal()
+    if (pageCalls.indexOf('reveal') >= 0) ok('页面 voiceReveal() -> 复用既有 onRevealAnswer()')
+    else bad('页面 voiceReveal() 没有调 onRevealAnswer()')
+  } else bad('页面缺少 voiceReveal 钩子(状态机的 reveal 动作没人应)')
+
+  if (typeof pageDef.voiceRetry === 'function') {
+    ok('页面声明了 voiceRetry')
+    pageHost.voiceRetry()
+    is(pageHost.data.answers.q1, undefined, '重答:清掉本题答案')
+    is(pageHost.data.revealed.q1, undefined, '重答:清掉核对结果(否则该题被锁死,改不了)')
+    is(pageHost.data.answers.q2, 'A', '重答:不动别的题')
+    is(pageHost.data.markedQuestions.q1, undefined, '重答:答题卡该题回到未答')
+    is(pageHost.data.answeredCount, 1, '重答:已答计数同步减一(与 onAnswerTap 同一算法)')
+    is(pageHost.data.voicePick.length, 0, '重答:清空语音选择')
+    const opts = (pageHost.data.currentQuestion || {})._options || []
+    is(opts.some((o) => o._selected), false, '重答:选项高亮清掉(不能还显示已选)')
+  } else bad('页面缺少 voiceRetry 钩子(状态机的 retry 动作没人应)')
+
+  // 正式考试:这两个钩子必须什么都不做(不可逆动作/核对对错都不属于考试)
+  pageHost.data.mode = 'exam'
+  pageCalls.length = 0
+  const beforeAnswers = JSON.stringify(pageHost.data.answers)
+  if (typeof pageDef.voiceReveal === 'function') pageDef.voiceReveal.call(pageHost)
+  if (typeof pageDef.voiceRetry === 'function') pageDef.voiceRetry.call(pageHost)
+  if (!pageCalls.length && JSON.stringify(pageHost.data.answers) === beforeAnswers) {
+    ok('正式考试:说「查看对错 / 重答」不动页面(只有练习模式才认)')
+  } else bad('正式考试里 reveal/retry 改了页面数据')
+}
+
 console.log('N. waiting 20 秒:只播提醒,不重念题目')
 {
   const { reduce, INITIAL } = require('../utils/voice-quiz-core')

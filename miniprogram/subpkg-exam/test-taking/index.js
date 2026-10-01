@@ -756,6 +756,53 @@ Page({
     else this.onPrevQuestion()
   },
 
+  /**
+   * 练习模式：说「查看对错」→ 只做「调用既有逻辑」——核对入口就是 onRevealAnswer()
+   * （判分、正确答案、解析、核对后锁定该题，一条都不新增）。正式考试不认这个指令。
+   */
+  voiceReveal() {
+    if (this.data.mode !== 'practice') return
+    this.onRevealAnswer()
+  },
+
+  /**
+   * 练习模式：说「重答」→ 清空本题的作答与核对结果（练习允许反复重答）。
+   * 只把本页 data 恢复成「本题未作答」，判分/交卷/计时一行没改；
+   * 重念题目由状态机的 retry 动作负责（dispatch 已经给了 ['retry','play']），
+   * 所以这里**不能**再 this.dispatch 一次，否则题目会被念两遍。
+   */
+  voiceRetry() {
+    if (this.data.mode !== 'practice') return
+    const q = this.data.currentQuestion
+    if (!q) return
+
+    const answers = { ...this.data.answers }
+    delete answers[q.id]
+    const revealed = { ...this.data.revealed }
+    delete revealed[q.id]
+    const markedQuestions = { ...this.data.markedQuestions }
+    delete markedQuestions[q.id]
+    // 与 onAnswerTap 第 533-535 行同一算法：答案没了，进度必须跟着回退（否则「已答 3 题」是假的）
+    const answeredCount = Object.values(answers).filter(v =>
+      Array.isArray(v) ? v.length > 0 : (v !== undefined && v !== null && v !== '')
+    ).length
+    // 选项高亮（_selected）也要清掉：onRevealAnswer 之后 _selected 已丢，
+    // 但没说「查看对错」直接说「重答」时它还留在选项上（WXML:122/134 会画成已选）
+    const questions = this.data.questions.map(item => item.id === q.id
+      ? { ...item, _options: (item.options || []).map(opt => ({ ...opt, _selected: false })) }
+      : item)
+
+    this.setData({
+      answers,
+      revealed,
+      markedQuestions,
+      answeredCount,
+      questions,
+      currentQuestion: questions.find(item => item.id === q.id) || q,
+      voicePick: [],
+    })
+  },
+
   /** 状态条主文案（由 voiceTexts 在每次派发之后同步一次） */
   voiceMainTextOf(phase, pick) {
     const opts = this.voiceOptions()
