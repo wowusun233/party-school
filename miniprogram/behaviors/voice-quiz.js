@@ -489,6 +489,14 @@ module.exports = Behavior({
           //    副文案现在只显示识别原文。
           self.setData({ voiceHeard: said || '（没听到声音）' })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
+          // ⚠️ Task 26(真机 21:12 用户问「单选题我说 AC 不会选择」)：单选听到**多个不同选项**是
+          //    不能猜的(猜错就是改用户的答案),但必须**告诉他为什么** —— 否则用户只看到"没听清",
+          //    会以为识别又坏了。`parsed.reason === 'multi_letters'` 是纯函数给出的判据
+          //    (utils/voice-answer.js),这里只负责把它变成人话。
+          //    ⚠️ 必须放在 dispatch **之后**：dispatch 会用 hintFor(phase) 覆盖 voiceHint。
+          if (parsed.reason === 'multi_letters') {
+            self.setData({ voiceHint: '听到多个选项，请只说一个' })
+          }
         },
         onFail(msg) {
           // ⚠️ Task 24:识别失败也**先别删这个文件** —— 它正是「重听录音」要放的那一段

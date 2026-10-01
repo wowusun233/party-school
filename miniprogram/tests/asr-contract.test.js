@@ -104,5 +104,22 @@ console.log('C. 识别为空时:留文件给「重听录音」,且不落答案')
   is(host.data.voiceReplayPath, 'wxfile://tmp_empty.mp3', '留下路径供重听')
 }
 
+console.log('D. 单选听到多个选项:不猜,但要说清楚为什么(Task 26)')
+{
+  global.wx.uploadFile = (opt) => {
+    opt.success({ statusCode: 200, data: JSON.stringify({ text: 'A.C.' }) })
+  }
+  const host = makeHost()
+  host._lastFile = 'wxfile://tmp_ac.mp3'
+  host._uploadPending = false
+  host.upload()
+  is(host.data.voiceHeard, 'A.C.', '原文照旧显示(用户能看到它听到了 A.C.)')
+  const rec = host._events.find((e) => e.type === 'recognized')
+  is(!!rec && rec.kind, 'unknown', '单选多字母 → unknown(不猜)')
+  is(rec && rec.reason, 'multi_letters', '带上 multi_letters 判据')
+  is(host.data.voiceHint, '听到多个选项，请只说一个',
+    '⚠️ 界面要说清"为什么没选"(而不是让用户以为识别又坏了)')
+}
+
 console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
 process.exit(failed ? 1 : 0)
