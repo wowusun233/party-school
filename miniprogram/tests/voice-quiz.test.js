@@ -1429,6 +1429,12 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       is(host.data.voiceHeard, '（没听到声音）', '空识别:voiceHeard 说「没听到声音」')
       is(/0\.8/.test(String(host.data.voiceRecInfo || '')), true,
         '⚠️ 空识别时录音信息仍在(时长/大小能区分"录到空气"与"识别失败")')
+
+      // ⚠️ 用户追加要求(2026-10-01)：「原始音频交给腾讯云识别后就删了,识别后给我文本,才应该显示吧」
+      //    → 识别**成功**时只显示文本,把录音诊断信息清掉。
+      transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: 'B' })
+      is(host.data.voiceHeard, 'B', '成功时 voiceHeard = 识别文本')
+      is(host.data.voiceRecInfo, '', '⚠️ 成功时不显示「录音 X 秒 · XKB」(音频已 cleanupFile,用户只要文本)')
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
       clearTimeout(host._minRec); clearTimeout(host._uploadTimer)
     }

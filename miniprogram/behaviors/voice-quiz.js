@@ -472,7 +472,13 @@ module.exports = Behavior({
           //    空文本不能再默默写进去,否则界面上什么都不说,用户与我们都分不清
           //    "没录到声音"(failNoAudio:（没有录到声音）)与"听到了但没听懂"(（没听到声音）)。
           //    有文本时**保持原文不变**,绝不覆盖。
-          self.setData({ voiceHeard: text || '（没听到声音）' })
+          // ⚠️ 用户追加要求(2026-10-01)：「原始音频交给腾讯云识别后就删了，识别后给我文本，才应该显示吧」——
+          //    所以**识别成功时清掉那行录音诊断信息**，只显示文本；
+          //    只有"没听到 / 识别失败"才保留它（那种时候它是唯一能区分"录到空气"与"服务出错"的线索）。
+          self.setData({
+            voiceHeard: text || '（没听到声音）',
+            voiceRecInfo: text ? '' : (self.data.voiceRecInfo || ''),
+          })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
         },
         onFail() {
