@@ -663,3 +663,23 @@ nav-bar {
   border-radius: 8px; background: #FFFFFF; border: 1px solid #E3DAC0;
   font-size: 26rpx; color: #6B665C;
 }
+/* ⚠️ Task 17：「只看状态」里的大圆就是按住说话的主按钮，按住时给一点反馈
+   （否则用户不知道手指压住没压住 —— 语音模式下这是唯一的主按钮）。 */
+.vs-circle.pressing { background: #A32A29; transform: scale(1.04); }
+.vs-circle.pressing .vi-cap, .vs-circle.pressing .vi-stem { background: #FFFFFF; }
+.vs-circle.pressing .vi-arc { border-color: #FFFFFF; border-top-color: transparent; }
+
+/* ── Task 17 主路径：按住说话（整宽红色按钮） ────────────────────────────
+   真机上「非手势起录」会静默失败（AI 助手能用就是因为它按住说话），所以起录改由
+   用户手势触发。整宽 + 56px 高：这个按钮在语音模式里是主角，不是小胶囊。 */
+.voice-hold {
+  height: 56px; line-height: 56px; text-align: center;
+  margin: 0 14px 8px; border-radius: 28px;
+  background: #D94234; color: #FFFFFF; font-size: 32rpx; font-weight: 700;
+  letter-spacing: 2rpx;
+}
+/* 按住时：底色转深红 + 放大一档（手指压住时视觉上要"压下去"） */
+.voice-hold.pressing { background: #A32A29; transform: scale(1.02); }
+/* 「自动听」小开关：默认关，字色走灰（不抢主按钮的注意力） */
+.voice-auto-label { font-size: 22rpx; color: #6B665C; margin-left: 8px; }
+.voice-auto-switch { transform: scale(0.7); margin: 0 -6px 0 2px; }

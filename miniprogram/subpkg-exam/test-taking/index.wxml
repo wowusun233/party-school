@@ -168,12 +168,19 @@
 
   <!-- 只看状态：语音模式开启且 showStem=false 时，用它替代题目区（设计稿第②屏） -->
   <view class="voice-stage {{voicePhase}}" wx:if="{{voiceMode && !showStem}}">
-    <view class="vs-circle">
+    <!-- ⚠️ Task 17：这颗大圆就是「只看状态」面板的主按钮 —— 与下面那条 .voice-hold
+         绑同一套手势（按住说话：touchstart 起录 / touchend 停录 / touchcancel 丢弃）。 -->
+    <view class="vs-circle {{voicePress ? 'pressing' : ''}}"
+          bindtouchstart="onVoicePressStart"
+          bindtouchend="onVoicePressEnd"
+          bindtouchcancel="onVoicePressEnd">
       <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
     </view>
-    <text class="vs-main">{{voiceMainText}}</text>
-    <text class="vs-sub">{{voiceHint}}</text>
-    <view class="vs-ring" wx:if="{{voicePhase === 'listening'}}">
+    <text class="vs-main">{{voicePress ? '松开就识别…' : voiceMainText}}</text>
+    <text class="vs-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+    <!-- 倒计时环只在「自动听」打开时才有意义（默认关时没有自动开的 5 秒窗，
+         画一个 5 会让人以为它在听）。 -->
+    <view class="vs-ring" wx:if="{{voicePhase === 'listening' && voiceAuto}}">
       <text class="vs-count">5</text>
     </view>
     <view class="vs-actions">
@@ -197,9 +204,23 @@
       <switch class="voice-switch" checked="{{false}}" bindchange="onToggleVoice" color="#D94234" />
     </block>
     <block wx:else>
+      <!-- Task 17：「自动听」= 读完题自动开 5 秒窗，**默认关**（真机上非手势起录走不通，
+           主路径是按住说话）。保留开关是给愿意用的人一个选择，不是主路径。 -->
+      <text class="voice-auto-label">自动听</text>
+      <switch class="voice-auto-switch" checked="{{voiceAuto}}" bindchange="onVoiceAutoToggle" color="#D94234" />
       <text class="voice-pill" bindtap="onVoiceToggleStem">{{showStem ? '只看状态' : '显示题目'}}</text>
       <text class="voice-pill" bindtap="onVoiceQuit">退出</text>
     </block>
+  </view>
+
+  <!-- Task 17 主路径：「按住说话」按钮。起录必须是用户手势（真机上非手势起录会静默失败）。
+       「只看状态」时它收起 —— 那颗大圆已经是按住说话的主按钮（绑同一套事件）。 -->
+  <view class="voice-hold {{voicePress ? 'pressing' : ''}}"
+        wx:if="{{voiceMode && showStem}}"
+        bindtouchstart="onVoicePressStart"
+        bindtouchend="onVoicePressEnd"
+        bindtouchcancel="onVoicePressEnd">
+    <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
   </view>
 
   <!-- Bottom Bar: Navigation + Submit -->

@@ -715,6 +715,12 @@ Page({
 
   /** 副文案：与 behaviors/voice-quiz.js 的 hintFor() 逐条一致（状态条与只看状态面板共用同一句） */
   voiceHintOf(phase) {
+    // ⚠️ Task 17：reading 阶段有两种提示，取决于「自动听」开关 —— 与 behaviors/voice-quiz.js
+    //    的 hintFor(phase, voiceAuto) 必须逐字一致，否则这一处会把状态机刚写下的
+    //    「按住说答案」覆盖回去（本文件 voiceTexts() 里会同步副文案）。
+    if (phase === 'reading') {
+      return this.data.voiceAuto ? '读完自动听 5 秒' : '按住说答案'
+    }
     return {
       reading: '读完自动开始听 5 秒',
       listening: '说 A / B / C / D',

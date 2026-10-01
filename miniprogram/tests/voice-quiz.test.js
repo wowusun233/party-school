@@ -173,7 +173,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
 
     const host = {
       // ⚠️ 计划 K 段补丁:voiceMode 必须是 false —— 为 true 时 onToggleVoice 是「关」(走收尾),不会读题
-      data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [] },
+      // ⚠️ Task 17:本段钉的是**自动听 5 秒窗**这条支路(用户显式打开后仍要能用),
+      //    所以 voiceAuto 必须显式置 true —— 它的默认值是 false(主路径已改成按住说话)。
+      data: { voicePhase: 'idle', voiceMode: false, showStem: true, voicePick: [], voiceAuto: true },
       setData(o) { Object.assign(this.data, o) },
       voiceQuestionText: () => '题干',
       // Task 15:四个选项(C 要真的存在,才验得出「说 C 被听成『西』」这条真机路径)
@@ -618,7 +620,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     const def = require('../behaviors/voice-quiz')
 
     const host = {
-      data: { voiceMode: true, voicePhase: 'reading', voicePick: [], showStem: true },
+      // ⚠️ Task 17:本段钉「自动听」那条支路(读完题自动开 5 秒窗)的授权握手 ——
+      //    voiceAuto 默认 false 时读完题**不开窗**(主路径=按住说话,见 X 段),所以这里显式打开。
+      data: { voiceMode: true, voicePhase: 'reading', voicePick: [], showStem: true, voiceAuto: true },
       setData(o) { Object.assign(this.data, o) },
       voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
       voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
@@ -727,9 +731,12 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     delete require.cache[require.resolve('../behaviors/voice-quiz')]
     const def = require('../behaviors/voice-quiz')
 
-    function makeHost() {
+    function makeHost(over) {
       const host = {
-        data: { voiceMode: true, voicePhase: 'reading', voicePick: [], voiceRetryCount: 0, showStem: true },
+        // ⚠️ Task 17:本段钉的是「自动听窗口」的失败分支(录音交不出文件),所以 voiceAuto 置 true;
+        //    按住说话那条主路径对空文件走同一个 failNoAudio(),不复测。
+        data: Object.assign({ voiceMode: true, voicePhase: 'reading', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: true }, over || {}),
         setData(o) { Object.assign(this.data, o) },
         voiceTexts: () => ({ question: 'x' }), voiceOptions: () => [{ key: 'A', text: '甲' }],
         voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
@@ -832,6 +839,148 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       else bad('文件已经交上来了还被超时误判: ' + JSON.stringify({ toasts, phase: host.data.voicePhase }))
       is(transcribeCalls, 1, '超时兜底不会重复发识别请求')
       host.voiceTeardown()
+    }
+  }
+
+  console.log('X. Task 17 主路径:按住说话(起录必须在同一次手势里);自动听默认关')
+  {
+    // ⚠️ Task 17(真机反馈「ai 助手的语音识别可用,自主练习和正式考试和我的复习里的语音识别
+    //    用不了一点,你要不然做成按键录音识别」)的根因:
+    //      AI 助手(behaviors/voice-input.js)是**按住说话**(touchstart 起录 / touchend 停录)→ 能用;
+    //      语音答题是**读完题自动开 5 秒窗**(在 TTS 的 onEnd 回调里起录)→ 用不了。
+    //      后端是同一条 ASR 链路,差别只在"起录是不是用户手势":微信的授权/录音在非手势上下文里
+    //      会静默失败 —— 所以自动开录这条路修不好,主路径改成按住说话,自动听降级为默认关的开关。
+    //    本段钉三条硬要求:
+    //      ① voiceAuto=false 时 readEnd 之后**绝不许**自动开录音;
+    //      ② 按住时在**同一次手势**里先 ensureRecordAuth 再 startRecord;
+    //      ③ 松手才停录并识别;按一下(<300ms)当误触,不产生回答。
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+
+    // ⚠️ 假 asr 必须由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)。
+    //    先清掉前面几段塞进来的替身,拿真模块当底,再只覆盖碰硬件/网络的那几个方法。
+    delete require.cache[asrPath]
+    const realAsrBase = require('../utils/asr')
+    let authCalls = 0, started = 0, stopped = 0, lastStopDiscard = null, transcribeCalls = 0
+    let auth = null, recHooks = null, transcribeHooks = null
+    const fakeAsr = Object.assign({}, realAsrBase, {
+      ensureRecordAuth: (h) => { authCalls++; auth = h || {} },   // 不自动放行:先证明"按住时真的要过授权"
+      startRecord: (h) => { started++; recHooks = h || {} },
+      stopRecord: (d) => { stopped++; lastStopDiscard = !!d },
+      transcribe: (p, h) => { transcribeCalls++; transcribeHooks = h || {} },
+      cleanupFile: () => {},
+    })
+    const extraKeys = Object.keys(fakeAsr).filter((k) => !(k in realAsrBase))
+    if (!extraKeys.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extraKeys.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr }
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll() {}, play() {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def = require('../behaviors/voice-quiz')
+
+    // ⚠️ 默认值本身是契约的一部分:voiceAuto 必须默认 false(而不是"页面记得关")。
+    is(def.data.voiceAuto, false, '⚠️ voiceAuto 默认 false(自动听只是可选开关,默认关)')
+    is(def.data.voicePress, false, 'voicePress 默认 false(没人在按住)')
+
+    const pressHosts = []                                // 本段建的所有宿主(收尾统一清定时器)
+
+    function makePressHost(over) {
+      const host = {
+        data: Object.assign({ voiceMode: true, voicePhase: 'idle', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '' }, over || {}),
+        setData(o) { Object.assign(this.data, o) },
+        // 题目用"题干+选项",语音解析(A/B/C/D)才跑得通:识别到 B 必须落到 commit([1])
+        voiceTexts: () => ({ question: '题干。A。甲。B。乙。C。丙。D。丁' }),
+        voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' },
+          { key: 'C', text: '丙' }, { key: 'D', text: '丁' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit(indexes) { host.committed = indexes.slice() },
+        voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def.methods)) host[k] = def.methods[k].bind(host)
+      pressHosts.push(host)                              // 收尾时统一清定时器
+      return host
+    }
+
+    // ── ① 自动听关闭时,读完题**绝不许**自己开录(真机上这条路走不通)
+    {
+      const host = makePressHost()
+      authCalls = 0; started = 0; stopped = 0; transcribeCalls = 0; auth = null
+      host.data.voicePhase = 'reading'
+      host.dispatch({ type: 'readEnd' })                 // 读完题
+      await new Promise((r) => setTimeout(r, 320))       // 比 RECORD_ARM_MS 还长:真开了录这里必现
+      is(started, 0, '⚠️ 自动听关闭时,读完题不许自己开录(真机上这条路走不通)')
+      is(authCalls, 0, '自动听关闭时连授权都不去要(非手势上下文里 wx.authorize 也会静默失败)')
+      is(host.data.voicePhase, 'listening', '仍进入 listening:等用户按住说话')
+      is(host.data.voiceHint, '按住说答案', '提示改成「按住说答案」')
+    }
+
+    // ── ② 按住 → 同一次手势里 先授权 再开录;松手(>300ms)才停录并识别
+    {
+      const host = makePressHost({ voicePhase: 'listening' })
+      authCalls = 0; started = 0; stopped = 0; transcribeCalls = 0; auth = null
+      host.onVoicePressStart()                           // touchstart
+      is(authCalls, 1, '按住时先授权(ensureRecordAuth)')
+      is(started, 0, '授权还没下来之前不许开录')
+      is(host.data.voicePress, true, '进入按住态(按钮变「松开就识别…」)')
+      auth && auth.onGranted()                           // 授权通过:仍在这次手势里
+      is(started, 1, '⚠️ 授权通过后立刻开录(同一个手势里,不走自动听的 RECORD_ARM_MS 缓冲)')
+      // 真机上是"按住 ≥300ms 再松手":这一步不能省 —— 少了它 held<PRESS_MIN_MS,
+      // 会被当成误触,下面的 stopped/discard 断言的就不是这条路了
+      await new Promise((r) => setTimeout(r, 320))
+      host.onVoicePressEnd()                             // touchend
+      is(stopped, 1, '松手就停录')
+      is(lastStopDiscard, false, '松手 = 保留录音去识别(不是丢弃)')
+      is(host.data.voicePress, false, '退出按住态')
+      is(host.data.voicePhase, 'recognizing', '松手后进入 recognizing(等录音回调交文件)')
+      is(transcribeCalls, 0, '录音文件还没交上来,先别发识别请求')
+
+      // 录音停止回调异步交文件(真机上就是这样) → 才真的上传识别
+      recHooks && recHooks.onDone && recHooks.onDone({ tempFilePath: 'a.mp3' })
+      is(transcribeCalls, 1, '录音文件交上来后才发识别请求')
+      // 识别成功 -> 复用既有点选入口落答案
+      transcribeHooks && transcribeHooks.onDone && transcribeHooks.onDone({ text: 'B' })
+      is(host.data.voiceHeard, 'B', '识别原文进 voiceHeard(用户能看到"它听成了什么")')
+      is((host.committed || []).join(','), '1', '识别到 B -> voiceCommit([1]) 落答案(与自动听同一条链路)')
+    }
+
+    // ── ③ 误触:按一下就松(<300ms)不产生回答
+    {
+      const host = makePressHost({ voicePhase: 'listening' })
+      authCalls = 0; started = 0; stopped = 0; transcribeCalls = 0; auth = null
+      host.onVoicePressStart()
+      host.onVoicePressEnd()                             // 立刻松手(<300ms)
+      // ⚠️ 这里**要**先去要权限:startRecord 只能在 ensureRecordAuth 的授权回调里调,
+      //    等判定完时长再要权限就晚了(手势已经过去 —— 那正是"用不了"的老毛病)。
+      //    误触的代价只是多问一次已经授权过的 getSetting,既不录音也不识别。
+      is(started, 0, '⚠️ 太短的一按不算回答:不录音')
+      is(transcribeCalls, 0, '⚠️ 太短的一按不算回答:不识别')
+      is(host.data.voicePress, false, '误触后不留按住态')
+      is(host.data.voicePhase, 'listening', '误触后仍停在 listening(题目不用重念)')
+    }
+
+    // ── ④ 开关:自动听必须记住选择(与 showStem 同一套存储惯例)
+    {
+      // wx 桩:记录落盘的值(默认值必须是 false —— onVoiceAutoToggle 第一次调用是"打开")
+      const saved = {}
+      global.wx.getStorageSync = () => false
+      global.wx.setStorageSync = (k, v) => { saved[k] = v }
+      const host = makePressHost({ voicePhase: 'reading' })
+      host.onVoiceAutoToggle()                           // 当前 false → 打开
+      is(host.data.voiceAuto, true, '开关切到"开"')
+      is(host.data.voiceHint, '读完自动听 5 秒', '打开自动听后提示随之改口')
+      is(saved['voiceQuizAuto'], true, '自动听开关落 storage(下次进来还记得)')
+      host.onVoiceAutoToggle()                           // → 关闭
+      is(host.data.voiceAuto, false, '再切一次回到"关"(主路径仍是按住说话)')
+      is(host.data.voiceHint, '按住说答案', '关闭后提示回到「按住说答案」')
+      is(saved['voiceQuizAuto'], false, '关闭也要落 storage')
+    }
+
+    // 收尾:本段起的定时器不能干扰别的段
+    for (const h of pressHosts) {
+      clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
     }
   }
 
