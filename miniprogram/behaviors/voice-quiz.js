@@ -112,6 +112,8 @@ module.exports = Behavior({
      *      **立刻** startRecord —— 真机上 TTS 刚停、音频通道还没释放 → `operateRecorder:fail`
      *      → 用户看到「录音失败,请重试」(自动听那条路一直有缓冲,只有这条路漏了)。
      *   缓冲期间用户已松手/退出就不开录(否则会留下一段没人管的半截录音)。
+     * ⚠️ Task 21:上面②那段"缓冲后开录"已抽成 `armRecord(retry)` —— 真机上这次开录仍偶发
+     *   `operateRecorder:fail`,失败自动再等一轮重试一次(细节见 armRecord)。
      */
     onVoicePressStart() {
       if (this.data.sending || this.data.voicePress) return   // 已在录:不能重复 start(录音器会串台)
@@ -126,32 +128,7 @@ module.exports = Behavior({
       // ⚠️ Task 19 关键①:先把相位推到 listening(动作只含 stopAll —— 停朗读,不在这里开录)
       this.dispatch({ type: 'pressStart' })
       asr.ensureRecordAuth({
-        onGranted: () => {
-          // ⚠️ Task 19 关键②:留给扬声器释放音频通道的时间,再真的开录
-          clearTimeout(this._arm)
-          this._arm = setTimeout(() => {
-            // 缓冲期间用户已经松手 / 退出语音模式:这次不算,别录
-            if (!this.data.voicePress) return
-            this._recording = true
-            asr.startRecord({
-              onDone: (res) => {
-                this._recording = false
-                const p = (res && res.tempFilePath) || ''
-                // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
-                if (!p) { if (this._uploadPending) this.failNoAudio(); return }
-                this._lastFile = p
-                if (this._uploadPending) this.upload()   // 松手时已置 pending,补上这次识别
-              },
-              // 真机录音失败必须有回调,否则"界面上什么都不发生"(Task 9 硬要求②)
-              onError: (msg) => {
-                this._recording = false
-                console.log('[voice-quiz] 按住说话录音失败:', msg)
-                wx.showToast({ title: msg || '录音失败，请重试', icon: 'none' })
-                this.dispatch({ type: 'error' })
-              },
-            })
-          }, RECORD_ARM_MS)
-        },
+        onGranted: () => this.armRecord(0),
         onDenied: () => {
           this.setData({ voicePress: false })
           this._pressAt = 0
@@ -160,6 +137,48 @@ module.exports = Behavior({
           this.dispatch({ type: 'error' })
         },
       })
+    },
+
+    /**
+     * ⚠️ Task 21:开录(**带一次自动重试**)。
+     * 真机上"刚播完就抢音频通道"偶发 `operateRecorder:fail` 是常态 —— 一次失败直接弹
+     * 「录音失败,请重试」体验太差,所以第一次失败**不提示**,只再等一轮 RECORD_ARM_MS
+     * 重试一次;两次都失败才提示 + dispatch(error) 收尾(不许卡在 listening)。
+     * @param {number} retry 0 = 首次,1 = 重试那一次(同一轮按住内只重试一次)
+     */
+    armRecord(retry = 0) {
+      clearTimeout(this._arm)
+      this._arm = setTimeout(() => {
+        // 缓冲期间用户已经松手 / 退出语音模式:这次不算,别录
+        if (!this.data.voicePress) return
+        // ⚠️ Task 21:开录前再停一次 TTS(保险:这一轮的缓冲里 TTS 可能又被动过),
+        //    与自动听那条路(beginWindow 的注释③)同一个理由:播放和录音互抢音频通道。
+        tts.stopAll()
+        this._recording = true
+        asr.startRecord({
+          onDone: (res) => {
+            this._recording = false
+            const p = (res && res.tempFilePath) || ''
+            // 交不出文件 = 没录到声音:说人话并收尾(与自动听同一条失败分支)
+            if (!p) { if (this._uploadPending) this.failNoAudio(); return }
+            this._lastFile = p
+            if (this._uploadPending) this.upload()   // 松手时已置 pending,补上这次识别
+          },
+          // 真机录音失败必须有回调,否则"界面上什么都不发生"(Task 9 硬要求②)
+          onError: (msg) => {
+            this._recording = false
+            // ⚠️ Task 21:第一次失败**静默重试一次**(不弹提示) —— 用户不该为一次偶发失败买单
+            if (retry === 0) {
+              console.log('[voice-quiz] 按住说话录音失败,自动重试一次:', msg)
+              this.armRecord(1)
+              return
+            }
+            console.log('[voice-quiz] 按住说话录音失败(重试仍失败):', msg)
+            wx.showToast({ title: msg || '录音失败，请重试', icon: 'none' })
+            this.dispatch({ type: 'error' })   // error → ['stopAll','exit']:收尾回 idle
+          },
+        })
+      }, RECORD_ARM_MS)
     },
 
     /**

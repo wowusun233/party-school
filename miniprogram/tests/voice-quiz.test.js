@@ -1151,6 +1151,130 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     }
   }
 
+  console.log('Z. Task 21 录音偶发失败(operateRecorder:fail)要自动重试一次')
+  {
+    // ⚠️ 现场:真机「我的复习」按住说话弹「录音失败,请重试」。Task 19 已给按住这条路补了
+    //    RECORD_ARM_MS=250 缓冲(tts.stopAll() 本身会 stop()+destroy()),但真机上"刚播完就抢
+    //    音频通道"偶发失败是常态 —— **一次失败直接弹提示体验太差**。
+    //    本段钉三条硬要求:
+    //      ① 第一次失败后**确实重试**(同一个按住轮内 startCalls === 2);
+    //      ② 第一次失败**不弹提示**(还在重试,用户不该看见红字);
+    //      ③ **两次都失败**才提示 + dispatch(error) 收尾(不许卡在 listening)。
+    //    假 asr 仍由**真实模块**派生(Task 4c 的教训:假实现比真实现宽会把真 bug 盖住)。
+    const asrPath = path.join(__dirname, '..', 'utils', 'asr.js')
+    const ttsPath = path.join(__dirname, '..', 'utils', 'tts.js')
+    const toasts21 = []
+    global.wx = {
+      getStorageSync: () => true,
+      setStorageSync: () => {},
+      setKeepScreenOn: () => {},
+      showToast: (o) => toasts21.push(o && o.title),
+      showModal: () => {},
+      getSetting: (o) => o.success && o.success({ authSetting: { 'scope.record': true } }),
+      authorize: (o) => o.success && o.success(),
+    }
+
+    delete require.cache[asrPath]
+    const realAsrBase21 = require('../utils/asr')
+    let auth21 = null, startCalls21 = 0, lastRecHooks21 = null
+    const fakeAsr21 = Object.assign({}, realAsrBase21, {
+      ensureRecordAuth: (h) => { auth21 = h || {} },      // 手动放行:时机由测试掌握
+      startRecord: (h) => { startCalls21++; lastRecHooks21 = h || {} },
+      stopRecord: () => {},
+      transcribe: () => {},
+      cleanupFile: () => {},
+    })
+    const extra21 = Object.keys(fakeAsr21).filter((k) => !(k in realAsrBase21))
+    if (!extra21.length) ok('假 asr 相对真实模块没多出方法(派生式:真实现是下限)')
+    else bad('假 asr 多出真 asr 没有的方法: ' + extra21.join(','))
+
+    require.cache[asrPath] = { id: asrPath, filename: asrPath, loaded: true, exports: fakeAsr21 }
+    // 记录 stopAll 次数:重试前必须**再停一次** TTS(这一轮里 TTS 可能又被动过)
+    let ttsStops21 = 0
+    require.cache[ttsPath] = { id: ttsPath, filename: ttsPath, loaded: true,
+      exports: { stopAll: () => { ttsStops21++ }, play: () => {} } }
+    delete require.cache[require.resolve('../behaviors/voice-quiz')]
+    const def21 = require('../behaviors/voice-quiz')
+
+    const hosts21 = []
+    function makeHost21(over) {
+      const host = {
+        data: Object.assign({ voiceMode: true, voicePhase: 'reading', voicePick: [], voiceRetryCount: 0,
+          showStem: true, voiceAuto: false, voicePress: false, voiceHeard: '' }, over || {}),
+        setData(o) { Object.assign(this.data, o) },
+        voiceTexts: () => ({ question: '题干' }),
+        voiceOptions: () => [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }],
+        voiceQtype: () => 'single_choice', voiceMode2: () => 'practice',
+        voiceCommit() {}, voiceGoto() {}, voiceReveal() {}, voiceRetry() {},
+      }
+      for (const k of Object.keys(def21.methods)) host[k] = def21.methods[k].bind(host)
+      hosts21.push(host)
+      return host
+    }
+    const sleep21 = (ms) => new Promise((r) => setTimeout(r, ms))
+    const ARM21 = RECORD_ARM_MS + 60
+
+    // ── ① 第一次失败 → 自动重试(且不弹提示):同一轮按住内只重试一次
+    {
+      const host = makeHost21()
+      startCalls21 = 0; toasts21.length = 0; ttsStops21 = 0
+      host.onVoicePressStart()
+      auth21 && auth21.onGranted()
+      await sleep21(ARM21)
+      is(startCalls21, 1, '缓冲到点先开录第一次')
+      const firstHooks21 = lastRecHooks21
+      if (lastRecHooks21 && typeof lastRecHooks21.onError === 'function') {
+        lastRecHooks21.onError('录音失败，请重试')          // 真机 operateRecorder:fail
+        is(startCalls21, 1, '第一次失败不当场抢着再开录(要再等一轮缓冲)')
+        is(toasts21.length, 0, '第一次失败不该直接弹提示(还在重试)')
+        await sleep21(ARM21)                               // 等第二次的缓冲
+        is(startCalls21, 2, '⚠️ 第一次失败后自动重试了一次(startCalls=2)')
+        is(toasts21.length, 0, '重试期间仍然不许弹提示')
+        is(ttsStops21 >= 2, true, '每次开录前都再 tts.stopAll()(保险:这一轮 TTS 可能又被动过)')
+        // 重试那次成功:松手照常走识别(重试不能把这条主路径弄丢)
+        is(lastRecHooks21 === firstHooks21, false, '重试那次是**新的一次** startRecord(有自己的一套回调)')
+        // 生产里真录音器起来后会回调 onStart(asr.js:114)—— 这里照做,否则测的就不是真时序
+        lastRecHooks21.onStart && lastRecHooks21.onStart()
+        is(host._recording, true, '重试那次真的进入录音态')
+        await sleep21(320)                                 // 真机上"按住 ≥300ms"才不算误触
+        // ⚠️ 顺序按生产来:松手先发生(windowEnd → recognizing + _uploadPending),
+        //    录音回调是**异步**随后才到(asr.js 的 onDone)。
+        host.onVoicePressEnd()
+        is(host.data.voicePhase, 'recognizing', '重试成功后松手照常进 recognizing(主路径没被重试弄坏)')
+        if (lastRecHooks21.onDone) lastRecHooks21.onDone({ tempFilePath: 'z1.mp3' })
+        is(host.data.voicePhase, 'recognizing', '回调晚到也照常走识别(重试没弄坏"等文件"这条路)')
+      } else {
+        bad('startRecord 没传 onError(真机录音失败会被静默吞掉)')
+      }
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix); clearTimeout(host._uploadTimer)
+    }
+
+    // ── ② 两次都失败 → 才提示 + 收尾(不许卡在 listening)
+    {
+      const host = makeHost21()
+      startCalls21 = 0; toasts21.length = 0
+      host.onVoicePressStart()
+      auth21 && auth21.onGranted()
+      await sleep21(ARM21)
+      lastRecHooks21.onError('录音失败，请重试')            // 第一次失败(静默重试)
+      await sleep21(ARM21)
+      is(startCalls21, 2, '第二次开录确实发生了(重试那次)')
+      is(toasts21.length, 0, '第一次失败时不许弹提示')
+      lastRecHooks21.onError('录音失败，请重试')            // 第二次仍失败
+      is(toasts21.length, 1, '⚠️ 重试仍失败才提示')
+      if (toasts21.some((t) => /录音失败|麦克风|重试/.test(String(t)))) ok('提示是"人话": ' + toasts21.join(' / '))
+      else bad('两次都失败后的提示不清楚: ' + JSON.stringify(toasts21))
+      is(host.data.voicePhase, 'idle', '重试仍失败要收尾,不卡在 listening')
+      is(host._recording, false, '两次都失败后 _recording 归零(不留"在录"标志)')
+      clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix); clearTimeout(host._uploadTimer)
+    }
+
+    for (const h of hosts21) {
+      clearTimeout(h._win); clearTimeout(h._arm); clearTimeout(h._idle); clearTimeout(h._fix)
+      clearTimeout(h._uploadTimer)
+    }
+  }
+
   console.log('\n' + (failed ? 'FAIL (' + failed + ')' : 'PASS'))
   process.exit(failed ? 1 : 0)
 })()
