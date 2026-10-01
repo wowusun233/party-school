@@ -457,19 +457,26 @@ module.exports = Behavior({
       this._uploadTimer = null
       this._uploadPending = false
       asr.transcribe(filePath, {
-        onDone(res) {
-          const text = (res && res.text) || ''
+        // ⚠️⚠️ Task 25(真机 2026-10-01 21:07，**根因**)：`asr.transcribe` 的契约是
+        //    **`onDone(text)`：文本字符串**（见 utils/asr.js:234 的注释，AI 助手 voice-input.js:129 也是这么读的）。
+        //    这里原来写成 `onDone(res) { const text = (res && res.text) || '' }` —— res 是**字符串**，
+        //    `res.text` 恒为 `undefined` → text 恒为 `''` → **每一次识别结果都被当成"空"丢掉**，
+        //    界面永远显示「（没听到声音）」。腾讯云一直在正常返回文本，是这里的读法错了。
+        //    这个 bug 从 Task 15 一直活到现在，测试没抓到是因为**测试里的假 asr 按错契约回调**
+        //    （传 `{text:'B'}` 对象）—— 现在假实现一律按真契约传字符串，并有一条跑**真 transcribe** 的契约测试。
+        onDone(text) {
+          const said = String(text || '')
           // ⚠️ Task 24(P0,真机 20:45):识别**成功**时音频立刻删(隐私 —— 它已经交给识别服务了,
           //    留着没有任何用);识别**为空**时**先别删** —— 这一段要留给用户「重听录音」:
           //    听到自己的声音 = 麦克风没问题(问题在上传/识别),一片静音 = 麦克风确实没收到。
           //    这是唯一可靠的判据 —— 旧的「录音 X 秒 · XKB」证明不了任何事:mp3 是**固定码率**,
           //    2 秒不论有没有声音都是 12~13KB(真机 20:45 那张图就是「录音 2.0 秒 · 13KB」+
           //    腾讯云返回空文本,把用户和我们一起带偏了)。
-          if (text) self.dropReplayFile(filePath)
+          if (said) self.dropReplayFile(filePath)
           else self.keepReplayFile(filePath)
           // ⚠️ Task 22:题型要**显式**告诉 parseAnswer —— 单选题听到多个字母时它不再瞎猜
           //    (以前交给状态机 slice(0,1) 会默默选 A,见 utils/voice-answer.js 第 5 步)。
-          const parsed = parseAnswer(text, self.voiceOptions ? self.voiceOptions() : [],
+          const parsed = parseAnswer(said, self.voiceOptions ? self.voiceOptions() : [],
             self.voiceQtype ? self.voiceQtype() : 'single_choice')
           // ⚠️ Task 15(真机反馈「我说了c，结果它没有帮我选择，还重新读题」):识别原文原来在这里
           //    被**直接丢掉**,只派发解析结果 —— 用户看不到"它听成了什么",也就无从判断
@@ -480,17 +487,17 @@ module.exports = Behavior({
           //    有文本时**保持原文不变**,绝不覆盖。
           // ⚠️ Task 24:原来这里还挂着一行 `voiceRecInfo`(成功时清空、失败时留着)—— 已随字段一起删掉,
           //    副文案现在只显示识别原文。
-          self.setData({ voiceHeard: text || '（没听到声音）' })
+          self.setData({ voiceHeard: said || '（没听到声音）' })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
         },
-        onFail() {
+        onFail(msg) {
           // ⚠️ Task 24:识别失败也**先别删这个文件** —— 它正是「重听录音」要放的那一段
           //    (删了重听会播失败),而且"识别服务出错"恰恰是最需要确认麦克风没问题的场合。
           //    它随后会 dispatch 'error' → 状态机自己 'exit' → voiceTeardown(false),
           //    那条路**故意不删**(见 voiceTeardown 里第三条隐私规则)。
           self.keepReplayFile(filePath)
           // ⚠️ 失败时不能留着上一次的原文(用户会以为那就是这一次听到的):给一句明确的失败提示
-          self.setData({ voiceHeard: '（识别失败）' })
+          self.setData({ voiceHeard: msg ? ('（' + msg + '）') : '（识别失败）' })
           self.dispatch({ type: 'error' })
         },
       })

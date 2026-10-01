@@ -129,7 +129,9 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
 //    只等 300ms(等实了缓冲)，不等真正的 5 秒录音窗 —— 窗口仍由测试手动 clearTimeout + windowEnd 收掉。
 //    本段之前的 A–J 是纯 reduce，没有定时器，保持同步不受影响。
 ;(async () => {
-  console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
+  // ⚠️ Task 25:假 asr 的 transcribe 必须按**真契约**回调 —— onDone(text) 传**字符串**
+//    (utils/asr.js:234)。原来传 {text:'B'} 对象,恰好把"读错字段"的 bug 藏住了。
+console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
   {
     // ⚠️ 小程序全局(Behavior/wx)在 Node 里不存在,必须先补上 —— 照 tests/voice-input.test.js:34,42 的做法
     global.wx = {
@@ -210,7 +212,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     if (calls.indexOf('transcribe') >= 0) ok('5 秒窗到点 -> 停止录音并上传识别')
     else bad('窗口到点没上传识别: ' + JSON.stringify(calls))
 
-    hooks.onDone && hooks.onDone({ text: 'B', filePath: '' })
+    hooks.onDone && hooks.onDone('B')
     if (calls.indexOf('commit:1') >= 0) ok('识别到 B -> 调 voiceCommit([1]) 让页面落答案')
     else bad('识别结果没落到答案上: ' + JSON.stringify(calls))
     if (calls.indexOf('stopRecord:true') >= 0 || calls.indexOf('stopRecord:false') >= 0) ok('识别后收尾录音')
@@ -221,19 +223,19 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
     //       是"没识别"还是"听错了";② 中文引擎把字母转成同音汉字("C" → 西)时,要兜底成 C,
     //       而不是归 unknown 让状态机按"没听清"把题目重念一遍。
     calls.length = 0
-    hooks.onDone && hooks.onDone({ text: '西', filePath: '' })
+    hooks.onDone && hooks.onDone('西')
     is(host.data.voiceHeard, '西', '识别原文进了 voiceHeard(用户能看到"它听成了什么")')
     if (calls.indexOf('commit:2') >= 0) ok('说 C 被听成「西」-> 兜底成 C 并落答案(不再重念题)')
     else bad('「西」没兜底成 C: ' + JSON.stringify(calls))
 
     // 没听清(解析不出来)时原文同样要留着 —— 用户才知道刚才为什么又念了一遍
-    hooks.onDone && hooks.onDone({ text: '西区', filePath: '' })
+    hooks.onDone && hooks.onDone('西区')
     is(host.data.voiceHeard, '西区', '解析不出来时 voiceHeard 也保留原文')
 
     // ⚠️ Task 22(真机 2026-10-01 20:23 那张截图「没听清，再说一遍」):录音起来了但
     //    **识别结果为空**。以前空文本照样写进 voiceHeard(等于界面上什么都不说),用户与 Lead
     //    都分不清"没录到声音"还是"听错了"。空识别必须有话说,且有文本时**绝不覆盖**原文。
-    hooks.onDone && hooks.onDone({ text: '', filePath: '' })
+    hooks.onDone && hooks.onDone('')
     is(host.data.voiceHeard, '（没听到声音）', '空识别 -> voiceHeard = （没听到声音）(与"没录到"区分开)')
 
     // 识别服务失败:不能留着上一次的原文(用户会以为那就是这一次听到的)
@@ -957,7 +959,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       recHooks && recHooks.onDone && recHooks.onDone({ tempFilePath: 'a.mp3' })
       is(transcribeCalls, 1, '录音文件交上来后才发识别请求')
       // 识别成功 -> 复用既有点选入口落答案
-      transcribeHooks && transcribeHooks.onDone && transcribeHooks.onDone({ text: 'B' })
+      transcribeHooks && transcribeHooks.onDone && transcribeHooks.onDone('B')
       is(host.data.voiceHeard, 'B', '识别原文进 voiceHeard(用户能看到"它听成了什么")')
       is((host.committed || []).join(','), '1', '识别到 B -> voiceCommit([1]) 落答案(与自动听同一条链路)')
     }
@@ -1141,7 +1143,7 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       is(host.data.voicePhase, 'recognizing', '松手后进入 recognizing(等录音回调交文件)')
       recHooks19 && recHooks19.onDone && recHooks19.onDone({ tempFilePath: 'a.mp3' })
       is(transcribeCalls19, 1, '录音文件交上来后才发识别请求')
-      transcribeHooks19 && transcribeHooks19.onDone && transcribeHooks19.onDone({ text: 'B' })
+      transcribeHooks19 && transcribeHooks19.onDone && transcribeHooks19.onDone('B')
       is((host.committed || []).join(','), '1', '⚠️ 识别到 B → voiceCommit([1]) 真的答题了(不再是"说了没反应")')
       is(host.data.voicePhase, 'fixing', '命中 → 进 3 秒纠错窗')
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
@@ -1429,12 +1431,12 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
 
       // ⚠️ 用户要求①：「空识别时用户能看出"录到的是空气"」—— 现在靠**留下这段音频供重听**
       //    (听到自己的声音 = 麦克风没问题;一片静音 = 麦克风确实没收到)
-      transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: '' })
+      transHooks23 && transHooks23.onDone && transHooks23.onDone('')
       is(host.data.voiceHeard, '（没听到声音）', '空识别:voiceHeard 说「没听到声音」')
       is(host.data.voiceReplayPath, 'a23.mp3', '⚠️ 空识别时留下这段录音(「重听录音」要放的就是它)')
 
       // ⚠️ 隐私:识别**成功**时音频立刻删掉、重听入口清空(音频已交给识别服务,用户只要文本)
-      transHooks23 && transHooks23.onDone && transHooks23.onDone({ text: 'B' })
+      transHooks23 && transHooks23.onDone && transHooks23.onDone('B')
       is(host.data.voiceHeard, 'B', '成功时 voiceHeard = 识别文本')
       is(host.data.voiceReplayPath, '', '⚠️ 成功时不留重听入口(音频已经删了,留着会播失败)')
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
@@ -1562,13 +1564,13 @@ has(r.actions, 'stopAll', '异常要停播放/录音')
       host._lastFile = 'a24.mp3'
       host.upload()
       is(transCalls24, 1, '前置:这一轮真的发起了识别')
-      transHooks24.onDone({ text: '' })
+      transHooks24.onDone('')
       is(host.data.voiceReplayPath, 'a24.mp3', '⚠️ 空识别 → 留下文件路径,行尾才有「重听录音」')
       is(cleaned24.length, 0, '⚠️ 空识别**不许** cleanupFile(删了重听就会播失败)')
       is(host.data.voiceHeard, '（没听到声音）', '空识别照旧说「没听到声音」')
 
       // ── ② 这一轮识别成功:立刻删音频 + 清空重听入口(隐私:音频已交给识别服务)
-      transHooks24.onDone({ text: 'B' })
+      transHooks24.onDone('B')
       is(cleaned24.length, 1, '⚠️ 识别成功照旧立刻 cleanupFile(音频不再留在本地)')
       is(cleaned24[0], 'a24.mp3', '删的就是这一轮的文件')
       is(host.data.voiceReplayPath, '', '⚠️ 成功时不留重听入口(音频已删,留着会播失败)')
