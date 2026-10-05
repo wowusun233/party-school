@@ -18,6 +18,9 @@ import {
   Popconfirm,
   Space,
   Tabs,
+  Tag,
+  Checkbox,
+  App,
   message,
 } from 'antd'
 import {
@@ -31,9 +34,11 @@ import {
   StopOutlined,
   UploadOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { contentAPI, uploadAPI } from '../../services/content'
+import { collectAPI } from '../../services/collect'
 import request from '../../services/request'
 import { CONTENT_TYPE_MAP } from '../../utils/constants'
 import PageHeader from '../../components/PageHeader'
@@ -293,13 +298,374 @@ export default function Content() {
     },
   ]
 
+  // ---- AI 智能采集 ----
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiKeyword, setAiKeyword] = useState('')
+  const [aiSources, setAiSources] = useState<string[]>(['12371', 'qstheory', 'people_dangjian'])
+  const [aiSourceList, setAiSourceList] = useState<{ key: string; name: string }[]>([])
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiItems, setAiItems] = useState<any[]>([])
+  const [aiSearched, setAiSearched] = useState(false)
+  // 多选:存下标数组(同一次检索内列表顺序稳定)
+  const [aiPicked, setAiPicked] = useState<number[]>([])
+  const [aiFilling, setAiFilling] = useState(false)
+  // 批量导入草稿:进度用「已完成/总数」显示在底部
+  const [aiImporting, setAiImporting] = useState(false)
+  const [aiImportDone, setAiImportDone] = useState(0)
+  const [aiImportPhase, setAiImportPhase] = useState<'fetch' | 'save'>('fetch')
+  const [aiPreviewing, setAiPreviewing] = useState<number>(-1)   // 正在抓正文的那条
+  // 预览用受控弹窗:React 19 下 antd 的静态 Modal.info 不生效,必须走组件
+  const [aiPreviewOpen, setAiPreviewOpen] = useState(false)
+  const [aiPreviewData, setAiPreviewData] = useState<any>(null)
+  // 视频发布:已上传文件名 + AI 识别状态
+  const [uploadedVideoName, setUploadedVideoName] = useState('')
+  const [videoHint, setVideoHint] = useState('')
+  const [videoAiLoading, setVideoAiLoading] = useState(false)
+  // 同理:message / modal 也要从 App 上下文取(静态方法不消费 ConfigProvider)
+  const { message: appMessage, modal: appModal } = App.useApp()
+
+  const openAiModal = async () => {
+    setAiOpen(true)
+    setAiItems([])
+    setAiSearched(false)
+    setAiPicked([])
+    if (aiSourceList.length === 0) {
+      try {
+        const res: any = await collectAPI.getSources()
+        setAiSourceList((res?.items || res || []) as any)
+      } catch {
+        // 取不到就用默认几个
+      }
+    }
+  }
+
+  const handleAiSearch = async () => {
+    const kw = aiKeyword.trim()
+    if (!kw) {
+      message.warning('请先输入主题关键词')
+      return
+    }
+    setAiLoading(true)
+    setAiPicked([])
+    try {
+      const res: any = await collectAPI.search({ keyword: kw, sources: aiSources })
+      const items = res?.items || []
+      setAiItems(items)
+      setAiSearched(true)
+      if (items.length === 0) message.info(res?.message || '未检索到相关内容')
+    } catch (err: any) {
+      message.error('检索失败: ' + (err?.message || '未知错误'))
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  /** 切换某条选中状态(点卡片或勾选框都走这里) */
+  const toggleAiPick = (idx: number) => {
+    setAiPicked((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+    )
+  }
+
+  const allAiPicked = aiItems.length > 0 && aiPicked.length === aiItems.length
+  const toggleAiPickAll = () =>
+    setAiPicked(allAiPicked ? [] : aiItems.map((_, i) => i))
+
+  /** 预览正文:抓取原站正文并展示(带抓取中反馈);顺带把字数记到卡片上 */
+  const handleAiPreview = async (item: any, idx: number) => {
+    setAiPreviewing(idx)
+    try {
+      const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+      setAiPreviewData({ title: item.title, ...res })
+      setAiPreviewOpen(true)
+      // 抓到字数后回写到列表项,卡片底部就能显示"正文 N 字"
+      if (typeof res?.chars === 'number') {
+        setAiItems((prev) =>
+          prev.map((it, i) =>
+            i === idx ? { ...it, chars: res.chars, too_short: !!res.too_short } : it
+          )
+        )
+      }
+    } catch (err: any) {
+      appMessage.error(err?.message || '正文抓取失败')
+    } finally {
+      setAiPreviewing(-1)
+    }
+  }
+
+  /**
+   * 填入发布表单:抓正文 → 打开新建弹窗 → 回填字段。
+   * ⚠️ 只填充,**不自动发布** —— 党建内容必须人工审核后再点发布。
+   */
+  const handleAiFill = async () => {
+    const item = aiItems[aiPicked[0]]
+    if (!item) {
+      message.warning('请先选择一条内容')
+      return
+    }
+    setAiFilling(true)
+    try {
+      const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+
+      // 正文过少(视频/图集页)先让用户确认,避免把没有内容的页面发成学习材料
+      if (res?.too_short) {
+        const ok = await new Promise<boolean>((resolve) => {
+          appModal.confirm({
+            title: '这条内容正文很少',
+            content: res.warning || '该页面可能以视频或图片为主，是否仍要填入？',
+            okText: '仍要填入',
+            cancelText: '换一条',
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          })
+        })
+        if (!ok) return
+      }
+
+      const catId = item.category
+        ? categories.find((c) => c.name === item.category)?.id
+        : undefined
+
+      setEditingItem(null)
+      setFormContentType('article')
+      form.resetFields()
+      form.setFieldsValue({
+        title: item.title,
+        content_type: 'article',
+        body_text: res?.body || '',
+        summary: item.summary || '',
+        source: res?.source || item.source_name || '',
+        category_id: catId,
+        is_public: true,
+        status: 'draft',
+      })
+      setAiOpen(false)
+      setModalOpen(true)
+      appMessage.success('已填入表单，请审核后发布')
+    } catch (err: any) {
+      appMessage.error('填入失败: ' + (err?.message || '未知错误'))
+    } finally {
+      setAiFilling(false)
+    }
+  }
+
+  /**
+   * 批量导入:把勾选的采集结果逐条抓正文,建成**草稿**。
+   *
+   * ⚠️ 只建草稿,**绝不自动发布** —— 党建内容必须人工逐篇审核后再点发布。
+   * ⚠️ 串行抓取(不并发):一是对来源站礼貌,二是能给出"第几条/共几条"的进度;
+   *    正文过少的条目跳过不建,免得把视频/图集页发成学习文章。
+   */
+  const handleAiBatchImport = async () => {
+    const picked = [...aiPicked].sort((a, b) => a - b)
+    if (!picked.length) {
+      appMessage.warning('请先勾选要导入的内容')
+      return
+    }
+
+    type Got = { item: any; body: string; source: string; short: boolean }
+    const ready: Got[] = []
+    const shortList: Got[] = []
+    const failed: { title: string; why: string }[] = []
+
+    // ── 第一步:先把正文都抓回来 ────────────────────────────────
+    // 先抓完再决定导哪些,而不是边抓边建 —— 否则"正文偏少"的条目会被
+    // 悄悄丢掉,管理员只看到"成功 0 篇",不知道发生了什么。
+    setAiImporting(true)
+    setAiImportPhase('fetch')
+    setAiImportDone(0)
+    try {
+      for (const idx of picked) {
+        const item = aiItems[idx]
+        if (!item) continue
+        try {
+          const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+          if (!res?.body) {
+            failed.push({ title: item.title, why: res?.warning || '抓不到正文' })
+          } else {
+            const got: Got = {
+              item,
+              body: res.body,
+              source: res.source || item.source_name || '',
+              short: !!res.too_short,
+            }
+            ;(got.short ? shortList : ready).push(got)
+          }
+        } catch (e: any) {
+          failed.push({ title: item.title, why: e?.message || '未知错误' })
+        }
+        setAiImportDone((n) => n + 1)
+      }
+    } finally {
+      setAiImporting(false)
+    }
+
+    // ── 第二步:正文偏少的问一句要不要一并导入 ──────────────────
+    // "跟着习近平用典学法"这类图解/短篇,正文常在 200~300 字,一刀切丢掉
+    // 会让整批都导不进来 —— 由管理员拍板,而不是代码替他决定。
+    let toImport = ready
+    let declinedShort = shortList
+    if (shortList.length) {
+      const accept = await new Promise<boolean>((resolve) => {
+        appModal.confirm({
+          title: `其中 ${shortList.length} 条正文偏少`,
+          content: (
+            <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+              这 {shortList.length} 条抓到的正文不足 300 字(图解、短评一类的短篇):
+              <div style={{ margin: '6px 0', color: '#4E5969' }}>
+                {shortList.map((s) => `「${s.item.title}」`).join('')}
+              </div>
+              要一并导入吗?导进去也是草稿,你可以稍后编辑补充正文。
+            </div>
+          ),
+          okText: '一并导入',
+          cancelText: ready.length ? '只导入正文充足的' : '取消',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        })
+      })
+      if (accept) {
+        toImport = [...ready, ...shortList]
+        declinedShort = []
+      }
+    }
+
+    // ── 第三步:建草稿 ────────────────────────────────────────
+    const ok: string[] = []
+    if (toImport.length) {
+      setAiImporting(true)
+      setAiImportPhase('save')
+      setAiImportDone(0)
+      try {
+        for (const g of toImport) {
+          try {
+            await contentAPI.create({
+              title: g.item.title,
+              content_type: 'article',
+              body_text: g.body,
+              summary: g.item.summary || '',
+              source: g.source,
+              category_id: categories.find((c) => c.name === g.item.category)?.id,
+              is_public: true,
+            })
+            ok.push(g.item.title)
+          } catch (e: any) {
+            failed.push({ title: g.item.title, why: e?.message || '未知错误' })
+          }
+          setAiImportDone((n) => n + 1)
+        }
+      } finally {
+        setAiImporting(false)
+      }
+    }
+
+    if (ok.length) fetchData()
+    setAiPicked([])          // 导过的取消勾选,方便接着选下一批
+
+    const shortImported = toImport.filter((g) => g.short).map((g) => g.item.title)
+    const lines = [
+      ok.length ? `成功导入 ${ok.length} 篇草稿：${ok.map((t) => `「${t}」`).join('')}` : '',
+      shortImported.length
+        ? `其中 ${shortImported.length} 篇正文偏少，建议进列表补充后再发布`
+        : '',
+      declinedShort.length
+        ? `未导入 ${declinedShort.length} 条（正文偏少）：${declinedShort.map((s) => `「${s.item.title}」`).join('')}`
+        : '',
+      failed.length
+        ? `失败 ${failed.length} 条：${failed.map((f) => `「${f.title}」（${f.why}）`).join('')}`
+        : '',
+    ].filter(Boolean)
+
+    appModal.info({
+      title: `批量导入完成：成功 ${ok.length} 篇 · 未导入 ${declinedShort.length} 条 · 失败 ${failed.length} 条`,
+      width: 560,
+      content: (
+        <div style={{ fontSize: 12.5, lineHeight: 1.9, maxHeight: 320, overflow: 'auto' }}>
+          {lines.length ? (
+            lines.map((l, i) => (
+              <div key={i} style={{ marginBottom: 6 }}>
+                {l}
+              </div>
+            ))
+          ) : (
+            <div>没有可导入的内容。</div>
+          )}
+          <div style={{ marginTop: 10, color: '#8A94A6' }}>
+            草稿已进内容列表，逐篇核对无误后再点「发布」。
+          </div>
+        </div>
+      ),
+      okText: '知道了',
+    })
+  }
+
   // ---- Actions ----
   const openCreateModal = () => {
+
     setEditingItem(null)
     setFormContentType('article')
+    setUploadedVideoName('')
+    setVideoHint('')
     form.resetFields()
     form.setFieldsValue({ content_type: 'article', is_public: true, status: 'draft' })
     setModalOpen(true)
+  }
+
+  /**
+   * AI 补全视频发布信息:标题 / 摘要 / 分类 / 标签。
+   *
+   * 依据是「文件名 + 上方那一句话主题」;后端装了 Whisper 时还会先识别视频
+   * 语音,真正"听懂"内容再成文(首次较慢,超时会先按文件名出一版)。
+   *
+   * ⚠️ 只预填,**不自动发布** —— 党建内容需人工审核;且只覆盖 AI 真给了值的
+   * 字段,绝不会动已经自动带出的时长/封面。
+   */
+  const runVideoAiFill = async (urlArg?: string, originalName?: string) => {
+    const videoUrl = urlArg ?? form.getFieldValue('video_url')
+    if (!videoUrl) {
+      appMessage.warning('请先填写视频地址或上传视频文件')
+      return
+    }
+    setVideoAiLoading(true)
+    try {
+      const res: any = await uploadAPI.videoMeta({
+        filename: originalName || uploadedVideoName || String(videoUrl).split('/').pop() || '',
+        hint: videoHint,
+        url: videoUrl,
+        use_asr: true,
+      })
+
+      const patch: any = {}
+      if (res?.title) patch.title = res.title
+      if (res?.summary) patch.summary = res.summary
+      if (res?.category_id != null) patch.category_id = res.category_id
+      if (Array.isArray(res?.tag_ids) && res.tag_ids.length) patch.tag_ids = res.tag_ids
+      if (Object.keys(patch).length) form.setFieldsValue(patch)
+      // 顺带新建了标签,刷新选项,否则多选框里看不到新标签的名字
+      if (res?.tags_created?.length) fetchTags()
+
+      if (!res?.ai_applied) {
+        appMessage.warning('AI 未能生成发布信息,请手动填写')
+        return
+      }
+      const filled: string[] = []
+      if (res.title) filled.push('标题')
+      if (res.summary) filled.push('摘要')
+      if (res.category_id != null) filled.push('分类')
+      if (res.tag_ids?.length) filled.push('标签')
+      let how = ''
+      if (res.asr_used) how = '(已识别视频语音)'
+      else if (!res.asr_available) how = '(未安装语音识别,按文件名生成)'
+      else if (res.url && res.transcript_len === 0) how = '(语音识别未完成,稍后可再点一次 AI 补全)'
+      appMessage.success(
+        `已补全${filled.join('、')}${how},请核对后发布` +
+          (res.tags_created?.length ? `;新建标签:${res.tags_created.join('、')}` : '')
+      )
+    } catch (e: any) {
+      appMessage.error('AI 补全失败: ' + (e?.message || '未知错误') + ',请手动填写')
+    } finally {
+      setVideoAiLoading(false)
+    }
   }
 
   const openEditModal = (item: ContentItem) => {
@@ -453,6 +819,9 @@ export default function Content() {
           ]}
         />
         <div className="filter-spacer" />
+        <Button icon={<ThunderboltOutlined />} onClick={openAiModal}>
+          AI 智能采集
+        </Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
           发布内容
         </Button>
@@ -555,33 +924,62 @@ export default function Content() {
               >
                 <Input placeholder="请输入视频URL（http/https）" />
               </Form.Item>
+              <Form.Item
+                label="视频主题提示"
+                extra="一句话说明视频讲什么(可留空)。AI 补全会参考它;装了语音识别时还会自动识别视频内容。"
+              >
+                <Input
+                  value={videoHint}
+                  onChange={(e) => setVideoHint(e.target.value)}
+                  maxLength={200}
+                  placeholder="例如:党的二十大报告精神解读"
+                  allowClear
+                />
+              </Form.Item>
               <Form.Item label="上传视频文件">
-                <Upload
-                  accept=".mp4,.mov,.avi,.mkv,.webm,.flv"
-                  maxCount={1}
-                  showUploadList={{ showPreviewIcon: true, showRemoveIcon: true }}
-                  customRequest={async (options: any) => {
-                    const { file, onSuccess, onError, onProgress } = options
-                    try {
-                      const res = await uploadAPI.uploadVideo(file)
-                      const updates: any = { video_url: res.url }
-                      if (res.duration) {
-                        updates.video_duration = res.duration
-                        message.success(`视频上传成功，自动检测时长 ${res.duration} 秒`)
-                      } else {
-                        message.success(`视频上传成功: ${res.original_name || file.name}`)
+                <Space wrap>
+                  <Upload
+                    accept=".mp4,.mov,.avi,.mkv,.webm,.flv"
+                    maxCount={1}
+                    showUploadList={{ showPreviewIcon: true, showRemoveIcon: true }}
+                    customRequest={async (options: any) => {
+                      const { file, onSuccess, onError, onProgress } = options
+                      try {
+                        const res = await uploadAPI.uploadVideo(file)
+                        const updates: any = { video_url: res.url }
+                        // 上传即自动带出时长与封面,省掉两步手工操作
+                        if (res.duration) updates.video_duration = Math.round(res.duration)
+                        if (res.cover_url) updates.cover_image_url = res.cover_url
+                        setUploadedVideoName(res.original_name || file.name)
+                        form.setFieldsValue(updates)
+                        const bits: string[] = []
+                        if (res.duration) bits.push(`时长 ${Math.round(res.duration)} 秒`)
+                        if (res.cover_url) bits.push('已自动截取封面')
+                        message.success(
+                          bits.length
+                            ? `视频上传成功（${bits.join('、')}）,正在生成标题摘要…`
+                            : `视频上传成功: ${res.original_name || file.name},正在生成标题摘要…`
+                        )
+                        onSuccess?.(res, file)
+                        // 上传完顺手把标题/摘要/分类/标签也补上;失败不影响上传结果
+                        void runVideoAiFill(res.url, res.original_name || file.name)
+                      } catch (err: any) {
+                        const errMsg = err?.response?.data?.detail || err?.message || '上传失败'
+                        message.error(errMsg)
+                        onError?.(err)
                       }
-                      form.setFieldsValue(updates)
-                      onSuccess?.(res, file)
-                    } catch (err: any) {
-                      const errMsg = err?.response?.data?.detail || err?.message || '上传失败'
-                      message.error(errMsg)
-                      onError?.(err)
-                    }
-                  }}
-                >
-                  <Button icon={<UploadOutlined />}>上传视频</Button>
-                </Upload>
+                    }}
+                  >
+                    <Button icon={<UploadOutlined />}>上传视频</Button>
+                  </Upload>
+                  <Button
+                    icon={<ThunderboltOutlined />}
+                    loading={videoAiLoading}
+                    onClick={() => runVideoAiFill()}
+                  >
+                    AI 补全
+                  </Button>
+                </Space>
               </Form.Item>
               <Form.Item label="视频时长（秒）">
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -666,6 +1064,227 @@ export default function Content() {
             />
           </Form.Item>
         </Form>
+      </Modal>
+
+      {/* ── 正文预览(受控弹窗)────────────────────── */}
+      <Modal
+        title={aiPreviewData?.title || '正文预览'}
+        open={aiPreviewOpen}
+        onCancel={() => setAiPreviewOpen(false)}
+        width={820}
+        footer={<Button onClick={() => setAiPreviewOpen(false)}>关闭</Button>}
+      >
+        {aiPreviewData?.warning && (
+          <div
+            style={{
+              margin: '4px 0 12px',
+              padding: '8px 12px',
+              background: '#FFF7E8',
+              border: '1px solid #FFE0A3',
+              borderRadius: 6,
+              fontSize: 12.5,
+              color: '#8A5410',
+            }}
+          >
+            ⚠ {aiPreviewData.warning}
+          </div>
+        )}
+        <div
+          style={{
+            maxHeight: 460,
+            overflow: 'auto',
+            whiteSpace: 'pre-wrap',
+            fontSize: 13,
+            lineHeight: 1.8,
+            color: '#1F2329',
+          }}
+        >
+          {aiPreviewData?.body || '(该页面没有可提取的文字正文)'}
+        </div>
+      </Modal>
+
+      {/* ── AI 智能采集 ───────────────────────────── */}
+      <Modal
+        title={
+          <span>
+            <ThunderboltOutlined style={{ color: '#1B4F8A', marginRight: 8 }} />
+            AI 智能采集
+          </span>
+        }
+        open={aiOpen}
+        onCancel={() => setAiOpen(false)}
+        width={920}
+        footer={
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <span style={{ marginRight: 'auto', fontSize: 12.5, color: '#8A94A6' }}>
+              {aiImporting ? (
+                <>
+                  {aiImportPhase === 'fetch' ? '正在抓取正文' : '正在建草稿'}{' '}
+                  <b style={{ color: '#1B4F8A' }}>{Math.min(aiImportDone + 1, aiPicked.length)}</b>
+                  {' / '}
+                  <b style={{ color: '#1F2329' }}>{aiPicked.length}</b> 条，请勿关闭…
+                </>
+              ) : (
+                <>
+                  已选 <b style={{ color: '#1F2329' }}>{aiPicked.length}</b> 条 · 导入后为
+                  <b style={{ color: '#F53F3F' }}>草稿</b>，需人工审核再发布
+                </>
+              )}
+            </span>
+            <Space>
+              <Button onClick={() => setAiOpen(false)} disabled={aiImporting}>
+                取消
+              </Button>
+              {/* 单条时可走原来的表单流程(能先改标题、看正文再存) */}
+              <Button
+                disabled={aiPicked.length !== 1 || aiImporting}
+                loading={aiFilling}
+                onClick={handleAiFill}
+              >
+                填入发布表单
+              </Button>
+              <Button
+                type="primary"
+                disabled={aiPicked.length === 0 || aiImporting}
+                loading={aiImporting}
+                onClick={handleAiBatchImport}
+              >
+                批量导入 {aiPicked.length || ''} 篇草稿
+              </Button>
+            </Space>
+          </div>
+        }
+      >
+        <div style={{ marginTop: 8 }}>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>
+              <span style={{ color: '#F53F3F', marginRight: 4 }}>*</span>主题关键词
+            </div>
+            <Input
+              placeholder="例如：党的二十大精神、党史学习、党章"
+              value={aiKeyword}
+              onChange={(e) => setAiKeyword(e.target.value)}
+              onPressEnter={handleAiSearch}
+              allowClear
+            />
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>
+              采集来源
+              <span style={{ marginLeft: 8, fontSize: 12, color: '#8A94A6' }}>
+                仅采集权威党建媒体，内容更可靠
+              </span>
+            </div>
+            <Select
+              mode="multiple"
+              style={{ width: '100%' }}
+              placeholder="选择来源（默认求是网、人民网、新华网）"
+              value={aiSources}
+              onChange={(v) => setAiSources(v as string[])}
+              options={aiSourceList.map((s) => ({ label: s.name, value: s.key }))}
+            />
+          </div>
+
+          <Button type="primary" loading={aiLoading} onClick={handleAiSearch} style={{ marginBottom: 8 }}>
+            智能检索
+          </Button>
+          <span style={{ marginLeft: 12, fontSize: 12, color: '#8A94A6' }}>
+            AI 会自动筛选相关内容、生成摘要并建议分类
+          </span>
+
+          {aiSearched && (
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid #F0F2F5' }}>
+              <div style={{ fontSize: 13, color: '#4E5969', marginBottom: 12 }}>
+                {aiItems.length > 0 ? (
+                  <>
+                    <Tag color="blue" style={{ marginRight: 8 }}>AI 已排序</Tag>
+                    检索到 <b style={{ color: '#1F2329' }}>{aiItems.length}</b> 条，已按相关性排序并生成摘要
+                    <a onClick={toggleAiPickAll} style={{ marginLeft: 12, fontSize: 12.5 }}>
+                      {allAiPicked ? '取消全选' : '全选'}
+                    </a>
+                  </>
+                ) : (
+                  '未检索到相关内容，换个关键词或来源试试'
+                )}
+              </div>
+
+              <div style={{ maxHeight: 420, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {aiItems.map((item, idx) => (
+                  <div
+                    key={idx}
+                    onClick={() => toggleAiPick(idx)}
+                    style={{
+                      border: `1px solid ${aiPicked.includes(idx) ? '#1B4F8A' : '#E5E6EB'}`,
+                      background: aiPicked.includes(idx) ? '#F7FAFF' : '#fff',
+                      borderRadius: 8,
+                      padding: '14px 16px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <Checkbox checked={aiPicked.includes(idx)} onClick={(e) => e.stopPropagation()} onChange={() => toggleAiPick(idx)} />
+                      <span style={{ fontSize: 14, fontWeight: 600, flex: 1 }}>{item.title}</span>
+                      {item.relevance > 0 && (
+                        <Tag color={item.relevance >= 80 ? 'green' : 'default'}>
+                          相关度 {item.relevance}%
+                        </Tag>
+                      )}
+                    </div>
+                    <div style={{ marginTop: 6, fontSize: 12, color: '#8A94A6' }}>
+                      {item.source_name}
+                      {item.publish_date ? ` · ${item.publish_date}` : ''}
+                      {item.category ? ` · 建议分类：${item.category}` : ''}
+                    </div>
+                    {item.summary && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          fontSize: 12.5,
+                          color: '#4E5969',
+                          lineHeight: 1.7,
+                          background: '#FAFBFC',
+                          borderLeft: '3px solid #C9DCF3',
+                          padding: '8px 12px',
+                          borderRadius: '0 4px 4px 0',
+                        }}
+                      >
+                        <b style={{ color: '#1B4F8A' }}>AI 摘要：</b>
+                        {item.summary}
+                      </div>
+                    )}
+                    <div style={{ marginTop: 10, display: 'flex', gap: 16, alignItems: 'center' }}>
+                      <a
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          if (aiPreviewing < 0) handleAiPreview(item, idx)
+                        }}
+                      >
+                        {aiPreviewing === idx ? '抓取中…' : '预览正文'}
+                      </a>
+                      <a href={item.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                        查看原文 ↗
+                      </a>
+                      {/* 正文字数:点了「预览正文」抓到后才显示(搜索时不逐个抓,避免变慢) */}
+                      {typeof item.chars === 'number' && (
+                        <span
+                          style={{
+                            marginLeft: 'auto',
+                            fontSize: 12,
+                            color: item.too_short ? '#D46B08' : '#8A94A6',
+                          }}
+                        >
+                          {item.too_short ? '⚠ ' : ''}正文 {item.chars} 字
+                          {item.too_short ? '（偏少）' : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   )

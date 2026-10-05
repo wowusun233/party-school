@@ -1,5 +1,6 @@
 """File upload router — handles video and image uploads."""
 
+import logging
 import os
 import struct
 import uuid
@@ -7,8 +8,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, UploadFile, File, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_admin, get_current_user, get_db
+
+logger = logging.getLogger(__name__)
 
 
 def _get_mp4_duration(filepath: Path) -> float | None:
@@ -72,20 +77,34 @@ def _get_mp4_duration(filepath: Path) -> float | None:
     except Exception:
         return None
 
-from app.dependencies import get_current_admin, get_current_user, get_db
 
 router = APIRouter(prefix="/upload", tags=["文件上传"])
 
 
-@router.get("/detect-duration")
-async def detect_video_duration(
-    url: str = Query(..., description="Video file URL (relative or absolute)"),
-    current_user=Depends(get_current_user),
-):
-    """Detect video duration from an uploaded file. Returns duration in seconds.
+# Resolve upload directories relative to the backend package
+BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent  # backend/
+UPLOAD_DIR = BASE_DIR / "uploads"
+VIDEO_DIR = UPLOAD_DIR / "videos"
+IMAGE_DIR = UPLOAD_DIR / "images"
 
-    仅登录用户可调用；并且只允许读取 uploads 目录内的文件 ——
-    规范化后仍在目录之外的一律拒绝，避免用 ../../ 探测服务器上任意文件。
+# Ensure directories exist
+VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Allowed extensions
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv", ".m3u8", ".ts"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"}
+
+# Max file sizes (in bytes)
+MAX_VIDEO_SIZE = 500 * 1024 * 1024  # 500 MB
+MAX_IMAGE_SIZE = 10 * 1024 * 1024   # 10 MB
+
+
+def _resolve_upload_path(url: str) -> Path:
+    """把上传后的 URL(相对或绝对)解析成 uploads 目录内的真实文件路径。
+
+    只允许读取 uploads 目录内的文件 —— 规范化后仍在目录之外的一律拒绝,
+    避免用 ../../ 探测服务器上任意文件。文件不存在 / 格式不支持时抛 HTTPException。
     """
     from urllib.parse import urlparse
 
@@ -107,29 +126,77 @@ async def detect_video_duration(
     if file_path.suffix.lower() not in VIDEO_EXTENSIONS:
         raise HTTPException(status_code=400, detail="不支持的文件格式")
 
+    return file_path
+
+
+@router.get("/detect-duration")
+async def detect_video_duration(
+    url: str = Query(..., description="Video file URL (relative or absolute)"),
+    current_user=Depends(get_current_user),
+):
+    """Detect video duration from an uploaded file. Returns duration in seconds.
+
+    仅登录用户可调用；文件路径校验见 _resolve_upload_path。
+    """
+    file_path = _resolve_upload_path(url)
+
     duration = _get_mp4_duration(file_path)
     if duration is None:
         raise HTTPException(status_code=400, detail="无法检测该视频的时长，请手动填写")
 
     return {"url": url, "duration": duration}
 
-# Resolve upload directories relative to the backend package
-BASE_DIR = Path(__file__).resolve().parent.parent.parent.parent  # backend/
-UPLOAD_DIR = BASE_DIR / "uploads"
-VIDEO_DIR = UPLOAD_DIR / "videos"
-IMAGE_DIR = UPLOAD_DIR / "images"
 
-# Ensure directories exist
-VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+def _extract_cover(video_path: Path, out_dir: Path) -> str | None:
+    """从视频里抽一帧作为封面,返回 `/uploads/images/xxx.jpg`。
 
-# Allowed extensions
-VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv", ".m3u8", ".ts"}
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"}
+    细节:
+      · 跳过片头(前 10 帧常是黑场/台标),取亮度合适的一帧;
+      · 写文件走 imencode + Python 写字节,不用 cv2.imwrite —— 后者在
+        含中文的路径(本项目目录就叫"智慧党建系统")上会静默失败,只返回
+        False 不写文件,封面会一直"抽不出来";
+      · OpenCV 缺失或解码失败时返回 None —— 封面只是锦上添花,不能因此让上传失败。
+    """
+    try:
+        import cv2  # 延迟导入:没装 OpenCV 也不影响上传本身
+    except ImportError:
+        return None
 
-# Max file sizes (in bytes)
-MAX_VIDEO_SIZE = 500 * 1024 * 1024  # 500 MB
-MAX_IMAGE_SIZE = 10 * 1024 * 1024   # 10 MB
+    cap = None
+    try:
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            return None
+
+        frame = None
+        for i in range(180):          # 最多扫 180 帧(约前 6 秒)
+            ok, f = cap.read()
+            if not ok or f is None:
+                break
+            if i < 12:                # 跳过片头黑场
+                continue
+            if float(f.mean()) > 25:  # 太暗的帧不要
+                frame = f
+                break
+        if frame is None:
+            return None
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{video_path.stem}.jpg"
+        target = out_dir / name
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if not ok:
+            return None
+        target.write_bytes(buf.tobytes())
+        if not target.exists():
+            return None
+        return f"/uploads/images/{name}"
+    except Exception as e:  # 解码失败等
+        logger.warning("抽视频封面失败 %s: %s", video_path.name, e)
+        return None
+    finally:
+        if cap is not None:
+            cap.release()
 
 
 @router.post("/video")
@@ -168,6 +235,9 @@ async def upload_video(
     if ext in (".mp4", ".mov", ".m4v"):
         video_duration = _get_mp4_duration(file_path)
 
+    # 顺手抽一帧当封面,省掉管理员再单独上传封面的步骤
+    cover_url = _extract_cover(file_path, IMAGE_DIR)
+
     # Return the relative URL path (served via static files mount)
     url = f"/uploads/videos/{unique_name}"
     return JSONResponse(
@@ -177,8 +247,127 @@ async def upload_video(
             "original_name": file.filename,
             "size": len(content),
             "duration": video_duration,
+            "cover_url": cover_url,
         }
     )
+
+
+class VideoMetaRequest(BaseModel):
+    filename: str = Field(default="", max_length=200)
+    hint: str = Field(default="", max_length=200)
+    # 上传后的视频 URL(相对路径)。给了且本机装了 Whisper 就做语音识别
+    url: str = Field(default="", max_length=500)
+    use_asr: bool = True
+
+
+@router.post("/video/meta")
+async def video_meta(
+    payload: VideoMetaRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_current_admin),
+):
+    """生成视频发布信息:标题 / 摘要 / 分类 / 标签 / 标签 id。
+
+    依据是「文件名 + 管理员填的一句话主题」;若本机装了 Whisper
+    (backend/whisper_models/),还会先做语音识别,让 AI 按视频**实际讲的
+    内容**成文 —— 这时候标题和摘要才真正"看得懂"视频。
+
+    识别不可用(没下模型)或超时都不影响出结果:自动退回文件名方案,
+    响应里的 asr_available / asr_used 会如实说明。
+
+    ⚠️ 无论哪条路径都不编造视频里没有的内容;生成的字段仅供预填,需人工审核。
+    """
+    import asyncio
+
+    from sqlalchemy import select
+
+    from app.core.exceptions import ConflictException
+    from app.models.learning_content import ContentCategory, Tag
+    from app.schemas.content import TagCreate
+    from app.services import tag_service
+    from app.services.video_asr import (
+        WHISPER_MAX_SECONDS,
+        WHISPER_TIMEOUT,
+        asr_available,
+        get_transcript,
+    )
+    from app.services.video_meta import generate_video_meta
+
+    rows = await db.execute(
+        select(ContentCategory.name).order_by(ContentCategory.sort_order)
+    )
+    categories = [r[0] for r in rows.all() if r[0]]
+
+    # ── 语音识别(可选)──────────────────────────────────────────────
+    asr_avail = asr_available()
+    transcript: str | None = None
+    if payload.use_asr and payload.url and asr_avail:
+        try:
+            # 外部 http(s) 地址解析不到本地文件 —— 只出文件名方案,不算错误
+            video_path = _resolve_upload_path(payload.url)
+        except HTTPException:
+            video_path = None
+
+        if video_path is not None:
+            key = f"{video_path.name}:{WHISPER_MAX_SECONDS}"
+            try:
+                transcript = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        get_transcript,
+                        video_path,
+                        key,
+                        WHISPER_MAX_SECONDS,
+                    ),
+                    timeout=WHISPER_TIMEOUT,
+                )
+            except (asyncio.TimeoutError, TimeoutError):
+                # 识别还在后台跑,跑完会进缓存 —— 管理员再点一次即秒回
+                logger.info("语音识别超时,本次先按文件名生成: %s", video_path.name)
+
+    # ── 生成发布信息 ────────────────────────────────────────────────
+    meta = await generate_video_meta(
+        payload.filename, payload.hint, categories, transcript or ""
+    )
+
+    # 分类名 → 分类 id(前端表单要的是 id)
+    category_id = None
+    if meta.get("category"):
+        row = await db.execute(
+            select(ContentCategory.id).where(ContentCategory.name == meta["category"])
+        )
+        category_id = row.scalar_one_or_none()
+
+    # 标签名 → 标签 id;平台没有的标签顺手建好,省得管理员再跑一趟标签管理
+    tag_ids: list[int] = []
+    tags_created: list[str] = []
+    names = [n for n in (meta.get("tags") or []) if n]
+    if names:
+        found = await db.execute(select(Tag).where(Tag.name.in_(names)))
+        by_name = {t.name: t.id for t in found.scalars().all()}
+        for name in names:
+            if name in by_name:
+                tag_ids.append(by_name[name])
+                continue
+            try:
+                tag = await tag_service.create_tag(db, TagCreate(name=name))
+                tag_ids.append(tag.id)
+                tags_created.append(name)
+            except ConflictException:
+                # 并发下被别人先建了 —— 再查一次拿 id 即可
+                again = await db.execute(select(Tag).where(Tag.name == name))
+                existing = again.scalar_one_or_none()
+                if existing is not None:
+                    tag_ids.append(existing.id)
+
+    return {
+        **meta,
+        "category_id": category_id,
+        "tag_ids": tag_ids,
+        "tags_created": tags_created,
+        "transcript_len": len(transcript or ""),
+        "asr_used": bool(transcript) and bool(meta.get("ai_applied")),
+        "asr_available": asr_avail,
+    }
 
 
 @router.post("/image")
