@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import numpy as np
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.knowledge import ContentChunk, ContentEmbedding
 from app.services.knowledge.chunker import Chunk
 
-from ai_models.embedding import pack_vector, unpack_vector
+# 本项目 `ai_models/` 在**项目根**（不在 backend/ 下），而生产是以 backend/ 为 CWD
+# 启动 uvicorn 的，sys.path 里只有 backend/ —— 直接 `import ai_models` 会 ModuleNotFoundError。
+# `ai_service.py` 也是这么把项目根补进去的。
+#
+# ⚠️ 这段必须在 `from ai_models...` **之前**：knowledge 包可能先于 ai_service 被导入
+#   （Task 7 的 content_service 就要 import indexer），那时若 sys.path 还没补好，
+#   整条 import 链会炸、后端启动直接崩溃 —— 违背「RAG 不可用绝不影响启动」的承诺。
+_project_root = Path(__file__).resolve().parents[4]
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+from ai_models.embedding import pack_vector, unpack_vector  # noqa: E402
 
 
 async def replace_chunks(
