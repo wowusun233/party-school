@@ -822,21 +822,44 @@ CHAT_SYSTEM_TEMPLATE = """你是党校学习平台的 AI 助教，正在陪同�
 4. 中文，总长 300 字以内；不要客套话，不要重复学员的问题。"""
 
 
+# 检索有命中时才走这套：只给原文片段，不再给整篇正文。
+# 片段比正文短得多，但能精确命中问题相关的那几条 —— 而且每条都能标出处编号。
+CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE = """你是党校学习平台的 AI 助教，正在帮学员理解下面这些原文片段。
+
+【材料标题】{title}
+【相关原文片段】
+{chunks}
+
+回答要求（必须遵守）：
+1. 只依据上面这些片段回答。片段里没有的内容，直接说「这份材料的这些片段里没有提到」，
+   不要用片段以外的知识补充，尤其不要补充史实、时间、数字、文件条款。
+2. **每一条结论后面标出处编号**，如 `[1]`、`[2]`；编号必须来自上面片段。
+3. 回答用三个小标题组织：【要点】直接回答；【依据】引用片段里的原话并标编号；【延伸】相关的学习提示，没有就写「无」。
+4. 中文，总长 350 字以内；不要客套话，不要重复学员的问题。"""
+
+
 async def chat_with_context(
     title: str,
     body: str,
     messages: list[dict],
+    chunks: str = "",
 ) -> tuple[str, int]:
     """带材料上下文的助教对话，返回 (回答正文, tokens)。
 
     messages 由调用方裁剪（角色 + 长度），这里只负责拼装与调用。
+
+    chunks 为空 = 检索降级，**必须原样走整篇正文的老路**（老模板一个字不改）；
+    非空 = 用检索片段，正文不再进 prompt。
     """
     client = _get_client()
     model = get_model()
 
-    chat_messages = [
-        {"role": "system", "content": CHAT_SYSTEM_TEMPLATE.format(title=title, body=body)}
-    ]
+    if chunks:
+        system = CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE.format(title=title, chunks=chunks)
+    else:
+        system = CHAT_SYSTEM_TEMPLATE.format(title=title, body=body)
+
+    chat_messages = [{"role": "system", "content": system}]
     chat_messages.extend(messages)
 
     response = await client.chat.completions.create(
@@ -855,18 +878,24 @@ async def chat_with_context_stream(
     body: str,
     messages: list[dict],
     usage: Optional[dict] = None,
+    chunks: str = "",
 ):
     """流式版助教对话：逐块 yield 文本增量。
 
     usage 是调用方传进来的容器（如 {"tokens": 0}）—— 异步生成器没法「返回值」，
     流结束后把用量写回这里最省事。
+
+    chunks 的取舍与 chat_with_context 完全一致：空则走整篇正文的老模板。
     """
     client = _get_client()
     model = get_model()
 
-    chat_messages = [
-        {"role": "system", "content": CHAT_SYSTEM_TEMPLATE.format(title=title, body=body)}
-    ]
+    if chunks:
+        system = CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE.format(title=title, chunks=chunks)
+    else:
+        system = CHAT_SYSTEM_TEMPLATE.format(title=title, body=body)
+
+    chat_messages = [{"role": "system", "content": system}]
     chat_messages.extend(messages)
 
     create_kwargs = dict(
@@ -916,21 +945,50 @@ ASSISTANT_SYSTEM_TEMPLATE = """你是党校学习平台的 AI 助手，帮学员
    跳转按钮由后端另行决定，不写在正文里。"""
 
 
+# 检索有命中时用这套：助手既能报学员数据，也能答党建知识并标出处。
+# 与助教模板的关键差别 —— 它**不禁止**使用学员自己的数据（那正是它的本职）。
+ASSISTANT_SYSTEM_WITH_CHUNKS_TEMPLATE = """你是党校学习平台的 AI 助手，帮学员查自己的学习情况、回答党建知识、并带他到对应的页面。
+
+【这位学员的数据】
+{snapshot}
+
+【相关原文片段】
+{chunks}
+
+【你能带他去的页面】
+{pages}
+
+回答要求（必须遵守）：
+1. 问学习数据（学时/成绩/待复习/任务进度）→ 用上面的真实数据，给出具体数字（如"36 场""平均 5.6 分"），
+   **不要说"材料未提及"这类话**。
+2. 问党建知识内容 → 只用上面的原文片段，并标出处编号如 `[1]`；片段里没有就说"这些资料里没有提到"。
+3. 两类都不涉及 → 说"这项暂时查不到"，不要编。
+4. 中文，180 字以内；不要客套话，不要重复学员的问题。
+5. **只输出回答正文**。不要输出按钮、链接、路径、JSON 或任何给程序看的标记 ——
+   跳转按钮由后端另行决定，不写在正文里。"""
+
+
 async def chat_with_assistant(
     snapshot: str,
     pages: str,
     messages: list[dict],
+    chunks: str = "",
 ) -> tuple[str, int]:
-    """非流式版「查询型助手」（流式不可用时的兜底），返回 (回答正文, tokens)。"""
+    """非流式版「查询型助手」（流式不可用时的兜底），返回 (回答正文, tokens)。
+
+    chunks 为空 = 检索降级，原样走老模板（行为与改版前一致）。
+    """
     client = _get_client()
     model = get_model()
 
-    chat_messages = [
-        {
-            "role": "system",
-            "content": ASSISTANT_SYSTEM_TEMPLATE.format(snapshot=snapshot, pages=pages),
-        }
-    ]
+    if chunks:
+        system = ASSISTANT_SYSTEM_WITH_CHUNKS_TEMPLATE.format(
+            snapshot=snapshot, chunks=chunks, pages=pages
+        )
+    else:
+        system = ASSISTANT_SYSTEM_TEMPLATE.format(snapshot=snapshot, pages=pages)
+
+    chat_messages = [{"role": "system", "content": system}]
     chat_messages.extend(messages)
 
     response = await client.chat.completions.create(
@@ -949,6 +1007,7 @@ async def chat_with_assistant_stream(
     pages: str,
     messages: list[dict],
     usage: Optional[dict] = None,
+    chunks: str = "",
 ):
     """流式版「查询型助手」对话。
 
@@ -961,12 +1020,14 @@ async def chat_with_assistant_stream(
     client = _get_client()
     model = get_model()
 
-    chat_messages = [
-        {
-            "role": "system",
-            "content": ASSISTANT_SYSTEM_TEMPLATE.format(snapshot=snapshot, pages=pages),
-        }
-    ]
+    if chunks:
+        system = ASSISTANT_SYSTEM_WITH_CHUNKS_TEMPLATE.format(
+            snapshot=snapshot, chunks=chunks, pages=pages
+        )
+    else:
+        system = ASSISTANT_SYSTEM_TEMPLATE.format(snapshot=snapshot, pages=pages)
+
+    chat_messages = [{"role": "system", "content": system}]
     chat_messages.extend(messages)
 
     create_kwargs = dict(

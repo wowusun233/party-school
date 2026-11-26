@@ -934,6 +934,35 @@ class AIService:
             body = "（这份材料没有正文，只有标题）"
         return title, body
 
+    async def _retrieve_or_degrade(
+        self, db: AsyncSession, question: str, content_id: Optional[int]
+    ) -> tuple[str, list[dict]]:
+        """检索片段。返回 (拼好的 prompt 块, sources)。
+
+        **degraded 或空结果时返回 ("", [])** —— 调用方据此原样走回
+        `_load_material` 的截断路径。这里绝不抛异常。
+
+        为什么要吞掉异常而不是往上抛：检索只是「让回答更准」的增强，
+        它挂了不能让对话挂。所以任何失败都降级成空块，退回改造前的行为。
+        """
+        import logging  # noqa: PLC0415 —— 与文件里其他方法一致，函数内 import
+
+        from app.services.knowledge import format_chunks_for_prompt, retrieve  # noqa: PLC0415
+
+        if not (question or "").strip():
+            # 没有问句就没什么可检索的（正常流程里 _trim_history 已拦掉，这里只是兜底）
+            return "", []
+
+        try:
+            result = await retrieve(db, question, content_id)
+        except Exception as exc:  # noqa: BLE001 —— 双保险：retrieve 内部已兜底
+            logging.getLogger(__name__).warning("[rag] 检索异常，降级: %s", exc)
+            return "", []
+
+        if result.degraded or not result.chunks:
+            return "", []
+        return format_chunks_for_prompt(result.chunks), result.sources
+
     def _trim_history(self, messages: list[dict[str, Any]]) -> list[dict[str, str]]:
         """裁剪历史：只保留最近若干轮、合法角色，并单条限长。"""
         from app.core.exceptions import BadRequestException  # noqa: PLC0415
@@ -1028,7 +1057,14 @@ class AIService:
             from ai_models import chat_with_context  # noqa: PLC0415
 
             title, body = await self._load_material(db, content_id)
-            reply, tokens = await chat_with_context(title=title, body=body, messages=history)
+            question = next(
+                (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+            )
+            # 检索不到就往 chunks 传空串 → ai_models 自动走原模板 + 上面的截断正文
+            chunks_block, _sources = await self._retrieve_or_degrade(db, question, content_id)
+            reply, tokens = await chat_with_context(
+                title=title, body=body, messages=history, chunks=chunks_block
+            )
             if not reply:
                 raise BadRequestException("AI 暂时没有回应，请稍后再试")
             log.info("[ai_chat] content_id=%s turns=%s tokens=%s", content_id, len(history), tokens)
@@ -1047,8 +1083,13 @@ class AIService:
         snapshot = json.dumps(
             build_snapshot(await collect_user_stats(db, user)), ensure_ascii=False
         )
+        question = next(
+            (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+        )
+        chunks_block, _sources = await self._retrieve_or_degrade(db, question, None)
         reply, tokens = await chat_with_assistant(
-            snapshot=snapshot, pages=ai_pages.prompt_lines(), messages=history
+            snapshot=snapshot, pages=ai_pages.prompt_lines(), messages=history,
+            chunks=chunks_block,
         )
         if not reply:
             raise BadRequestException("AI 暂时没有回应，请稍后再试")
@@ -1088,14 +1129,18 @@ class AIService:
         log = logging.getLogger(__name__)
 
         if content_id:
-            # ── 材料助教：与改版前逐字一致，不要动 ──────────────────────────
+            # ── 材料助教：检索不可用/无命中时，行为与改版前逐字一致 ──────────
             from ai_models import chat_with_context_stream  # noqa: PLC0415
 
             title, body = await self._load_material(db, content_id)
+            question = next(
+                (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+            )
+            chunks_block, sources = await self._retrieve_or_degrade(db, question, content_id)
             tutor_parts: list[str] = []
             try:
                 async for delta in chat_with_context_stream(
-                    title=title, body=body, messages=history, usage=usage
+                    title=title, body=body, messages=history, usage=usage, chunks=chunks_block
                 ):
                     tutor_parts.append(delta)
                     yield json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n"
@@ -1119,6 +1164,12 @@ class AIService:
                 db, user, "tutor", history, "".join(tutor_parts), usage["tokens"],
                 int((time.time() - start_time) * 1000), content_id=content_id,
             )
+            # 引用行必须发在 done **之前**：前端把 done 当"本轮结束"的信号，
+            # 之后再发的行会被丢掉。没有引用就干脆不发，不要推一个空数组。
+            if sources:
+                yield json.dumps(
+                    {"type": "sources", "items": sources}, ensure_ascii=False
+                ) + "\n"
             yield json.dumps(
                 {"type": "done", "tokens": usage["tokens"], "scope": title}, ensure_ascii=False
             ) + "\n"
@@ -1140,6 +1191,10 @@ class AIService:
             build_snapshot(await collect_user_stats(db, user)), ensure_ascii=False
         )
         scope = "AI 助手"
+        question = next(
+            (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
+        )
+        chunks_block, sources = await self._retrieve_or_degrade(db, question, None)
         answer_parts: list[str] = []
         try:
             async for delta in chat_with_assistant_stream(
@@ -1147,6 +1202,7 @@ class AIService:
                 pages=ai_pages.prompt_lines(),
                 messages=history,
                 usage=usage,
+                chunks=chunks_block,
             ):
                 answer_parts.append(delta)
                 yield json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n"
@@ -1161,15 +1217,19 @@ class AIService:
             ) + "\n"
             return
 
+        # 引用行发在正文之后、动作与 done 之前：前端把 done 当"本轮结束"，
+        # 晚了会被丢。没有引用就不发，不要推空数组。
+        if sources:
+            yield json.dumps(
+                {"type": "sources", "items": sources}, ensure_ascii=False
+            ) + "\n"
+
         # ── 正文发完之后，再算"该给他哪个跳转按钮" ──────────────────────────
         # 独立调用：失败/超时只是"这次没有按钮"，绝不影响已经发出去的正文。
         #  动作行必须发在 done **之前** —— 前端把 done 当"本轮结束"的信号。
         try:
             from ai_models import generate_actions  # noqa: PLC0415
 
-            question = next(
-                (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
-            )
             raw_actions = await generate_actions(
                 question=question,
                 answer="".join(answer_parts),
