@@ -60,9 +60,11 @@ class Settings(BaseSettings):
     RAG_CHUNK_SIZE: int = 450          # 目标块长
     RAG_CHUNK_OVERLAP: int = 80        # 相邻块重叠
     RAG_TOP_K: int = 6                 # 最多取几块
-    # 单块接入分数线：低于它直接丢弃。0.35 是 bge 系列中文场景的经验起点，
-    # **必须用 build_rag_index.py --probe 实测校准**（见设计文档 §6.3）。
-    RAG_SCORE_THRESHOLD: float = 0.35
+    # 单块接入分数线：低于它直接丢弃。**已按真实语料实测校准**（详见设计文档 §6.3）：
+    #   相关问题的命中分集中在 0.54~0.70；而「今天天气怎么样」这种站外问题会以
+    #   0.39~0.43 蹭到「生态文明/自然」等无关块 —— 不挡住就会拿党建片段去答天气。
+    #   0.48 落在「误命中(0.433)」与「真命中(0.541)」之间，宁可降级说不知道，也不要答非所问。
+    RAG_SCORE_THRESHOLD: float = 0.48
     RAG_MAX_CONTEXT_CHARS: int = 2400  # 送进 prompt 的片段总长上限
 
     model_config = {
