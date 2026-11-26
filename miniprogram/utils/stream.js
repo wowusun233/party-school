@@ -72,6 +72,7 @@ const FLUSH_INTERVAL = 60 // 增量攒 60ms 再回调一次，避免每个 token
  * 约定：服务端每行一个 JSON ——
  *   {"type":"delta","text":…}                     文本增量
  *   {"type":"action","label":…,"path":…}          跳转按钮（正文发完后、done 之前发出）
+ *   {"type":"sources","items":[…]}                参考资料来源（正文发完后、done 之前）
  *   {"type":"done",…}                             本轮结束（**总是最后一行**）
  *   {"type":"error","message":…}                  出错
  *
@@ -86,7 +87,7 @@ const FLUSH_INTERVAL = 60 // 增量攒 60ms 再回调一次，避免每个 token
  *          unsupported = true 表示当前基础库不支持分块，调用方应回退非流式接口
  */
 function streamNdjson(options) {
-  const { url, data, onDelta, onAction, onDone, onError } = options
+  const { url, data, onDelta, onAction, onSources, onDone, onError } = options
   const decoder = createUtf8Decoder()
   const token = wx.getStorageSync('accessToken')
 
@@ -175,6 +176,12 @@ function streamNdjson(options) {
         // 路径已经过后端白名单校验，前端还会再校验一次（见 ai-float 的 AI_PATHS）。
         flush() // 先把已攒的正文吐出去，保证"文字在前、按钮在后"的视觉顺序
         if (onAction) onAction({ label: payload.label || '', path: payload.path })
+      } else if (payload.type === 'sources' && Array.isArray(payload.items)) {
+        // 参考资料来源：[{content_id, title, heading, text, score}]
+        // 与 action 同理，正文先吐出去，保证「文字在前、资料在后」的顺序。
+        // items 不是数组就直接忽略 —— 脏数据不该让整轮对话中断。
+        flush()
+        if (onSources) onSources(payload.items)
       } else if (payload.type === 'done') {
         done = true
         flush()
