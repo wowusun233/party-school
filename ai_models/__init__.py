@@ -38,3 +38,6 @@ from .service import (
     ACTION_SYSTEM_PROMPT,
     generate_actions,
 )
+
+# 本地 embedding（RAG 知识检索用）
+from . import embedding

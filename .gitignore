@@ -71,3 +71,9 @@ miniprogram/project.private.config.json
 *.log
 Thumbs.db
 desktop.ini
+
+# ── 7. RAG 知识检索 ────────────────────────────────────────────────────
+# embedding 模型(int8 约 23MB / fp32 约 91MB),随项目文件夹拷贝,不入库
+backend/embedding_models/
+# pytest 的 tmp_path 落到工作区内后的残留空壳目录(见 backend/tests/conftest.py)
+backend/tests/_tmp/
