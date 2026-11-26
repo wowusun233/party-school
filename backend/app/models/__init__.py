@@ -56,6 +56,7 @@ from app.models.ai_log import (
     ChatSourceEnum,
 )
 from app.models.ai_eval_weight import AiEvalWeightConfig, DEFAULT_WEIGHTS
+from app.models.knowledge import ContentChunk, ContentEmbedding
 
 __all__ = [
     # Organization
@@ -116,6 +117,9 @@ __all__ = [
     "ReviewSourceTypeEnum",
     "ReviewOriginEnum",
     "ReviewStatusEnum",
+    # RAG 知识库
+    "ContentChunk",
+    "ContentEmbedding",
 ]
 
 # All table names for reference
@@ -142,4 +146,6 @@ ALL_TABLE_NAMES = [
     "ai_evaluation_logs",
     "ai_recommendation_logs",
     "review_items",
+    "content_chunks",
+    "content_embeddings",
 ]
