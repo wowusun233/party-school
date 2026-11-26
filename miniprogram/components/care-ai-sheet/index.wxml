@@ -41,6 +41,11 @@
       <scroll-view class="cs-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
         <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="cs-msg-{{idx}}">
           <view class="cs-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+          <!-- 依据：RAG 检索到的出处。关怀模式**不做折叠**（老人不会去点开），
+               只平铺一行大字，且只挂在本轮（最后一条）回答下面 ——
+               basisLine 是单个字段，挂在每条上会同时显示在提问气泡下面。 -->
+          <view class="care-basis-line"
+                wx:if="{{basisLine && item.role === 'assistant' && idx === messages.length - 1}}">{{basisLine}}</view>
           <!-- 跳转按钮:后端已 sanitize(最多 2 个、文字最多 8 字),前端仍会再校验路径 -->
           <view class="cs-acts" wx:if="{{item.actions.length > 0}}">
             <view class="cs-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="path"

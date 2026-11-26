@@ -43,6 +43,9 @@ Component({
     ballX: 0,
     ballY: 180,
     voiceMode: true,    // 关怀版默认语音优先(老人打字慢);右上角可切回打字
+    // 依据：RAG 检索到的出处，平铺一行（关怀模式**不做折叠**，老人不会去点）。
+    //  单个字段而不是挂在消息上：关怀版只保留"这一条答案的依据"，不留历史。
+    basisLine: '',
     // 快捷问句手动展开开关:没有对话时它们本来就展开;一旦有了对话就收起,
     // 点「常用问题」这颗小胶囊才再展开(见 wxml 的显示条件)
     quickOpen: false,
@@ -195,7 +198,11 @@ Component({
     onSend() {
       const text = String(this.data.draft || '').trim()
       if (!text || this.data.sending) return
-      this.setData({ draft: '' })
+      // basisLine 必须在**发问前**清空，不能放在 finish() 里：
+      //   sources 事件先于 done 到达，而 finish() 是在 done 之后（打字机放完）才执行，
+      //   在 finish() 里清会把刚拿到的依据立刻擦掉。
+      //   发问前清空同时还保证旧答案的依据不会挂到新答案下面。
+      this.setData({ draft: '', basisLine: '' })
       this._pending = ''
       this._streamDone = false
 
@@ -220,6 +227,13 @@ Component({
         data: payload,
         onDelta: (piece) => this.pushDelta(piece),
         onAction: (action) => this.attachAction(action),
+        onSources: (items) => {
+          // 关怀模式不展示片段、也不做折叠 —— 老人不会去点开，只留「依据：…」一行。
+          // 取第一条（后端已按相关度排序）。
+          if (!this._alive) return
+          const first = (items && items[0]) || null
+          if (first) this.setData({ basisLine: `依据：${first.heading || first.title}` })
+        },
         onDone: () => { this._streamDone = true; if (!this._pending) this.finish() },
         onError: (err) => this.fallbackChat(payload, (err && err.message) || '')
       })

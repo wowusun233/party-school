@@ -410,3 +410,63 @@ page {
   font-size: 24rpx;
   color: #3E6B8C;
 }
+
+/* ── 参考资料（RAG 引用）────────────────────────────────────────────
+   与气泡/问题卡同宽同圆角，视觉上是「答案的附注」，不是新的一块内容。
+   颜色全部取自本页既有主色（赭 #9A6111 / 红 #D94234 / 灰 #6B665C），不引新色。
+   字号比 ai-float 那一处高一档（26rpx）—— 这一页正文本身就是 28rpx。 */
+.agent-sources {
+  box-sizing: border-box;
+  width: 560rpx;
+  margin-top: 8rpx;
+  padding: 8rpx 4rpx 0;
+  border-top: 1rpx solid #E3DAC0;
+}
+
+.agent-sources-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 2rpx;
+}
+
+.agent-sources-title {
+  font-size: 26rpx;
+  color: #9A6111;
+}
+
+.agent-sources-arrow {
+  font-size: 24rpx;
+  color: #9A6111;
+}
+
+.agent-sources-body {
+  margin-top: 4rpx;
+}
+
+.agent-source-item {
+  box-sizing: border-box;
+  padding: 12rpx 16rpx;
+  margin-bottom: 8rpx;
+  background: rgba(217, 66, 52, 0.04);
+  border-radius: 8rpx;
+}
+
+.agent-source-item:active {
+  background: rgba(217, 66, 52, 0.1);
+}
+
+.agent-source-heading {
+  display: block;
+  font-size: 26rpx;
+  color: #D94234;
+  font-weight: 600;
+}
+
+.agent-source-text {
+  display: block;
+  margin-top: 2rpx;
+  font-size: 26rpx;
+  color: #6B665C;
+  line-height: 1.5;
+}

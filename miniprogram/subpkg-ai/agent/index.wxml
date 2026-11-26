@@ -23,6 +23,30 @@
         <text class="stopped" wx:if="{{item.stopped}}">· 已停止</text>
       </view>
 
+      <!-- 参考资料（RAG 引用）：默认收起 —— 答案读起来才不被挤。
+           外层 wx:for 的索引变量是默认名 index（不是 ai-float 的 idx）。
+           条目点一下跳 content-detail 原文。 -->
+      <view wx:if="{{item.sources && item.sources.length}}" class="agent-sources">
+        <view class="agent-sources-head" data-index="{{index}}" bindtap="onToggleSources">
+          <text class="agent-sources-title">参考资料 ({{item.sources.length}})</text>
+          <text class="agent-sources-arrow">{{item.sourcesOpen ? '▾' : '▸'}}</text>
+        </view>
+        <view wx:if="{{item.sourcesOpen}}" class="agent-sources-body">
+          <view
+            wx:for="{{item.sources}}"
+            wx:for-item="src"
+            wx:for-index="si"
+            wx:key="heading"
+            class="agent-source-item"
+            data-content-id="{{src.content_id}}"
+            bindtap="onSourceTap"
+          >
+            <text class="agent-source-heading">{{src.heading || src.title}}</text>
+            <text class="agent-source-text">{{src.text}}…</text>
+          </view>
+        </view>
+      </view>
+
       <!-- AI 消息的操作区（生成中不显示） -->
       <block wx:if="{{item.role === 'assistant' && !item.streaming && !item.failed}}">
         <view class="msg-tools">

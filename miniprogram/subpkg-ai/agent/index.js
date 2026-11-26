@@ -95,7 +95,16 @@ Page({
 
     const userMsg = { id: `u${Date.now()}`, role: 'user', content: text }
     const aiId = `a${Date.now()}`
-    const aiMsg = { id: aiId, role: 'assistant', content: '', streaming: true }
+    // sources/sourcesOpen: RAG 检索到的原文出处。默认收起 —— 折叠区只是「万一想核对」的入口，
+    // 不该把答案挤下去；空数组时 wxml 整块不渲染。
+    const aiMsg = {
+      id: aiId,
+      role: 'assistant',
+      content: '',
+      streaming: true,
+      sources: [],
+      sourcesOpen: false,
+    }
     const messages = [...this.data.messages, userMsg, aiMsg]
 
     this.streamBuffer = ''
@@ -184,6 +193,11 @@ Page({
       if (payload.type === 'delta' && payload.text) {
         this.pendingText += payload.text
         this.scheduleReveal()
+      } else if (payload.type === 'sources' && Array.isArray(payload.items)) {
+        // 参考资料来源：[{content_id, title, heading, text, score}]，后端在 done 之前发。
+        // 它不参与打字机（不是正文），直接挂到消息上；items 非数组就是脏数据，忽略即可，
+        // 不能让一个坏事件打断整轮对话。
+        this.patchMessage(this.streamIndex, { sources: payload.items })
       } else if (payload.type === 'error') {
         this.pendingText = ''
         this.networkDone = true
@@ -441,6 +455,23 @@ Page({
         success: () => wx.showToast({ title: '已复制', icon: 'none' }),
       })
     }
+  },
+
+  // ── 参考资料（RAG 引用）────────────────────────────────────────────────
+  // 折叠状态存在消息上（每条答案各自记），不用单独的 expandedId ——
+  // 这样「开启新话题」清空 messages 时它自然一起没了，没有第二份状态要同步。
+  onToggleSources(e) {
+    const index = Number(e.currentTarget.dataset.index)
+    const msg = this.data.messages[index]
+    if (!msg) return
+    this.patchMessage(index, { sourcesOpen: !msg.sourcesOpen })
+  },
+
+  // 点条目跳原文：与「参考资料」一起构成闭环（答案 → 出处 → 正文）
+  onSourceTap(e) {
+    const contentId = Number(e.currentTarget.dataset.contentId)
+    if (!contentId) return
+    wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${contentId}` })
   },
 
   onNewTopic() {

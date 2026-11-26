@@ -34,6 +34,17 @@
 .cs-act { background: #FFFDF5; border: 2px solid #A32A29; color: #A32A29; border-radius: 999px;
           padding: 11px 20px; font-size: 19px; white-space: nowrap; }
 
+/* 依据：RAG 引用的出处，平铺一行（关怀模式**不做折叠**，老人不会去点）。
+   本文件统一用 px（与正文 20px 同一套），不混 rpx —— 混着写在大屏/小屏上会忽大忽小。
+   字号 17px：小于正文 20px 以免抢戏，明显大于辅助文字 15px，老人看得清。
+   颜色用本文件既有的深红 #A32A29，不引新色。 */
+.care-basis-line {
+  margin: -6px 0 14px;   /* 负 margin 让它贴着上面那条回答，下面留回原有间距 */
+  font-size: 17px;
+  line-height: 1.6;
+  color: #A32A29;
+}
+
 .cs-foot { flex: 0 0 auto; border-top: 1px solid #EFE7D2; padding: 14px 20px 10px; }
 .cs-quick { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 .cs-q { flex: 1 1 calc(50% - 5px); min-width: 0; height: 58px; border-radius: 12px;
