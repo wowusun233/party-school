@@ -81,6 +81,8 @@ const FLUSH_INTERVAL = 60 // 增量攒 60ms 再回调一次，避免每个 token
  * @param {object} options.data       请求体
  * @param {function} options.onDelta  收到文本增量（已按 60ms 合批）
  * @param {function} options.onAction 收到跳转按钮（{label, path}）
+ * @param {function} options.onSources 收到参考资料来源
+ *        （`[{content_id, title, heading, text, score}]`，正文发完后、done 之前）
  * @param {function} options.onDone   服务端 done（带 cached / has_bank_analysis 等）
  * @param {function} options.onError  出错（{message, statusCode}）
  * @returns {{abort: function, unsupported: boolean}}
