@@ -53,6 +53,18 @@ class Settings(BaseSettings):
     # 不必为了跑通而关掉证书校验(关校验 = 中间人可以随便看密钥)。
     ASR_CA_BUNDLE: str = ""
 
+    # ── RAG 知识检索（本地 embedding + SQLite 向量）──────────────────────
+    # 模型名与模型目录在 `ai_models/embedding.py` 里（模型层不能 import 本模块）。
+    # 这里的都是**检索策略参数**，要按语料实测调整。
+    RAG_ENABLED: bool = True
+    RAG_CHUNK_SIZE: int = 450          # 目标块长
+    RAG_CHUNK_OVERLAP: int = 80        # 相邻块重叠
+    RAG_TOP_K: int = 6                 # 最多取几块
+    # 单块接入分数线：低于它直接丢弃。0.35 是 bge 系列中文场景的经验起点，
+    # **必须用 build_rag_index.py --probe 实测校准**（见设计文档 §6.3）。
+    RAG_SCORE_THRESHOLD: float = 0.35
+    RAG_MAX_CONTEXT_CHARS: int = 2400  # 送进 prompt 的片段总长上限
+
     model_config = {
         "env_file": ".env",
         "case_sensitive": True,
