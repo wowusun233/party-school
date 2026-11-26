@@ -1,5 +1,6 @@
 """Learning content service — CRUD with tag syncing and status management."""
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -19,6 +20,7 @@ from app.models.learning_content import (
 )
 from app.repositories.base import BaseRepository
 from app.schemas.content import ContentCreate, ContentUpdate
+from app.services.knowledge.indexer import reindex_content
 
 
 async def get_contents(
@@ -129,6 +131,18 @@ async def _sync_tags(
         db.add(mapping)
 
 
+async def _reindex_quietly(db: AsyncSession, content_id: int) -> None:
+    """重建该篇的知识索引。**失败只 warning，绝不影响内容保存。**
+
+    这是 RAG 侧的兜底：索引坏了最坏是检索不到新内容，
+    而如果让它把发布流程搞崩，就是事故。
+    """
+    try:
+        await reindex_content(db, content_id)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("[rag] 重建索引失败(不影响保存) content_id=%s: %s", content_id, exc)
+
+
 async def create_content(
     db: AsyncSession,
     data: ContentCreate,
@@ -175,6 +189,7 @@ async def create_content(
         )
         .where(LearningContent.id == content.id)
     )
+    await _reindex_quietly(db, content.id)
     return result.scalar_one()
 
 
@@ -229,6 +244,7 @@ async def update_content(
         )
         .where(LearningContent.id == content.id)
     )
+    await _reindex_quietly(db, content.id)
     return result.scalar_one()
 
 
@@ -266,6 +282,7 @@ async def update_content_status(
         )
         .where(LearningContent.id == rel.id)
     )
+    await _reindex_quietly(db, rel.id)
     return result.scalar_one()
 
 
