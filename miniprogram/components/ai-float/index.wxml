@@ -23,6 +23,28 @@
       <scroll-view class="af-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
         <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="af-msg-{{idx}}">
           <view class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+          <!-- 参考资料：RAG 检索到的原文片段，点条目跳原文。
+               默认收起（sourcesOpen=false）—— 答案本身才是主角，依据不该抢版面。
+               ⚠️ 外层循环的索引变量是 idx（wx:for-index="idx"），不是 index。 -->
+          <view wx:if="{{item.sources && item.sources.length}}" class="af-sources">
+            <view class="af-sources-head" data-index="{{idx}}" bindtap="onToggleSources">
+              <text class="af-sources-title">参考资料 ({{item.sources.length}})</text>
+              <text class="af-sources-arrow">{{item.sourcesOpen ? '▾' : '▸'}}</text>
+            </view>
+            <view wx:if="{{item.sourcesOpen}}" class="af-sources-body">
+              <view
+                wx:for="{{item.sources}}"
+                wx:for-item="src"
+                wx:key="heading"
+                class="af-source-item"
+                data-content-id="{{src.content_id}}"
+                bindtap="onSourceTap"
+              >
+                <text class="af-source-heading">{{src.heading || src.title}}</text>
+                <text class="af-source-text">{{src.text}}…</text>
+              </view>
+            </view>
+          </view>
           <!-- 跳转按钮：由后端在正文之后单独发出（不在正文里放标记）。
                最多 2 个、文字最多 8 字，都是后端 sanitize 过的；前端仍会再校验路径。 -->
           <view class="af-acts" wx:if="{{item.actions.length > 0}}">

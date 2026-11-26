@@ -249,7 +249,7 @@ Component({
 
       const app = getApp()
       let st = ai.appendMessage(app.globalData.aiFloat, { role: 'user', content: text })
-      st = ai.appendMessage(st, { role: 'assistant', content: '', streaming: true })
+      st = ai.appendMessage(st, { role: 'assistant', content: '', streaming: true, sources: [], sourcesOpen: false })
       st.sending = true
       this.commit(st)
 
@@ -266,6 +266,9 @@ Component({
         data: payload,
         onDelta: (piece) => this.pushDelta(piece),
         onAction: (action) => this.attachAction(action),
+        // 参考资料来源（RAG）。后端在正文发完之后、done 之前单独发一条，
+        //  所以这里只管挂到本轮答案上，不必等 done。
+        onSources: (items) => this.attachSources(items),
         onDone: () => { this._streamDone = true; if (!this._pending) this.finishAssistant() },
         onError: (err) => this.fallbackChat(payload, (err && err.message) || '')
       })
@@ -296,6 +299,48 @@ Component({
       }
       app.globalData.aiFloat = Object.assign({}, st, { messages: list })
       if (this._alive) this.syncFromGlobal()
+    },
+
+    /**
+     * 收到参考资料（RAG 检索到的原文片段）→ 挂到最后一条助手消息上。
+     *  与 attachAction 完全同构：先写 globalData，组件还活着才刷新界面。
+     *  后端保证 sources 事件在 done 之前发出，所以此刻最后一条助手消息一定是本轮答案。
+     */
+    attachSources(items) {
+      if (!Array.isArray(items) || !items.length) return
+      const app = getApp()
+      const st = app.globalData.aiFloat || ai.defaultState()
+      const list = (st.messages || []).slice()
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].role === 'assistant') {
+          list[i] = Object.assign({}, list[i], { sources: items })
+          break
+        }
+      }
+      app.globalData.aiFloat = Object.assign({}, st, { messages: list })
+      if (this._alive) this.syncFromGlobal()
+    },
+
+    /** 展开/收起某条消息的「参考资料」。状态也写回 globalData，切页回来不会丢。 */
+    onToggleSources(e) {
+      const index = Number(e.currentTarget.dataset.index)
+      const app = getApp()
+      const st = app.globalData.aiFloat || ai.defaultState()
+      const list = (st.messages || []).slice()
+      if (!list[index]) return
+      list[index] = Object.assign({}, list[index], { sourcesOpen: !list[index].sourcesOpen })
+      app.globalData.aiFloat = Object.assign({}, st, { messages: list })
+      if (this._alive) this.syncFromGlobal()
+    },
+
+    /** 点参考资料条目：先收成小球再跳（与 onActionTap 同一行为：面板别挡着要看的页） */
+    onSourceTap(e) {
+      const contentId = Number(e.currentTarget.dataset.contentId)
+      if (!contentId) return
+      this.commit(ai.toggleOpen(getApp().globalData.aiFloat, false))
+      // 走 utils/ai-pages 的 goto：content-detail 是子包页（navigateTo），
+      // 且 content_id 的 query 拼装/过滤与动作按钮共用同一处（不自造 URL）。
+      goto('/subpkg-learning/content-detail/index', { content_id: contentId })
     },
 
     /** 点动作按钮：先把面板收成小球，再跳页。 */

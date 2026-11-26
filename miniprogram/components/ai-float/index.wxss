@@ -59,6 +59,34 @@
   white-space: nowrap;
 }
 .af-act-hover { opacity: 0.7; }
+
+/* ── 参考资料(RAG 引用) ─────────────────────────────────────────────
+   默认收起:答案本身才是主角,依据不该抢版面;展开后点条目跳原文。
+   色值全部取本文件既有那套(红 #D94234 / #A32A29、米白 #F4EFE0 / #F1ECDD、
+   次要文字 #6B665C),不引新色系。
+   margin-top 为负值:和 .af-acts 同一做法,让折叠头贴住气泡(气泡自带 margin-bottom 12px)。 */
+.af-sources {
+  margin: -4px 0 8px;
+  max-width: 88%;
+  padding-top: 4px;
+  border-top: 1px solid #EFE7D2;
+}
+.af-sources-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 2px 0;
+}
+.af-sources-title { font-size: 12px; color: #6B665C; }
+.af-sources-arrow { font-size: 11px; color: #6B665C; }
+.af-sources-body { margin-top: 2px; }
+.af-source-item {
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  background: #F1ECDD;
+  border-radius: 8px;
+}
+.af-source-item:last-child { margin-bottom: 0; }
+.af-source-heading { display: block; font-size: 12px; color: #A32A29; font-weight: 600; }
+.af-source-text { display: block; margin-top: 2px; font-size: 12px; color: #6B665C; line-height: 1.5; }
 .af-chips { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 4px; padding-bottom: 8px; }
 .af-chip { background: #F1ECDD; color: #6B665C; border-radius: 999px; padding: 9px 15px; font-size: 14px; }
 .af-foot { flex: 0 0 auto; padding: 10px 16px 16px; border-top: 1px solid #EFE7D2;
