@@ -9,9 +9,10 @@
 
 模型从哪来
 ----------
-`backend/scripts/download_embedding_model.py` 一次性下载到
-`backend/embedding_models/bge-small-zh-v1.5/`，随项目文件夹一起拷贝给
-另一台机器，不需要在每台机器重新下载。
+**已随仓库提供**：`backend/embedding_models/bge-small-zh-v1.5/`（int8 量化版，约 23MB），
+clone 下来即可离线检索，不需要先下载。
+想重新下载/换机器：`backend/scripts/download_embedding_model.py`（幂等，默认 int8）。
+换模型时注意：目录里的二进制会被 git 历史永久保留，能不动就不动。
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # 本仓库的 `ai_models/` 在**项目根**（不在 backend/ 下），所以 parents[1] 是项目根。
-# 模型统一落在 `backend/embedding_models/`，与下载脚本、.gitignore 指向同一处。
+# 模型统一落在 `backend/embedding_models/`，与下载脚本、README 的「RAG 知识检索」指向同一处。
 BASE_DIR = Path(__file__).resolve().parents[1] / "backend"
 
 # ── 配置刻意留在这个模块里，不放 `app/config.py` ──────────────────────────

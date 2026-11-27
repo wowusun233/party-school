@@ -68,12 +68,19 @@ miniprogram/project.private.config.json
 # ── 6. 编辑器 / 系统 / 日志 ────────────────────────────────────────
 .vscode/
 .idea/
+.agents/
 *.log
 Thumbs.db
 desktop.ini
 
 # ── 7. RAG 知识检索 ────────────────────────────────────────────────────
-# embedding 模型(int8 约 23MB / fp32 约 91MB),随项目文件夹拷贝,不入库
-backend/embedding_models/
+# embedding 模型(int8 版 model.onnx 22.9MB + tokenizer 0.42MB)**已入库**:
+#   · 目的:clone 下来即可离线跑 RAG 检索,不用先跑下载脚本;
+#   · 代价:一次性 23MB(git 历史里的二进制无法压缩);文件本身 <50MB,不触发 GitHub 警告;
+#   · 版本固定:权重是 Xenova/bge-small-zh-v1.5 的 int8 量化版,不会自己变。
+#     真到要换模型那一天:整目录替换会产生一份历史副本;想彻底清掉得用 git filter-repo 重写历史。
+#   · 想反悔(改回不入库):恢复下面这行 + `git rm --cached -r backend/embedding_models`,
+#     再把 README 的「RAG 模型」一节改回"跑脚本下载"。
+# backend/embedding_models/
 # pytest 的 tmp_path 落到工作区内后的残留空壳目录(见 backend/tests/conftest.py)
 backend/tests/_tmp/
