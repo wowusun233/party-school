@@ -11,8 +11,10 @@ AI 驱动的智慧党建学习平台，包含 Web 管理后台、微信小程序
 │   └── party_school.db   # 演示数据库(未入库:首次启动自动建库并写入种子数据)
 ├── ai_models/        # AI 模型服务 (DeepSeek NL2SQL + 智能评估 + 个性化推荐)
 ├── miniprogram/      # 微信小程序 (原生框架, 含适老化「关怀模式」)
-├── start_backend.bat        # 一键启动后端 (自动建 venv、装依赖、占端口处理)
-└── start_admin-frontend.bat # 一键启动管理后台 (缺 node_modules 时自动 npm install)
+├── start_backend.bat        # 一键启动后端 (自动建 venv、装依赖、占端口处理;--lan-info 打印真机调试地址)
+├── start_admin-frontend.bat # 一键启动管理后台 (缺 node_modules 时自动 npm install)
+├── 启动公网隧道.bat          # 把本机 8001 暴露成 https://xxx.trycloudflare.com (手机真机 / 外网演示)
+└── 更新公网地址.bat          # 隧道地址变了以后,重新指向前端线上地址
 ```
 
 > 本机另有 `docs/`（设计文档、UI 原型与实施记录）与题库原始资料，**不纳入版本库**（原因见下一节）。
@@ -30,7 +32,7 @@ AI 驱动的智慧党建学习平台，包含 Web 管理后台、微信小程序
 
 另外两件只有本机才有的东西：
 
-- **微信开发者工具**：用自己的 AppID 打开 `miniprogram/`；把 `miniprogram/config/index.js` 的联调地址改成**自己电脑的局域网 IP**（跑 `start_backend.bat --lan-info` 会打印出来并核对配置）；
+- **微信开发者工具**：用自己的 AppID 打开 `miniprogram/`；`miniprogram/config/index.js` 默认是 `http://localhost:8001/api/v1`（模拟器直接可用），**真机调试**再换成自己电脑的局域网 IP（`start_backend.bat --lan-info` 会打印当前 IP 和手机自测地址）；
 - **`docs/`**（设计文档与 UI 原型）与题库原始资料：只在作者本机保留，需要请向作者索取。
 
 **提交前自检**：双击 `提交前检查.bat` —— 它会列出本次暂存的内容，并扫描危险路径（`.env`、`*.db`、`node_modules` …）与密钥特征；两段都为空再提交。
@@ -60,9 +62,25 @@ backend/.venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 
 
 用微信开发者工具导入 `miniprogram/` 目录：
 
-- 模拟器联调走 `miniprogram/config/index.js` 里的 `localhost`；真机调试取消注释局域网 IP 那行
-- 修改代码后需在开发者工具里重新编译（Ctrl+B）
+- **模拟器**（默认）：`miniprogram/config/index.js` 是 `http://localhost:8001/api/v1`，改完存盘后在工具里重新编译（Ctrl+B）
+- **真机调试**：把那一行改成 `http://<电脑局域网IP>:8001/api/v1`。手机和电脑要在同一网段，用手机浏览器打开 `http://<IP>:8001/docs` 能看到接口文档页才算通；打不开多半是防火墙/路由器隔离
+- **跨网段或对外演示**：跑 `启动公网隧道.bat`，拿到 `https://xxx.trycloudflare.com` 后填成 `https://xxx.trycloudflare.com/api/v1`（地址每次启动都变，前端线上地址用 `更新公网地址.bat` 重新指）
 - 后端需以 `--host 0.0.0.0` 启动，真机才能访问
+
+## RAG 知识检索（embedding 模型）
+
+RAG 的向量模型是 **bge-small-zh-v1.5 的 int8 量化版**（ONNX），**已随仓库提供**，clone 下来不用再下载就能离线跑检索：
+
+```
+backend/embedding_models/bge-small-zh-v1.5/
+├── model.onnx      22.9 MB   # int8 量化版（fp32 约 91 MB，会超过 GitHub 的单文件警戒线）
+└── tokenizer.json   0.4 MB
+```
+
+- 为什么要入库：为了「clone 即跑」。代价是一次性的 23 MB 二进制历史（权重固定，不会自己变，所以不会有第二份）
+- 模型缺失或损坏时：`ai_models/embedding.py` 会打日志「知识检索降级为截断模式」，**后端照常启动**，只是检索质量下降、不报错
+- 想重新下载 / 换机器：`python backend/scripts/download_embedding_model.py`（走 hf-mirror，幂等；`--full` 下 fp32 版）
+- 真到要换模型那天：整目录替换会让旧版本永久留在 git 历史里；想彻底清掉得 `git filter-repo` 重写历史。因此**能不动就不动**
 
 ## 主要功能
 
@@ -83,4 +101,7 @@ backend/.venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 
 - 需要 Python 3.10+、Node.js 20+；Python 3.14 与本项目锁定的依赖版本不兼容，建议 3.12/3.13
 - 本机 `localhost` 解析会先试 IPv6 再回退，每个请求约慢 2 秒；介意可把联调地址改成 `127.0.0.1`
 - 语音合成与 AI 服务需联网；断网时朗读功能会提示不可用，不影响其余功能
-- `tts_cache/`、`uploads/` 为运行期生成目录；`party_school.db` 为演示数据库 —— 这三样都**不入版本库**
+- **AI 接口 500 / 前端提示「AI 生成中断」→ 先查系统代理**：Windows 上如果装了 Steam++（瓦特工具箱）一类加速器，它会把「系统代理」写进注册表（如 `127.0.0.1:26561`）。Python 的 httpx 会读到这个代理（环境变量里看不到），调 DeepSeek 时 TLS 握手失败，SDK 抛 `Connection error.`，接口就返回 500。
+  判据：`backend/party_school.db` 的 `ai_chat_logs` 最后一行 `is_success=0`、`error_message='Connection error.'`；同一台机器用裸 socket 直连 `api.deepseek.com:443` 却能验证通过。
+  处理三选一：① 关掉系统代理；② 启动后端前在该窗口执行 `set NO_PROXY=*`（只影响这个进程，不动全局代理）；③ 给 SDK 传 `http_client=httpx.AsyncClient(trust_env=False)`
+- `tts_cache/`、`uploads/` 为运行期生成目录；`party_school.db` 为演示数据库；`.venv/`、`node_modules/`、`.agents/` 是本地依赖与工具目录 —— 这些**都不入版本库**。RAG 的 embedding 模型**例外**，已入库（见上一节）

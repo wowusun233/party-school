@@ -100,6 +100,14 @@ cd backend && ..\.venv\Scripts\python.exe -m pytest tests -q
 
 2. **双击 `提交前检查.bat`** —— 它列出本次暂存的内容并扫描危险路径（`.env`、`*.db`、`node_modules`…）与密钥特征。**两段都为空再 push**。
 
+3. **确认能连上 GitHub**：本仓库的 git 配置走本地加速代理（`http.proxy = http://127.0.0.1:26561`），**加速器（Steam++/瓦特工具箱）必须开着**，否则 push 会报：
+
+```text
+fatal: unable to access '...': Failed to connect to github.com port 443 via 127.0.0.1
+```
+
+自检：`git ls-remote origin` 能列出 refs 就没问题。**不要用 `--noproxy` 硬直连** —— 国内网络对 GitHub 的 TLS 会被中间设备换掉证书，报 `unable to get local issuer certificate`，照样推不上去。
+
 ---
 
 ## 5. 不要提交的东西（`git status` 里看到它们请忽略）
@@ -111,7 +119,10 @@ cd backend && ..\.venv\Scripts\python.exe -m pytest tests -q
 | `backend/uploads/`、`backend/tts_cache/`、`backend/asr_debug/` | 用户上传、语音缓存、调试音频 |
 | `docs/` | 设计文档与原型只在作者本机保留 |
 | `node_modules/`、`.venv/`、`dist/` | 依赖与构建产物，体积大且与机器相关 |
+| `.agents/` | 本机 AI 工具目录（体积大、与个人工具链绑定） |
 | 任何 **token / 密钥 / 密码**（哪怕是截图或聊天里） | 泄露了立刻去对应平台 **Revoke** 重新生成 |
+
+> **例外**：`backend/embedding_models/`（bge-small-zh-v1.5 的 int8 ONNX 模型，约 23MB）**是入库的** —— 为了让 clone 下来直接能跑 RAG 检索。别把它当"大文件"顺手清掉；真要换模型，先想清楚历史里那份旧权重清不掉（见 README 的「RAG 知识检索」）。
 
 ---
 
@@ -147,6 +158,7 @@ git pull --rebase                 # 或 git switch main && git merge 你的分�
 - **WXML 注释里不要写尖括号标签名**（`definitions.test.js` 不过滤注释，会误判标签配对）。
 - **改了 `.wxss` / `.wxml` 后**：开发者工具里重新编译；样式没生效就「清缓存 → 全部清除」再编译（热更新偶尔失效）。
 - **真机才能验的**：录音、麦克风权限、音频通道（TTS 与录音抢通道）、布局像素 —— 模拟器上正常不代表真机正常。
+- **`miniprogram/config/index.js` 的联调地址别带着个人 IP 提交**：默认 `localhost`；真机调试临时改成本机局域网 IP 或公网隧道地址，**提交前改回 `localhost`**，否则别人拉下来直接连不上。
 
 ### 测试（这是本项目最重要的习惯）
 
