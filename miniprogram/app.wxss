@@ -6,7 +6,7 @@
    不使用网络字体，原因见 app.js 顶部注释 */
 page {
   font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
-  background-color: #F6F1DE;
+  background-color: #F1F6FD;
   font-size: 30rpx;
   color: #24211C;
   /* Safe area: ensure content is not obscured by notch / home indicator */
@@ -67,11 +67,11 @@ nav-bar {
 /* 卡片：纸白底 + 1rpx 暖灰描边替代重阴影，圆角收到 8rpx（方正才庄重，原来的 16rpx 偏圆润） */
 .card {
   background: #FFFFFF;
-  border-radius: 8rpx;
+  border-radius: 24rpx;
   padding: 30rpx;
-  margin-bottom: 20rpx;
-  border: 1rpx solid #E3DAC0;
-  box-shadow: none;
+  margin-bottom: 22rpx;
+  border: none;
+  box-shadow: 0 8rpx 26rpx rgba(36, 90, 170, 0.08);
 }
 
 /* ── Global Empty State ──────────────────────────── */
@@ -133,7 +133,7 @@ nav-bar {
 
 /* 类别标签用色 */
 .tag-red { color: #D94234; }
-.tag-blue { color: #3E6B8C; }
+.tag-blue { color: #1677FF; }
 .tag-gray { color: #9A948A; }
 
 /* 状态标签用色 */

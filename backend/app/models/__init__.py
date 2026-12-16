@@ -16,6 +16,7 @@ from app.models.learning_task import (
     TaskStatusEnum,
 )
 from app.models.learning_record import LearningRecord, RecordStatusEnum
+from app.models.study_log import StudyLog
 from app.models.question import (
     QuestionCategory,
     Question,
@@ -81,6 +82,7 @@ __all__ = [
     # Learning Record
     "LearningRecord",
     "RecordStatusEnum",
+    "StudyLog",
     # Question
     "QuestionCategory",
     "Question",
@@ -133,6 +135,9 @@ ALL_TABLE_NAMES = [
     "learning_tasks",
     "task_content_items",
     "learning_records",
+    "study_logs",
+    "content_chunks",
+    "content_embeddings",
     "question_categories",
     "questions",
     "exam_papers",
@@ -146,6 +151,4 @@ ALL_TABLE_NAMES = [
     "ai_evaluation_logs",
     "ai_recommendation_logs",
     "review_items",
-    "content_chunks",
-    "content_embeddings",
 ]

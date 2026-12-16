@@ -22,6 +22,26 @@ class Settings(BaseSettings):
     WECHAT_APP_ID: str = ""
     WECHAT_APP_SECRET: str = ""
 
+    # ── 浙里办统一单点登录（H5 党员端）──────────────────────────────────
+    # IRS 应用发布处获取：appId、servicecode(AK)、servicepwd(SK)。
+    # 留空且 ZHELIBAN_MOCK=false 时接口返回 503，不影响其他功能。
+    ZHELIBAN_APP_ID: str = ""
+    ZHELIBAN_ACCESS_KEY: str = ""
+    ZHELIBAN_SECRET_KEY: str = ""
+    # test = ibcdsg 联调环境；prod = bcdsg 生产环境（通常仅政务外网可达）
+    ZHELIBAN_ENV: str = "test"
+    # 没有真实资质时开启：任意 ticket 都登录到 ZHELIBAN_MOCK_USER，
+    # 便于本地/答辩演示「从浙里办进入 → 免登」的完整链路。
+    ZHELIBAN_MOCK: bool = False
+    ZHELIBAN_MOCK_USER: str = "member1"
+    # 签名编码：官方 Java 示例实际使用 Base64；正文写 HEX。默认按示例走。
+    ZHELIBAN_SIGNATURE_ENCODING: str = "base64"
+    ZHELIBAN_VERIFY_TLS: bool = True
+    ZHELIBAN_TIMEOUT: float = 10.0
+    # 可选覆盖，默认按 ZHELIBAN_ENV 拼官方地址
+    ZHELIBAN_ACCESS_TOKEN_URL: str = ""
+    ZHELIBAN_USERINFO_URL: str = ""
+
     # ── Application ───────────────────────────────────────────────────────
     APP_NAME: str = "数智党校学习系统"
     DEBUG: bool = True
@@ -33,9 +53,9 @@ class Settings(BaseSettings):
     # 语音合成音色(edge-tts 音色名,如 zh-CN-XiaoxiaoNeural 女声 / zh-CN-YunxiNeural 男声)
     TTS_VOICE: str = "zh-CN-XiaoxiaoNeural"
 
-    # ── 语音识别(ASR,腾讯云一句话识别) ──────────────────────────────────
-    # 子用户密钥(建议只授 asr:SentenceRecognition)。留空 = 接口返回 503,
-    # 不影响服务启动 —— 与 edge-tts 未安装时的处理保持一致。
+    # ── 语音识别(ASR,腾讯云一句话识别)──────────────────────────────────
+    # 小程序「语音答题」用。子用户密钥(建议只授 asr:SentenceRecognition)。
+    # 留空 = 接口返回 503,不影响服务启动 —— 与 edge-tts 未安装时的处理保持一致。
     TENCENT_SECRET_ID: str = ""
     TENCENT_SECRET_KEY: str = ""
     # 一句话识别接口本身不需要 Region,签名里带上即可
@@ -53,19 +73,26 @@ class Settings(BaseSettings):
     # 不必为了跑通而关掉证书校验(关校验 = 中间人可以随便看密钥)。
     ASR_CA_BUNDLE: str = ""
 
+    # ── 视频发布自动识别(本地 Whisper 转写)──────────────────────────────
+    # 与上面腾讯云 ASR 是两回事:这里的识别跑在本机、不联网、不用密钥,
+    # 只用于「发布视频时自动生成标题/摘要/分类/标签」。
+    # 模型名:Systran/faster-whisper-<名字>;small 中文效果与体积较平衡
+    WHISPER_MODEL: str = "small"
+    # 模型目录覆盖;留空则用 backend/whisper_models/<WHISPER_MODEL>
+    WHISPER_MODEL_DIR: str = ""
+    # 只转写前 N 秒语音 —— 生成标题摘要够用,又能控制单次耗时
+    WHISPER_MAX_SECONDS: int = 300
+    # 生成发布信息时等待转写的墙钟上限(首次含模型加载,别设太小)
+    WHISPER_TIMEOUT: float = 120.0
+
+
     # ── RAG 知识检索（本地 embedding + SQLite 向量）──────────────────────
-    # 模型名与模型目录在 `ai_models/embedding.py` 里（模型层不能 import 本模块）。
-    # 这里的都是**检索策略参数**，要按语料实测调整。
     RAG_ENABLED: bool = True
-    RAG_CHUNK_SIZE: int = 450          # 目标块长
-    RAG_CHUNK_OVERLAP: int = 80        # 相邻块重叠
-    RAG_TOP_K: int = 6                 # 最多取几块
-    # 单块接入分数线：低于它直接丢弃。**已按真实语料实测校准**（详见设计文档 §6.3）：
-    #   相关问题的命中分集中在 0.54~0.70；而「今天天气怎么样」这种站外问题会以
-    #   0.39~0.43 蹭到「生态文明/自然」等无关块 —— 不挡住就会拿党建片段去答天气。
-    #   0.48 落在「误命中(0.433)」与「真命中(0.541)」之间，宁可降级说不知道，也不要答非所问。
+    RAG_CHUNK_SIZE: int = 450
+    RAG_CHUNK_OVERLAP: int = 80
+    RAG_TOP_K: int = 6
     RAG_SCORE_THRESHOLD: float = 0.48
-    RAG_MAX_CONTEXT_CHARS: int = 2400  # 送进 prompt 的片段总长上限
+    RAG_MAX_CONTEXT_CHARS: int = 2400
 
     model_config = {
         "env_file": ".env",

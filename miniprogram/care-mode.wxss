@@ -19,7 +19,8 @@
 .care {
   font-size: calc(30rpx * var(--care-scale));
   min-height: 100vh;
-  background: #F7F2E3;
+  /* 关怀模式必须保住米黄暖底：页面自己的 .container 背景不能盖掉它 */
+  background: #F7F2E3 !important;
 }
 
 /* 去动效:关怀模式下所有动画/过渡立即完成 */

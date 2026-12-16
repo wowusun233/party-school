@@ -37,19 +37,6 @@ logger = logging.getLogger(__name__)
 # backend/ 目录(app/services/video_asr.py → 上三级)
 BASE_DIR = Path(__file__).resolve().parents[2]
 
-# ── 配置(刻意留在这个模块里,不放进 app/config.py)────────────────────────
-# app/config.py 里的 ASR_* / TENCENT_* 是**腾讯云一句话识别**(小程序语音答题用),
-# 与这里不是一条链路:本模块跑的是**本机 Whisper**,不联网、不用密钥,
-# 只服务于「发布视频时自动生成标题摘要」。两者配置混在一起会看不懂,故各自独立。
-# 要调整:改这里的默认值,或在启动前设同名**环境变量**(注意 .env 文件不会生效,
-# 那是 pydantic-settings 自己读的,os.getenv 看不到)。
-WHISPER_MODEL = os.getenv("WHISPER_MODEL", "small")
-WHISPER_MODEL_DIR = os.getenv("WHISPER_MODEL_DIR", "")
-# 只转写前 N 秒语音 —— 生成标题摘要够用,又能控制单次耗时
-WHISPER_MAX_SECONDS = int(os.getenv("WHISPER_MAX_SECONDS", "300"))
-# 生成发布信息时等待转写的墙钟上限(首次含模型加载,别设太小)
-WHISPER_TIMEOUT = float(os.getenv("WHISPER_TIMEOUT", "120"))
-
 # 模型单例 + 锁:只在第一次真正要转写时才加载(加载一次约 10~30 秒)
 _model = None
 _model_lock = threading.Lock()
@@ -65,10 +52,12 @@ _available_cache: bool | None = None
 
 def model_dir() -> Path:
     """模型所在目录;可用 WHISPER_MODEL_DIR 覆盖。"""
-    override = (WHISPER_MODEL_DIR or "").strip()
+    from app.config import settings
+
+    override = (settings.WHISPER_MODEL_DIR or "").strip()
     if override:
         return Path(override)
-    return BASE_DIR / "whisper_models" / WHISPER_MODEL
+    return BASE_DIR / "whisper_models" / settings.WHISPER_MODEL
 
 
 def asr_available() -> bool:

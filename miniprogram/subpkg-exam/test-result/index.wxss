@@ -186,7 +186,7 @@
   padding: 16rpx 20rpx;
   border-radius: 10rpx;
   border: 2rpx solid #E3DAC0;
-  background: #FBF7EA;
+  background: #F4F9FE;
 }
 
 .review-option.correct {
@@ -201,7 +201,7 @@
 
 .review-option.missed {
   border-color: #D4B77E;
-  background: #FBF7EA;
+  background: #F4F9FE;
 }
 
 .opt-label {
@@ -247,7 +247,7 @@
 
 /* Explanation */
 .review-explanation {
-  background: #F6F1DE;
+  background: #E8F1FF;
   padding: 16rpx 20rpx;
   border-radius: 8rpx;
   margin-top: 8rpx;

@@ -1,4 +1,4 @@
-.container { padding: 24rpx; background: #F6F1DE; min-height: 100vh; }
+.container { padding: 24rpx; background: #F1F6FD; min-height: 100vh; }
 
 /* 关怀模式入口卡 */
 .care-entry { border: 2rpx solid #C9A86A; }
@@ -31,7 +31,7 @@
 .form-label { font-size: 28rpx; color: #6B665C; display: block; margin-bottom: 10rpx; }
 
 .form-input {
-  width: 100%; height: 84rpx; background: #FBF7EA; border-radius: 12rpx;
+  width: 100%; height: 84rpx; background: #F4F9FE; border-radius: 12rpx;
   padding: 0 24rpx; font-size: 30rpx; color: #24211C; box-sizing: border-box;
 }
 .current-org { display: flex; align-items: center; margin-bottom: 20rpx; padding: 16rpx 20rpx; background: #F1E2BE; border-radius: 10rpx; }
@@ -42,7 +42,7 @@
 /* min-width:0 让输入框能正常收缩,不再被内容宽度顶开 */
 .form-row .form-input { flex: 1; min-width: 0; }
 .form-picker {
-  width: 100%; height: 84rpx; line-height: 84rpx; background: #FBF7EA;
+  width: 100%; height: 84rpx; line-height: 84rpx; background: #F4F9FE;
   border-radius: 12rpx; padding: 0 24rpx; font-size: 30rpx; color: #24211C;
 }
 

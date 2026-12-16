@@ -5,6 +5,15 @@ const config = require('../../config/index')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
 
+// 秒 -> 「x 分 y 秒」
+function fmtMinutes(sec) {
+  const n = Math.max(0, Math.round(sec || 0))
+  const m = Math.floor(n / 60)
+  const r = n % 60
+  if (m <= 0) return r + ' 秒'
+  return r > 0 ? m + ' 分 ' + r + ' 秒' : m + ' 分'
+}
+
 // Resolve a relative upload path to a full network URL (required by mini-program)
 // e.g. /uploads/images/abc.jpg → http://localhost:8001/uploads/images/abc.jpg
 function resolveUrl(path) {
@@ -40,6 +49,13 @@ Page({
     htmlNodes: [],
     progressPercent: 0,
     completed: false,
+    readRatio: 0,        // 已读比例 0~1(只增不减)
+    studiedSeconds: 0,   // 服务端累计的有效学习秒数
+    targetSeconds: 0,    // 服务端要求的目标时长
+    studiedText: '',
+    targetText: '',
+    videoNeedText: '',
+    pausedTip: false,    // 长时间未翻页 -> 计时暂停提示
     scrollTop: 0,
     reading: false,       // 关怀模式:是否正在朗读全文
     readingText: '',      // 待朗读纯文本(渲染后缓存,避免重复解析)
@@ -53,6 +69,9 @@ Page({
   scrollProgress: 0,
   contentHeight: 0,
   viewportHeight: 0,
+  lastScrollAt: 0,
+  videoPlaying: false,     // 最近一次滚动时间(空闲判定)
+  scrollHeightMeasured: 0,
 
   onLoad(options) {
     const contentId = options.content_id
@@ -75,8 +94,15 @@ Page({
 
   onShow() {
     careModeUtil.applyCare(this)
-    if (this.data.contentType === 'video' && !this.heartbeatTimer) {
+    if (this.data.contentType === 'video' && this.videoPlaying && !this.heartbeatTimer) {
+      this.lastHeartbeatTime = Date.now()
       this.startHeartbeat()
+    }
+    // 回到前台恢复文章计时（离开时暂停，避免后台挂机刷时长）
+    if (this.data.contentType === 'article' && this.data.content && !this.heartbeatTimer) {
+      this.lastScrollAt = Date.now()
+      this.lastHeartbeatTime = Date.now()
+      this.startArticleHeartbeat()
     }
   },
 
@@ -152,9 +178,13 @@ Page({
       })
 
       if (contentType === 'video') {
-        this.startHeartbeat()
+        // 视频计时只在真正播放时开始（onVideoPlay），避免打开页面就挂机刷时长
+        this.videoPlaying = false
       } else if (contentType === 'article') {
-        // Start a periodic heartbeat for article reading progress tracking
+        // 重置本次阅读状态，测量高度后开始计时
+        this.lastScrollAt = Date.now()
+        this.setData({ readRatio: 0, studiedSeconds: 0, pausedTip: false })
+        setTimeout(() => this.measureArticleHeight(), 300)
         this.startArticleHeartbeat()
       }
     } catch (e) {
@@ -163,12 +193,30 @@ Page({
     }
   },
 
-  // Article heartbeat — report reading progress every 30 seconds
+  // Article heartbeat — 每 15 秒上报一次真实阅读情况
   startArticleHeartbeat() {
     this.stopHeartbeat()
+    this.lastHeartbeatTime = Date.now()
+    if (!this.lastScrollAt) this.lastScrollAt = Date.now()
     this.heartbeatTimer = setInterval(() => {
       this.sendHeartbeat()
-    }, 30000) // Every 30 seconds for articles (less frequent than video 10s)
+    }, 15000)
+  },
+
+  // 首次渲染后测量正文总高度（scrollHeight 的兜底）
+  measureArticleHeight() {
+    wx.createSelectorQuery().in(this)
+      .select('.article-scroll')
+      .boundingClientRect()
+      .selectAll('.article-scroll > view, .article-scroll > image')
+      .boundingClientRect()
+      .exec((res) => {
+        const box = res && res[0]
+        const children = (res && res[1]) || []
+        if (box) this.viewportHeight = box.height
+        const sum = children.reduce((acc, it) => acc + (it.height || 0), 0)
+        if (sum > 0) this.scrollHeightMeasured = sum + 40 // 40rpx 内边距近似
+      })
   },
 
   parseContent(html, fontSizeRpx) {
@@ -235,63 +283,82 @@ Page({
   async sendHeartbeat() {
     try {
       const now = Date.now()
-      // Calculate actual seconds elapsed since last heartbeat
       const actualElapsed = this.lastHeartbeatTime > 0
         ? Math.round((now - this.lastHeartbeatTime) / 1000)
-        : (this.data.contentType === 'video' ? 10 : 30)
+        : 15
       this.lastHeartbeatTime = now
 
-      const progress = this.data.completed ? 100 : this.data.progressPercent
+      // 空闲暂停：文章页 90 秒没滚动、也没在朗读 → 这一轮不计时
+      if (this.data.contentType === 'article') {
+        const idleMs = now - (this.lastScrollAt || now)
+        const active = idleMs < 90000 || this.data.reading
+        if (!active) {
+          this.setData({ pausedTip: true })
+          return
+        }
+        if (this.data.pausedTip) this.setData({ pausedTip: false })
+      }
+
       const payload = {
         content_id: this.data.contentId,
-        progress_percent: progress,
-        duration_seconds: Math.min(actualElapsed, 300)  // cap at 5 min per heartbeat
+        elapsed_seconds: Math.min(actualElapsed, 60),
+        read_ratio: this.data.contentType === 'video' ? 0 : (this.data.readRatio || 0)
       }
-      // Include task_id so records are linked to the task for progress tracking
-      if (this.data.taskId) {
-        payload.task_id = parseInt(this.data.taskId)
+      if (this.data.taskId) payload.task_id = parseInt(this.data.taskId)
+
+      const res = await api.heartbeat(payload)
+      const rec = res && (res.data || res)
+      if (rec && typeof rec.progress_percent !== 'undefined') {
+        this.setData({
+          progressPercent: Math.round(rec.progress_percent),
+          studiedSeconds: rec.duration_seconds || 0,
+          targetSeconds: rec.target_seconds || 0,
+          studiedText: fmtMinutes(rec.duration_seconds || 0),
+          targetText: fmtMinutes(rec.target_seconds || 0),
+          videoNeedText: fmtMinutes(Math.round((rec.target_seconds || 0) * 0.8)),
+          completed: rec.status === 'completed'
+        })
       }
-      await api.updateRecord(payload)
     } catch (e) {
-      // Silent fail for heartbeat
+      // 静默失败：心跳失败不影响阅读
     }
   },
 
-  // Article scroll tracking
+  // Article scroll tracking — 只上报"滚到哪儿"，进度由服务端算
   onArticleScroll(e) {
-    const scrollTop = e.detail.scrollTop
-    this.scrollProgress = scrollTop
+    const d = (e && e.detail) || {}
+    const scrollTop = d.scrollTop || 0
+    this.lastScrollAt = Date.now()
+    if (this.data.pausedTip) this.setData({ pausedTip: false })
 
-    // Calculate reading progress based on scroll position
-    // Estimate total content height from HTML length
-    const htmlLen = typeof this.data.htmlNodes === 'string' ? this.data.htmlNodes.length : 0
-    if (htmlLen > 0) {
-      // Rough estimation: each character ~0.3rpx height on screen
-      const estimatedHeight = htmlLen * 0.5 + this.viewportHeight * 2
-      const percent = Math.min(Math.floor((scrollTop + this.viewportHeight) / estimatedHeight * 100), 100)
-      if (percent !== this.data.progressPercent) {
-        this.setData({ progressPercent: percent })
-        if (percent >= 90 && !this.data.completed) {
-          this.setData({ completed: true })
-          this.sendHeartbeat()
-        }
-      }
+    const viewport = this.viewportHeight || 0
+    const total = d.scrollHeight || this.scrollHeightMeasured || this.contentHeight
+    if (!total || !viewport) return
+
+    const ratio = Math.min(1, Math.max(0, (scrollTop + viewport) / total))
+    // 只增不减：回滚不应该把进度减掉
+    if (ratio > (this.data.readRatio || 0) + 0.003) {
+      this.setData({ readRatio: Math.round(ratio * 1000) / 1000 })
     }
   },
 
   // Video playback events
   onVideoPlay() {
+    this.videoPlaying = true
+    this.lastHeartbeatTime = Date.now()
     this.startHeartbeat()
   },
 
   onVideoPause() {
+    this.videoPlaying = false
     this.stopHeartbeat()
   },
 
   onVideoEnded() {
-    this.stopHeartbeat()  // sends final heartbeat with actual elapsed time
-    this.setData({ completed: true })
-    wx.showToast({ title: '视频播放完成', icon: 'success' })
+    this.videoPlaying = false
+    this.stopHeartbeat()      // 停止计时并补发最后一次心跳
+    this.sendHeartbeat()      // 再补一次，确保播放时长入账
+    wx.showToast({ title: '视频播放结束', icon: 'success' })
   },
 
   onVideoError() {
@@ -301,10 +368,7 @@ Page({
   },
 
   onVideoProgress(e) {
-    const percent = Math.floor(e.detail.currentTime / e.detail.duration * 100)
-    if (percent !== this.data.progressPercent) {
-      this.setData({ progressPercent: percent })
-    }
+    // 拖动进度条不再改变"完成进度"：进度只由真实观看时长决定（服务端心跳计算）
   },
 
   // Handle external video URL
@@ -339,10 +403,21 @@ Page({
   },
 
   // Mark article as complete manually
-  onMarkComplete() {
-    this.setData({ completed: true, progressPercent: 100 })
-    this.sendHeartbeat()
-    wx.showToast({ title: '已标记为完成', icon: 'success' })
+  async onMarkComplete() {
+    // 完成与否由服务端判定：这里只触发一次心跳并取回真实进度
+    await this.sendHeartbeat()
+    if (this.data.completed) {
+      wx.showToast({ title: '已完成学习', icon: 'success' })
+      return
+    }
+    const need = Math.max(0, (this.data.targetSeconds || 0) - (this.data.studiedSeconds || 0))
+    let tip = '请稍后再试'
+    if ((this.data.readRatio || 0) < 0.9) {
+      tip = '正文还没读完，继续往下看'
+    } else if (need > 0) {
+      tip = '还需学习约 ' + fmtMinutes(need)
+    }
+    wx.showToast({ title: tip, icon: 'none' })
   },
 
   // AI 助教：带着当前内容打开对话页（正文由后端按 content_id 自己取）

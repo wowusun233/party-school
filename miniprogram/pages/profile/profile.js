@@ -14,9 +14,15 @@ function resolveUrl(path) {
   return path
 }
 
+// 未设置头像时按性别给卡通默认头像
+function defaultAvatar(gender) {
+  return gender === 'female' ? '/images/avatars/girl.png' : '/images/avatars/boy.png'
+}
+
 Page({
   behaviors: [require('../../behaviors/care-mode')],
   data: {
+    avatarSrc: '/images/avatars/boy.png',
     userInfo: null,
     roleName: '',
     careBtnTop: 26,     // 「关怀模式」按钮的纵向位置(px),按导航栏实际高度算
@@ -109,6 +115,12 @@ Page({
     }, 400)
   },
 
+  // 自定义头像 404 时回退到性别默认头像
+  onAvatarError() {
+    const g = (this.data.userInfo && this.data.userInfo.gender) || ''
+    this.setData({ avatarSrc: defaultAvatar(g), 'userInfo.avatar_url': '' })
+  },
+
   async loadUserInfo() {
     const app = getApp()
     if (!app.globalData.isLoggedIn && !wx.getStorageSync('accessToken')) return
@@ -116,11 +128,13 @@ Page({
     try {
       const profile = await api.getProfile()
       const roleName = ROLE_MAP[profile.role] || profile.role || '党员'
-      if (profile.avatar_url) {
-        profile.avatar_url = resolveUrl(profile.avatar_url) + '?t=' + Date.now()
-      }
+      const realAvatar = profile.avatar_url
+        ? resolveUrl(profile.avatar_url) + '?t=' + Date.now()
+        : ''
+      profile.avatar_url = realAvatar
       this.setData({
         userInfo: profile,
+        avatarSrc: realAvatar || defaultAvatar(profile.gender),
         roleName
       })
       userStore.setUser(profile)

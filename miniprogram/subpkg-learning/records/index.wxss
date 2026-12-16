@@ -101,7 +101,7 @@
 }
 
 .record-body:active {
-  background: #FBF7EA;
+  background: #F4F9FE;
 }
 
 /* Header */

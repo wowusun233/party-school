@@ -12,6 +12,11 @@ function resolveUrl(path) {
 
 const careModeUtil = require('../../utils/care-mode')
 
+// 未设置头像时按性别给卡通默认头像
+function defaultAvatar(gender) {
+  return gender === 'female' ? '/images/avatars/girl.png' : '/images/avatars/boy.png'
+}
+
 Page({
   behaviors: [require('../../behaviors/care-mode')],
   data: {
@@ -64,7 +69,7 @@ Page({
       const profile = await api.getProfile()
       this.setData({
         currentOrg: profile.org_name || '未分配',
-        avatarUrl: resolveUrl(profile.avatar_url) || '',
+        avatarUrl: resolveUrl(profile.avatar_url) || defaultAvatar(profile.gender),
         realName: profile.real_name || '',
         phone: profile.phone || '',
         email: profile.email || '',

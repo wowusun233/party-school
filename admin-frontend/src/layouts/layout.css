@@ -263,3 +263,21 @@
     padding: 0 20px;
   }
 }
+
+
+/* 备案信息（工信部要求首页底部展示） */
+.beian-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px 18px;
+  font-size: 12px;
+  color: #94a0b2;
+}
+.beian-footer a {
+  color: #94a0b2;
+  text-decoration: none;
+}
+.beian-footer a:hover { color: #4b6a97; text-decoration: underline; }
+.beian-sep { color: #c6cfdb; }

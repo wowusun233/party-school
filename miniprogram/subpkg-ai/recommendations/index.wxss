@@ -1,4 +1,4 @@
-.container { padding: 24rpx; background: #F6F1DE; min-height: 100vh; }
+.container { padding: 24rpx; background: #F1F6FD; min-height: 100vh; }
 
 .loading-wrap { text-align: center; padding: 200rpx 0; color: #9A948A; font-size: 30rpx; }
 

@@ -1,0 +1,308 @@
+.page {
+  font-family: -apple-system, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  min-height: 100vh;
+  background: linear-gradient(180deg, #E8F1FF 0%, #BCD3EA 100%);
+  padding-bottom: 40rpx;
+}
+
+/* 我的战绩 */
+.my-card {
+  margin: 24rpx 24rpx 16rpx;
+  padding: 32rpx;
+  border-radius: 20rpx;
+  background: linear-gradient(135deg, #4D9BFF 0%, #1677FF 60%, #0E63D8 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 10rpx 28rpx rgba(0, 46, 120, 0.28);
+}
+.my-left { display: flex; flex-direction: column; }
+.my-label { font-size: 24rpx; opacity: 0.85; }
+.my-value { font-size: 64rpx; font-weight: 700; line-height: 1.1; margin-top: 4rpx; }
+.my-sub { font-size: 22rpx; opacity: 0.85; margin-top: 6rpx; }
+.my-right { display: flex; gap: 28rpx; }
+.mini { display: flex; flex-direction: column; align-items: center; }
+.mini-v { font-size: 34rpx; font-weight: 700; }
+.mini-l { font-size: 20rpx; opacity: 0.8; margin-top: 4rpx; }
+
+/* 周期切换 */
+.tabs {
+  display: flex;
+  margin: 8rpx 24rpx 0;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 8rpx;
+}
+.tab {
+  flex: 1;
+  text-align: center;
+  padding: 16rpx 0;
+  font-size: 28rpx;
+  color: #6B6357;
+  border-radius: 12rpx;
+}
+.tab.active {
+  background: #EAF2FF;
+  color: #1677FF;
+  font-weight: 700;
+}
+
+/* 范围切换 */
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin: 16rpx 24rpx 0;
+}
+.scope {
+  padding: 8rpx 24rpx;
+  font-size: 24rpx;
+  color: #6B6357;
+  background: #fff;
+  border-radius: 999rpx;
+}
+.scope.on {
+  background: #2D2A24;
+  color: #fff;
+}
+.total-users { margin-left: auto; font-size: 22rpx; color: #9A9184; }
+
+/* 榜单 */
+.list {
+  margin: 20rpx 24rpx 0;
+  background: #fff;
+  border-radius: 20rpx;
+  overflow: hidden;
+}
+.row {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 24rpx;
+  border-bottom: 1rpx solid #F1ECE2;
+}
+.row:last-child { border-bottom: none; }
+.row.top1 { background: linear-gradient(90deg, #FFF8E1 0%, #fff 55%); }
+.row.top2 { background: linear-gradient(90deg, #F6F7F9 0%, #fff 55%); }
+.row.top3 { background: linear-gradient(90deg, #FDF1E8 0%, #fff 55%); }
+
+.rank {
+  width: 52rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: #9A9184;
+  font-weight: 700;
+}
+.rank.medal {
+  color: #fff;
+  background: #C9A227;
+  border-radius: 50%;
+  height: 44rpx;
+  line-height: 44rpx;
+  font-size: 24rpx;
+}
+.top2 .rank.medal { background: #9AA5B1; }
+.top3 .rank.medal { background: #C77B3C; }
+
+.avatar-wrap { width: 76rpx; height: 76rpx; margin: 0 20rpx 0 12rpx; }
+.avatar { width: 76rpx; height: 76rpx; border-radius: 50%; }
+.avatar-ph {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 50%;
+  background: #F0E6D8;
+  color: #8A6D3B;
+  font-size: 30rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.who { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.name {
+  font-size: 30rpx;
+  color: #2D2A24;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.org {
+  font-size: 22rpx;
+  color: #9A9184;
+  margin-top: 6rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.score { display: flex; flex-direction: column; align-items: flex-end; }
+.pts { font-size: 34rpx; font-weight: 700; color: #1677FF; }
+.pts-l { font-size: 20rpx; color: #9A9184; margin-top: 4rpx; }
+
+.empty {
+  padding: 60rpx 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #9A9184;
+  font-size: 26rpx;
+}
+.empty-sub { margin-top: 10rpx; font-size: 22rpx; color: #B5AC9E; }
+
+/* 我的排名条 */
+.mine-bar {
+  margin: 16rpx 24rpx 0;
+  padding: 24rpx 28rpx;
+  background: #fff;
+  border-radius: 16rpx;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 26rpx;
+  color: #2D2A24;
+}
+
+/* 规则 */
+.rules {
+  margin: 24rpx 24rpx 0;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx 28rpx;
+}
+.rules-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 26rpx;
+  color: #2D2A24;
+  font-weight: 600;
+}
+.rules-toggle { color: #1677FF; font-weight: 400; font-size: 24rpx; }
+.rules-body { margin-top: 16rpx; display: flex; flex-direction: column; gap: 10rpx; }
+.rule { font-size: 24rpx; color: #6B6357; line-height: 1.6; }
+
+/* 覆盖全局「字重恒 400」的宋体规则 */
+.my-value, .mini-v, .tab.active, .name, .pts, .rank,
+.my-sub, .scope.on, .rules-head { font-weight: 700 !important; }
+
+
+/* ══════════ 前三名奖牌（圆牌 + 绶带）══════════ */
+.rank.medal {
+  position: relative;
+  width: 52rpx;
+  height: 52rpx;
+  line-height: 52rpx;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 26rpx;
+  font-weight: 700 !important;
+  background: #C9A227;
+  box-shadow: 0 4rpx 8rpx rgba(0, 0, 0, 0.20);
+  margin-bottom: 18rpx;
+  z-index: 2;
+}
+/* 绶带：两块向下的小布条 */
+.rank.medal::before,
+.rank.medal::after {
+  content: '';
+  position: absolute;
+  top: 36rpx;
+  width: 18rpx;
+  height: 26rpx;
+  background: inherit;
+  z-index: -1;
+  border-radius: 2rpx 2rpx 4rpx 4rpx;
+  filter: brightness(0.92);
+}
+.rank.medal::before { left: 4rpx; transform: rotate(12deg); }
+.rank.medal::after { right: 4rpx; transform: rotate(-12deg); }
+
+/* 行内允许绶带溢出 */
+.row { overflow: visible; }
+.row .rank { flex: none; }
+
+.top1 .rank.medal { background: linear-gradient(160deg, #FFD45E 0%, #E0A800 100%); }
+.top2 .rank.medal { background: linear-gradient(160deg, #D7DEE7 0%, #9AA5B1 100%); }
+.top3 .rank.medal { background: linear-gradient(160deg, #E8B07A 0%, #C77B3C 100%); }
+
+/* 前三行整体强调 */
+.row.top1 { background: linear-gradient(90deg, #FFF9E6 0%, #FFFFFF 60%); }
+.row.top2 { background: linear-gradient(90deg, #F5F8FB 0%, #FFFFFF 60%); }
+.row.top3 { background: linear-gradient(90deg, #FDF3EA 0%, #FFFFFF 60%); }
+.row.top1 .name, .row.top2 .name, .row.top3 .name { font-weight: 700 !important; }
+
+/* 经验值更醒目 */
+.pts { font-size: 38rpx; }
+.pts-unit { font-size: 20rpx; color: #9AA8B8; margin-left: 4rpx; }
+
+/* 演示数据提示 */
+.demo-tip {
+  padding: 18rpx 24rpx;
+  font-size: 21rpx;
+  color: #A7B4C4;
+  text-align: center;
+  background: #F7FAFE;
+  border-top: 1rpx solid #EEF3FA;
+}
+
+
+/* emoji 奖牌（前三名） */
+.rank.medal-emoji {
+  width: auto;
+  height: auto;
+  line-height: 1;
+  background: none;
+  box-shadow: none;
+  font-size: 44rpx;
+  margin-bottom: 0;
+}
+
+
+/* ══════════ 个人榜 / 支部榜 切换 ══════════ */
+.seg {
+  display: flex;
+  margin: 20rpx 24rpx 0;
+  background: #FFFFFF;
+  border-radius: 999rpx;
+  padding: 8rpx;
+  box-shadow: 0 6rpx 0 #DCE9F8, 0 10rpx 20rpx rgba(36, 90, 170, 0.12);
+}
+.seg-item {
+  flex: 1;
+  text-align: center;
+  padding: 14rpx 0;
+  font-size: 28rpx;
+  color: #5F6F80;
+  border-radius: 999rpx;
+}
+.seg-item.on {
+  background: #1677FF;
+  color: #FFFFFF;
+  font-weight: 700 !important;
+}
+
+/* 支部头像：首字小方牌 */
+.org-badge {
+  width: 76rpx;
+  height: 76rpx;
+  border-radius: 18rpx;
+  background: linear-gradient(135deg, #4D9BFF 0%, #1677FF 100%);
+  color: #FFFFFF;
+  font-size: 34rpx;
+  font-weight: 700 !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+
+/* 加载失败重试 */
+.retry-btn {
+  margin-top: 22rpx;
+  padding: 12rpx 40rpx;
+  background: #1677FF;
+  color: #FFFFFF;
+  border-radius: 999rpx;
+  font-size: 26rpx;
+}

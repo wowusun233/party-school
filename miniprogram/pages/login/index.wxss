@@ -2,7 +2,7 @@
 .login-page {
   padding: 60rpx 40rpx;
   min-height: 100vh;
-  background: #F6F1DE;
+  background: #F1F6FD;
 }
 
 /* 左上角关闭按钮 */
@@ -93,7 +93,7 @@
 .form-input {
   width: 100%;
   height: 80rpx;
-  background: #FBF7EA;
+  background: #F4F9FE;
   border-radius: 12rpx;
   padding: 0 24rpx;
   font-size: 30rpx;
@@ -105,7 +105,7 @@
 .form-picker {
   width: 100%;
   height: 80rpx;
-  background: #FBF7EA;
+  background: #F4F9FE;
   border-radius: 12rpx;
   padding: 0 24rpx;
   font-size: 30rpx;
@@ -152,3 +152,32 @@
   box-shadow: 0 4rpx 16rpx rgba(7,193,96,0.12);
 }
 .wechat-btn:active { background: #F1F7F3; }
+
+/* 首次微信登录：认领已有账号 */
+.bind-title {
+  display: block;
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #24211C;
+  margin-bottom: 12rpx;
+}
+
+.bind-tip {
+  display: block;
+  font-size: 26rpx;
+  color: #9A948A;
+  line-height: 1.65;
+  margin-bottom: 28rpx;
+}
+
+.cancel-bind-btn {
+  width: 100%;
+  height: 80rpx;
+  line-height: 80rpx;
+  margin-top: 12rpx;
+  background: transparent;
+  color: #6B665C;
+  font-size: 28rpx;
+  border: none;
+}
+.cancel-bind-btn::after { border: none; }

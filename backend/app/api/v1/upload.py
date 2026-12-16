@@ -16,6 +16,38 @@ from app.dependencies import get_current_admin, get_current_user, get_db
 logger = logging.getLogger(__name__)
 
 
+def _find_moov_payload(f, file_size: int) -> bytes | None:
+    """Walk top-level MP4 atoms and return the moov payload.
+
+    手机/微信导出的视频常把 moov 放在文件开头(fast-start)，而旧实现只扫最后
+    512KB —— 这类视频会被误判成「无法检测时长」。按 atom 链跳读 mdat 即可
+    同时覆盖「moov 在前」和「moov 在后」，且不用把整个视频读进内存。
+    """
+    pos = 0
+    while pos + 8 <= file_size:
+        f.seek(pos)
+        header = f.read(8)
+        if len(header) < 8:
+            break
+        size = struct.unpack(">I", header[:4])[0]
+        box_type = header[4:8]
+        header_len = 8
+        if size == 1:  # 64-bit largesize
+            ext = f.read(8)
+            if len(ext) < 8:
+                break
+            size = struct.unpack(">Q", ext)[0]
+            header_len = 16
+        elif size == 0:  # box extends to EOF
+            size = file_size - pos
+        if size < header_len:
+            break
+        if box_type == b"moov":
+            return f.read(size - header_len)
+        pos += size
+    return None
+
+
 def _get_mp4_duration(filepath: Path) -> float | None:
     """Extract duration (seconds) from an MP4/MOV file by parsing the mvhd atom.
     Returns None if the file is not a valid MP4 or the atom can't be found."""
@@ -27,28 +59,33 @@ def _get_mp4_duration(filepath: Path) -> float | None:
             if len(first) < 8:
                 return None
 
-            # Search for 'moov' atom in the last 512KB (moov is usually at end)
             f.seek(0, 2)  # end
             file_size = f.tell()
-            search_start = max(0, file_size - 512 * 1024)
-            f.seek(search_start)
-            tail_data = f.read(file_size - search_start)
 
-            moov_pos = tail_data.find(b"moov")
-            if moov_pos == -1:
-                return None
+            # 优先按 atom 链找 moov（开头/结尾都行）
+            moov_data = _find_moov_payload(f, file_size)
 
-            # The 4 bytes before 'moov' are the atom size (big-endian uint32)
-            if moov_pos >= 4:
-                moov_size = struct.unpack(">I", tail_data[moov_pos - 4:moov_pos])[0]
-            else:
-                # moov at very start of search range — read from original offset
-                f.seek(search_start + moov_pos - 4)
-                moov_size = struct.unpack(">I", f.read(4))[0]
+            # 兜底：盒子结构异常时仍按旧逻辑扫文件尾部
+            if moov_data is None:
+                search_start = max(0, file_size - 512 * 1024)
+                f.seek(search_start)
+                tail_data = f.read(file_size - search_start)
 
-            # Read moov atom content
-            f.seek(search_start + moov_pos + 4)  # skip "moov" fourcc
-            moov_data = f.read(moov_size - 8) if moov_size > 8 else b""
+                moov_pos = tail_data.find(b"moov")
+                if moov_pos == -1:
+                    return None
+
+                # The 4 bytes before 'moov' are the atom size (big-endian uint32)
+                if moov_pos >= 4:
+                    moov_size = struct.unpack(">I", tail_data[moov_pos - 4:moov_pos])[0]
+                else:
+                    # moov at very start of search range — read from original offset
+                    f.seek(search_start + moov_pos - 4)
+                    moov_size = struct.unpack(">I", f.read(4))[0]
+
+                # Read moov atom content
+                f.seek(search_start + moov_pos + 4)  # skip "moov" fourcc
+                moov_data = f.read(moov_size - 8) if moov_size > 8 else b""
 
             mvhd_offset = moov_data.find(b"mvhd")
             if mvhd_offset == -1:
@@ -281,16 +318,12 @@ async def video_meta(
 
     from sqlalchemy import select
 
+    from app.config import settings
     from app.core.exceptions import ConflictException
     from app.models.learning_content import ContentCategory, Tag
     from app.schemas.content import TagCreate
     from app.services import tag_service
-    from app.services.video_asr import (
-        WHISPER_MAX_SECONDS,
-        WHISPER_TIMEOUT,
-        asr_available,
-        get_transcript,
-    )
+    from app.services.video_asr import asr_available, get_transcript
     from app.services.video_meta import generate_video_meta
 
     rows = await db.execute(
@@ -309,16 +342,16 @@ async def video_meta(
             video_path = None
 
         if video_path is not None:
-            key = f"{video_path.name}:{WHISPER_MAX_SECONDS}"
+            key = f"{video_path.name}:{settings.WHISPER_MAX_SECONDS}"
             try:
                 transcript = await asyncio.wait_for(
                     asyncio.to_thread(
                         get_transcript,
                         video_path,
                         key,
-                        WHISPER_MAX_SECONDS,
+                        settings.WHISPER_MAX_SECONDS,
                     ),
-                    timeout=WHISPER_TIMEOUT,
+                    timeout=settings.WHISPER_TIMEOUT,
                 )
             except (asyncio.TimeoutError, TimeoutError):
                 # 识别还在后台跑,跑完会进缓存 —— 管理员再点一次即秒回

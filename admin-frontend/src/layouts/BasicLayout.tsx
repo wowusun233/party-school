@@ -212,6 +212,16 @@ export default function BasicLayout() {
         <div className="content-inner">
           <Outlet />
         </div>
+        {/* 备案信息（工信部要求网站首页底部展示并链接到工信部） */}
+        <div className="beian-footer">
+          <a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer">
+            浙ICP备2026108756号-1
+          </a>
+          <span className="beian-sep">·</span>
+          <a href="https://beian.miit.gov.cn" target="_blank" rel="noreferrer">
+            工信部备案查询
+          </a>
+        </div>
       </Content>
 
       {/* 用于测量导航项真实宽度的隐藏探针 */}

@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #F6F1DE;
+  background: #E8F1FF;
 }
 
 /* 导航栏占位块不能被 flex 压缩，否则题目区会顶到导航栏下面 */
@@ -52,7 +52,7 @@ nav-bar {
 .timer {
   display: flex;
   align-items: center;
-  background: #F6F1DE;
+  background: #E8F1FF;
   padding: 8rpx 16rpx;
   border-radius: 20rpx;
   flex: 0 0 auto;
@@ -215,7 +215,7 @@ nav-bar {
   align-items: center;
   justify-content: center;
   border-radius: 12rpx;
-  background: #FBF7EA;
+  background: #F4F9FE;
   color: #9A948A;
   font-size: 26rpx;
   border: 2rpx solid #E3DAC0;
@@ -310,7 +310,7 @@ nav-bar {
   width: 24rpx;
   height: 24rpx;
   border-radius: 6rpx;
-  background: #FBF7EA;
+  background: #F4F9FE;
   border: 2rpx solid #E3DAC0;
   margin-right: 8rpx;
 }
@@ -372,7 +372,7 @@ nav-bar {
   padding: 24rpx;
   border-radius: 12rpx;
   border: 2rpx solid #E3DAC0;
-  background: #FBF7EA;
+  background: #F4F9FE;
   transition: all 0.2s;
 }
 
@@ -469,7 +469,7 @@ nav-bar {
 .reveal-panel {
   margin-top: 28rpx;
   padding: 20rpx 24rpx;
-  background: #FBF7EA;
+  background: #F4F9FE;
   border-radius: 8rpx;
 }
 
@@ -544,7 +544,7 @@ nav-bar {
   padding: 16rpx 28rpx;
   border-radius: 8rpx;
   color: #6B665C;
-  background: #F6F1DE;
+  background: #E8F1FF;
   border: 1rpx solid #E3DAC0;
 }
 
@@ -668,7 +668,8 @@ nav-bar {
 .vs-circle .vi-arc { border-color: #A32A29; border-top-color: transparent; }
 .vs-circle .vi-cap { width: 16px; height: 24px; border-radius: 8px; top: 34px; margin-left: -8px; }
 .vs-circle .vi-arc { width: 34px; height: 34px; top: 38px; margin-left: -17px; border-width: 2px; }
-.vs-circle .vi-stem { width: 2px; height: 8px; top: 76px; margin-left: -1px; }
+/* 支架从圆环底(72)起：原 top:76 会空出 4px，看起来像断开的 */
+.vs-circle .vi-stem { width: 2px; height: 8px; top: 70px; margin-left: -1px; }
 .vs-main { font-size: 52rpx; color: #A32A29; margin-top: 30rpx; }
 .vs-sub { font-size: 26rpx; color: #6B665C; margin-top: 10rpx; }
 .vs-ring {

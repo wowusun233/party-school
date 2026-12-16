@@ -32,6 +32,7 @@ from ai_models import (  # noqa: E402
 )
 
 from app.core.exceptions import NotFoundException
+from app.core.sql_compat import sql_if
 from app.models.ai_log import (
     AiEvaluationLog,
     AiNlQueryLog,
@@ -503,7 +504,7 @@ class AIService:
             select(
                 func.count(LearningRecord.id).label("total"),
                 func.sum(
-                    func.if_(
+                    sql_if(
                         LearningRecord.status == RecordStatusEnum.completed, 1, 0
                     )
                 ).label("completed"),
@@ -542,7 +543,7 @@ class AIService:
                 func.avg(TestResult.total_score),
                 func.count(TestResult.id),
                 func.sum(
-                    func.if_(TestResult.is_passed == True, 1, 0)  # noqa: E712
+                    sql_if(TestResult.is_passed == True, 1, 0)  # noqa: E712
                 ),
             )
             .join(Test, Test.id == TestResult.test_id)

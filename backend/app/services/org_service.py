@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
+from app.core.sql_compat import sql_if
 from app.models.organization import Organization, OrgType
 from app.models.user import User, UserStatusEnum
 from app.repositories.base import BaseRepository
@@ -246,7 +247,7 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
         select(
             func.count(LearningRecord.id).label("total"),
             func.sum(
-                func.if_(
+                sql_if(
                     LearningRecord.status == RecordStatusEnum.completed, 1, 0
                 )
             ).label("completed"),
@@ -279,7 +280,7 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
         select(
             func.count(TestResult.id).label("total"),
             func.sum(
-                func.if_(
+                sql_if(
                     TestResult.is_passed == True, 1, 0  # noqa: E712
                 )
             ).label("passed"),

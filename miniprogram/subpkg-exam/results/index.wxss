@@ -1,7 +1,7 @@
 .container {
   padding: 20rpx;
   min-height: 100vh;
-  background: #F6F1DE;
+  background: #E8F1FF;
 }
 
 /* Stats */
@@ -67,8 +67,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 16rpx 0;
-  border-top: 1rpx solid #F6F1DE;
-  border-bottom: 1rpx solid #F6F1DE;
+  border-top: 1rpx solid #E8F1FF;
+  border-bottom: 1rpx solid #E8F1FF;
   margin-bottom: 12rpx;
 }
 

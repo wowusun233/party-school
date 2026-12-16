@@ -113,7 +113,17 @@
   <view class="list-wrap" wx:if="{{activeTab === 1}}">
     <block wx:if="{{publicContents.length > 0}}">
       <view class="card content-card" wx:for="{{publicContents}}" wx:key="id" data-id="{{item.id}}" bindtap="onContentTap">
-        <image wx:if="{{item.cover_image_url || item.thumbnail || item.cover_url}}" class="content-thumb" src="{{item.cover_image_url || item.thumbnail || item.cover_url}}" mode="aspectFill" />
+        <image
+          wx:if="{{item.cover_image_url && !item._coverError}}"
+          class="content-thumb"
+          src="{{item.cover_image_url}}"
+          mode="aspectFill"
+          data-id="{{item.id}}"
+          binderror="onCoverError"
+        />
+        <view wx:else class="content-thumb thumb-ph {{item.content_type === 'video' ? 'ph-video' : 'ph-article'}}">
+          <text class="ph-glyph">{{item.content_type === 'video' ? '▶' : '文'}}</text>
+        </view>
         <view class="content-info">
           <text class="content-title">{{item.title}}</text>
           <text class="content-desc" wx:if="{{item.summary || item.description}}">{{item.summary || item.description}}</text>

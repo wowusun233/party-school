@@ -21,6 +21,7 @@ from app.models.learning_content import (
 from app.repositories.base import BaseRepository
 from app.schemas.content import ContentCreate, ContentUpdate
 from app.services.knowledge.indexer import reindex_content
+from app.services.video_cover import extract_cover
 
 
 async def get_contents(
@@ -131,6 +132,12 @@ async def _sync_tags(
         db.add(mapping)
 
 
+def _kind(content) -> str:
+    """内容类型字符串（枚举或原生字符串都兼容）。"""
+    ct = getattr(content, "content_type", "")
+    return getattr(ct, "value", str(ct)) or ""
+
+
 async def _reindex_quietly(db: AsyncSession, content_id: int) -> None:
     """重建该篇的知识索引。**失败只 warning，绝不影响内容保存。**
 
@@ -169,6 +176,14 @@ async def create_content(
         created_by=user_id,
     )
     content = await BaseRepository.create(db, content)
+
+    # 视频没有封面时，抽首帧自动生成（失败不影响保存）
+    if _kind(content) == "video" and not content.cover_image_url:
+        cover = extract_cover(content.video_url or "", content.id)
+        if cover:
+            content.cover_image_url = cover
+            await db.commit()
+            await db.refresh(content)
 
     # Create tag mappings
     if data.tag_ids:

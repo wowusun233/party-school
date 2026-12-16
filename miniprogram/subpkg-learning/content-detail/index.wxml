@@ -46,8 +46,10 @@
           <text class="meta-item" wx:if="{{content.source}}">来源 {{content.source}}</text>
         </view>
         <view class="progress-wrap" wx:if="{{isDirectVideo}}">
-          <text class="progress-label">观看进度: {{progressPercent}}%</text>
+          <text class="progress-label">观看进度: {{progressPercent}}%<text wx:if="{{targetText}}"> · 已看 {{studiedText}} / 需 {{targetText}}</text></text>
           <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
+          <text class="progress-hint" wx:if="{{!completed && videoNeedText}}">观看满 {{videoNeedText}} 即算完成</text>
+          <text class="progress-hint done" wx:elif="{{completed}}">已完成学习</text>
         </view>
         <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
       </view>
@@ -77,15 +79,18 @@
         <!-- Complete Button -->
         <view class="complete-section">
           <view class="progress-wrap">
-            <text class="progress-label">阅读进度: {{progressPercent}}%</text>
+            <text class="progress-label">阅读进度: {{progressPercent}}%<text wx:if="{{targetText}}"> · 已学 {{studiedText}} / 需 {{targetText}}</text></text>
             <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
+            <text class="progress-hint warn" wx:if="{{pausedTip}}">长时间未翻页，计时已暂停</text>
+            <text class="progress-hint" wx:elif="{{!completed && targetText}}">读完并学满 {{targetText}} 才计完成</text>
+            <text class="progress-hint done" wx:elif="{{completed}}">已完成学习</text>
           </view>
           <button
             class="complete-btn {{completed ? 'completed' : ''}}"
             bindtap="onMarkComplete"
             disabled="{{completed}}"
           >
-            {{completed ? '已完成学习' : '标记为完成'}}
+            {{completed ? '已完成学习' : '完成学习'}}
           </button>
         </view>
       </scroll-view>

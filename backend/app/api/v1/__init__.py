@@ -6,8 +6,8 @@ from app.api.v1.ai import router as ai_router
 from app.api.v1.admin_todo import router as admin_todo_router
 from app.api.v1.asr import router as asr_router
 from app.api.v1.auth import router as auth_router
-from app.api.v1.categories import router as categories_router
 from app.api.v1.collect import router as collect_router
+from app.api.v1.categories import router as categories_router
 from app.api.v1.contents import router as contents_router
 from app.api.v1.organizations import router as org_router
 from app.api.v1.paper_groups import router as paper_groups_router

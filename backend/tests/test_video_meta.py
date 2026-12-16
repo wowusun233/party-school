@@ -84,21 +84,27 @@ class TestExtractJson:
 class TestAsrAvailable:
     def test_false_when_model_dir_missing(self, tmp_path, monkeypatch):
         """没下模型时必须老实报不可用 —— 接口据此退回文件名方案。"""
+        from app import config
+
+        monkeypatch.setattr(config.settings, "WHISPER_MODEL_DIR", str(tmp_path / "nope"))
+
+        # asr_available 结果有进程内缓存,清掉才能重新判定
         import app.services.video_asr as video_asr
 
-        monkeypatch.setattr(video_asr, "WHISPER_MODEL_DIR", str(tmp_path / "nope"))
-        # asr_available 结果有进程内缓存,清掉才能重新判定
         monkeypatch.setattr(video_asr, "_available_cache", None)
 
         assert asr_available() is False
 
     def test_false_when_model_incomplete(self, tmp_path, monkeypatch):
         """只有空目录(没 model.bin)也不算可用。"""
-        import app.services.video_asr as video_asr
+        from app import config
 
         empty = tmp_path / "whisper_models"
         empty.mkdir()
-        monkeypatch.setattr(video_asr, "WHISPER_MODEL_DIR", str(empty))
+        monkeypatch.setattr(config.settings, "WHISPER_MODEL_DIR", str(empty))
+
+        import app.services.video_asr as video_asr
+
         monkeypatch.setattr(video_asr, "_available_cache", None)
 
         assert asr_available() is False

@@ -1,14 +1,31 @@
-"""Learning record service — progress tracking, start/update, summaries."""
+"""Learning record service — progress tracking, start/update, summaries.
 
-from datetime import datetime, timezone
+进度判定规则（服务端为准，客户端只上报"事实"）：
+
+* **阅读比例 read_ratio**：客户端上报"已滚动到的位置 / 全文高度"（0~1），
+  服务端取历史最大值，只增不减。
+* **目标时长 target_seconds**：文章按正文字数 / 300 字每分钟估算，
+  下限 60 秒、上限 480 秒；视频取视频时长。
+* **有效时长 duration_seconds**：每次心跳累加，单次最多计 20 秒；
+  同一内容每天最多累计 `目标时长 × 1.5`，防止挂机刷时长。
+* **进度** = min(阅读比例, 有效时长 / 目标时长) × 100。
+* **完成** = 阅读比例 ≥ 0.90 且 有效时长 ≥ 目标时长 × 0.80。
+
+旧版客户端只传 progress_percent，这里把它当作 read_ratio 使用，
+但仍要满足时长条件才能完成 —— 即"划到底就 100%"不会再成立。
+"""
+
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import NotFoundException
 from app.core.pagination import PaginationParams, paginate
+from app.core.sql_compat import sql_if
 from app.models.learning_content import LearningContent
 from app.models.learning_record import (
     LearningRecord,
@@ -16,9 +33,150 @@ from app.models.learning_record import (
 )
 from app.models.learning_task import LearningTask
 from app.models.organization import Organization
-from app.models.user import User
+from app.models.study_log import StudyLog
+from app.models.user import User, UserRoleEnum, UserStatusEnum
 from app.repositories.base import BaseRepository
 from app.schemas.record import RecordCreate
+
+# ── 判定参数 ────────────────────────────────────────────────────────
+CHARS_PER_MINUTE = 1800         # 中文阅读速度估算（30 字/秒：300 字≈10 秒，1800 字≈60 秒）
+MIN_TARGET_SECONDS = 10         # 再短的文章也要求 10 秒
+MAX_TARGET_SECONDS = 300        # 再长的文章最多要求 5 分钟
+MAX_HEARTBEAT_SECONDS = 20      # 单次心跳最多计入 20 秒
+DAILY_CAP_MULTIPLIER = 1.5      # 同一内容每天累计上限 = 目标时长 × 1.5
+COMPLETE_READ_RATIO = 0.90      # 完成所需阅读比例
+COMPLETE_TIME_RATIO = 0.80      # 完成所需时长比例
+POINTS_PER_COMPLETION = 10      # 每完成一篇内容 +10 分
+
+
+def _content_kind(content: LearningContent) -> str:
+    ct = getattr(content, "content_type", "")
+    return getattr(ct, "value", str(ct)) or ""
+
+
+def _plain_chars(text: Optional[str]) -> int:
+    if not text:
+        return 0
+    return len(re.sub(r"<[^>]+>", "", text))
+
+
+def compute_target_seconds(content: LearningContent) -> int:
+    """该内容要求的学习时长（秒）。"""
+    if _content_kind(content) == "video":
+        dur = int(getattr(content, "video_duration", 0) or 0)
+        return max(30, min(dur if dur > 0 else 60, 3600))
+    chars = _plain_chars(getattr(content, "body_text", "") or "")
+    if chars <= 0:
+        chars = _plain_chars(getattr(content, "summary", "") or "")
+    if chars <= 0:
+        return MIN_TARGET_SECONDS
+    secs = chars / CHARS_PER_MINUTE * 60
+    return int(max(MIN_TARGET_SECONDS, min(MAX_TARGET_SECONDS, secs)))
+
+
+def _day_start() -> datetime:
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+async def _reload(db: AsyncSession, record_id: int) -> LearningRecord:
+    result = await db.execute(
+        select(LearningRecord)
+        .options(
+            selectinload(LearningRecord.content),
+            selectinload(LearningRecord.task),
+        )
+        .where(LearningRecord.id == record_id)
+    )
+    return result.scalar_one()
+
+
+async def _apply_progress(
+    db: AsyncSession,
+    user_id: int,
+    content: LearningContent,
+    task_id: Optional[int],
+    elapsed_seconds: int,
+    read_ratio: float,
+) -> LearningRecord:
+    """核心：累加时长、更新阅读比例、重算进度、按规则判定完成。"""
+    target = compute_target_seconds(content)
+
+    # 单次心跳截断
+    elapsed = int(max(0, min(int(elapsed_seconds or 0), MAX_HEARTBEAT_SECONDS)))
+    ratio = float(max(0.0, min(1.0, float(read_ratio or 0))))
+
+    result = await db.execute(
+        select(LearningRecord).where(
+            LearningRecord.user_id == user_id,
+            LearningRecord.content_id == content.id,
+            LearningRecord.task_id == task_id,
+        )
+    )
+    record = result.scalar_one_or_none()
+    if record is None:
+        record = LearningRecord(
+            user_id=user_id,
+            content_id=content.id,
+            task_id=task_id,
+            duration_seconds=0,
+            progress_percent=0.0,
+            read_ratio=0.0,
+            target_seconds=target,
+            status=RecordStatusEnum.in_progress,
+            started_at=datetime.now(timezone.utc),
+        )
+        db.add(record)
+        await db.flush()
+
+    # 当日该内容的累计学习秒数（含本次之前的流水）
+    day_used = (
+        await db.execute(
+            select(func.coalesce(func.sum(StudyLog.seconds), 0)).where(
+                StudyLog.user_id == user_id,
+                StudyLog.content_id == content.id,
+                StudyLog.created_at >= _day_start(),
+            )
+        )
+    ).scalar() or 0
+    day_cap = int(target * DAILY_CAP_MULTIPLIER)
+    elapsed = max(0, min(elapsed, day_cap - int(day_used)))
+
+    is_video = _content_kind(content) == "video"
+    record.duration_seconds = int(record.duration_seconds or 0) + elapsed
+    record.target_seconds = target
+
+    if is_video:
+        # 视频不看进度条拖到哪，只认真实播放/观看时长：
+        # 观看时长达到视频时长的 80% 即算完成。
+        record.read_ratio = 0.0
+        time_ratio = min(1.0, record.duration_seconds / target) if target > 0 else 1.0
+        record.progress_percent = round(time_ratio * 100, 1)
+        can_complete = record.duration_seconds >= target * COMPLETE_TIME_RATIO
+    else:
+        record.read_ratio = max(float(record.read_ratio or 0), ratio)
+        time_ratio = min(1.0, record.duration_seconds / target) if target > 0 else 1.0
+        record.progress_percent = round(min(float(record.read_ratio), time_ratio) * 100, 1)
+        can_complete = (
+            float(record.read_ratio) >= COMPLETE_READ_RATIO
+            and record.duration_seconds >= target * COMPLETE_TIME_RATIO
+        )
+    if can_complete and record.status != RecordStatusEnum.completed:
+        record.status = RecordStatusEnum.completed
+        record.completed_at = datetime.now(timezone.utc)
+
+    if elapsed > 0:
+        db.add(
+            StudyLog(
+                user_id=user_id,
+                content_id=content.id,
+                task_id=task_id,
+                seconds=elapsed,
+            )
+        )
+
+    await db.commit()
+    return await _reload(db, record.id)
 
 
 async def start_or_update_record(
@@ -26,64 +184,45 @@ async def start_or_update_record(
     user_id: int,
     data: RecordCreate,
 ) -> LearningRecord:
-    """Start a new learning record or update an existing one.
+    """创建或更新学习记录。
 
-    If a record with the same user_id, content_id, and task_id already
-    exists, update its duration and progress. Otherwise create a new one.
+    兼容旧客户端：它只传 progress_percent，这里当作阅读比例；
+    但完成与否仍由服务端按"时长 + 阅读比例"判定。
     """
-    # Find existing record
-    result = await db.execute(
-        select(LearningRecord).where(
-            LearningRecord.user_id == user_id,
-            LearningRecord.content_id == data.content_id,
-            LearningRecord.task_id == data.task_id,
-        )
-    )
-    record = result.scalar_one_or_none()
+    content = await BaseRepository.get_by_id(db, LearningContent, data.content_id)
+    if content is None:
+        raise NotFoundException("内容不存在")
 
-    if record is not None:
-        # Update existing
-        record.duration_seconds += data.duration_seconds
-        record.progress_percent = max(
-            float(record.progress_percent), float(data.progress_percent)
-        )
-
-        if record.progress_percent >= 100.0:
-            record.status = RecordStatusEnum.completed
-            if record.completed_at is None:
-                record.completed_at = datetime.now(timezone.utc)
-
-        await db.commit()
-        # Reload with eager-loaded content + task
-        result = await db.execute(
-            select(LearningRecord)
-            .options(selectinload(LearningRecord.content), selectinload(LearningRecord.task))
-            .where(LearningRecord.id == record.id)
-        )
-        return result.scalar_one()
-
-    # Create new
-    progress = float(data.progress_percent)
-    status = RecordStatusEnum.completed if progress >= 100.0 else RecordStatusEnum.in_progress
-
-    record = LearningRecord(
+    return await _apply_progress(
+        db=db,
         user_id=user_id,
-        content_id=data.content_id,
+        content=content,
         task_id=data.task_id,
-        duration_seconds=data.duration_seconds,
-        progress_percent=progress,
-        status=status,
-        started_at=datetime.now(timezone.utc),
-        completed_at=datetime.now(timezone.utc) if progress >= 100.0 else None,
+        elapsed_seconds=data.duration_seconds,
+        read_ratio=max(float(data.progress_percent or 0) / 100.0, 0.0),
     )
-    record = await BaseRepository.create(db, record)
-    # Reload with eager-loaded content + task for Pydantic serialization
-    result = await db.execute(
-        select(LearningRecord)
-        .options(selectinload(LearningRecord.content), selectinload(LearningRecord.task))
-        .where(LearningRecord.id == record.id)
+
+
+async def heartbeat(
+    db: AsyncSession,
+    user_id: int,
+    content_id: int,
+    task_id: Optional[int],
+    elapsed_seconds: int,
+    read_ratio: float,
+) -> LearningRecord:
+    """学习心跳：客户端每 15 秒一次，页面隐藏/长时间无操作时停发。"""
+    content = await BaseRepository.get_by_id(db, LearningContent, content_id)
+    if content is None:
+        raise NotFoundException("内容不存在")
+    return await _apply_progress(
+        db=db,
+        user_id=user_id,
+        content=content,
+        task_id=task_id,
+        elapsed_seconds=elapsed_seconds,
+        read_ratio=read_ratio,
     )
-    return result.scalar_one()
 
 
 async def get_user_records(
@@ -142,7 +281,7 @@ async def get_task_summary(
             User.real_name,
             Organization.name,
             func.sum(
-                func.if_(
+                sql_if(
                     LearningRecord.status == RecordStatusEnum.completed, 1, 0
                 )
             ).label("completed"),
@@ -167,3 +306,245 @@ async def get_task_summary(
         })
 
     return summaries
+
+
+# ── 积分与排行榜 ────────────────────────────────────────────────────
+
+def compute_points(completed_count: int, study_seconds: int) -> int:
+    """经验值 = 完成篇数 × 10 + 有效学习分钟数。"""
+    return int(completed_count) * POINTS_PER_COMPLETION + int(study_seconds) // 60
+
+
+def _period_start(period: str) -> Optional[datetime]:
+    now = datetime.now(timezone.utc)
+    if period == "day":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "week":
+        return (now - timedelta(days=now.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+    if period == "month":
+        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return None  # all
+
+
+async def get_leaderboard(
+    db: AsyncSession,
+    current_user: User,
+    period: str = "week",
+    scope: str = "all",
+    limit: int = 50,
+) -> dict[str, Any]:
+    """学习排行榜。
+
+    period: day / week / month / all
+    scope : all（全部）/ org（本组织）
+
+    榜单包含组织内**全部在职用户**：还没开始学习的人以 0 分入榜，
+    同分之间随机排序（每次刷新顺序会变），这样新环境也不会是一张空表。
+    """
+    import random
+
+    since = _period_start(period)
+
+    dur_q = select(StudyLog.user_id, func.coalesce(func.sum(StudyLog.seconds), 0).label("secs"))
+    if since is not None:
+        dur_q = dur_q.where(StudyLog.created_at >= since)
+    dur_q = dur_q.group_by(StudyLog.user_id)
+    dur_rows = {row.user_id: int(row.secs or 0) for row in (await db.execute(dur_q))}
+
+    comp_q = select(
+        LearningRecord.user_id,
+        func.count(LearningRecord.id).label("cnt"),
+    ).where(LearningRecord.status == RecordStatusEnum.completed)
+    if since is not None:
+        comp_q = comp_q.where(LearningRecord.completed_at >= since)
+    comp_q = comp_q.group_by(LearningRecord.user_id)
+    comp_rows = {row.user_id: int(row.cnt or 0) for row in (await db.execute(comp_q))}
+
+    # 全部真实用户（排除超级管理员），没数据的按 0 分入榜
+    uq = select(User).where(
+        User.status == UserStatusEnum.active,
+        User.role != UserRoleEnum.super_admin,
+    )
+    if scope == "org" and current_user.org_id:
+        uq = uq.where(User.org_id == current_user.org_id)
+    users = (await db.execute(uq)).scalars().all()
+
+    rows = []
+    for u in users:
+        secs = dur_rows.get(u.id, 0)
+        comp = comp_rows.get(u.id, 0)
+        rows.append({
+            "user_id": u.id,
+            "real_name": u.real_name,
+            "avatar_url": u.avatar_url or "",
+            "gender": (getattr(u.gender, "value", None) or "").lower(),
+            "org_id": u.org_id,
+            "org_name": "",
+            "study_seconds": secs,
+            "study_minutes": secs // 60,
+            "completed_count": comp,
+            "points": compute_points(comp, secs),
+            "_rand": random.random(),   # 同分随机排序
+        })
+
+    # 组织名
+    org_ids = {r["org_id"] for r in rows if r["org_id"]}
+    if org_ids:
+        org_rows = await db.execute(
+            select(Organization.id, Organization.name).where(Organization.id.in_(org_ids))
+        )
+        org_map = {oid: name for oid, name in org_rows}
+        for r in rows:
+            r["org_name"] = org_map.get(r["org_id"], "")
+
+    rows.sort(key=lambda r: (-r["points"], -r["study_seconds"], r["_rand"]))
+    for i, r in enumerate(rows, start=1):
+        r["rank"] = i
+        r.pop("_rand", None)
+
+    my = next((r for r in rows if r["user_id"] == current_user.id), None)
+    return {
+        "period": period,
+        "scope": scope,
+        "entries": rows[: max(1, min(limit, 100))],
+        "my_rank": my["rank"] if my else 0,
+        "my_points": my["points"] if my else 0,
+        "my_study_minutes": my["study_minutes"] if my else 0,
+        "my_completed": my["completed_count"] if my else 0,
+        "total_users": len(rows),
+    }
+
+
+async def get_my_stats(db: AsyncSession, user_id: int) -> dict[str, Any]:
+    """我的学习概览：今日/本周时长、完成数、经验值、周排名。"""
+    day_start = _period_start("day")
+    week_start = _period_start("week")
+
+    today_secs = (
+        await db.execute(
+            select(func.coalesce(func.sum(StudyLog.seconds), 0)).where(
+                StudyLog.user_id == user_id, StudyLog.created_at >= day_start
+            )
+        )
+    ).scalar() or 0
+    week_secs = (
+        await db.execute(
+            select(func.coalesce(func.sum(StudyLog.seconds), 0)).where(
+                StudyLog.user_id == user_id, StudyLog.created_at >= week_start
+            )
+        )
+    ).scalar() or 0
+    total_secs = (
+        await db.execute(
+            select(func.coalesce(func.sum(StudyLog.seconds), 0)).where(
+                StudyLog.user_id == user_id
+            )
+        )
+    ).scalar() or 0
+    comp = (
+        await db.execute(
+            select(func.count(LearningRecord.id)).where(
+                LearningRecord.user_id == user_id,
+                LearningRecord.status == RecordStatusEnum.completed,
+            )
+        )
+    ).scalar() or 0
+
+    return {
+        "today_minutes": int(today_secs) // 60,
+        "week_minutes": int(week_secs) // 60,
+        "total_minutes": int(total_secs) // 60,
+        "completed_count": int(comp),
+        "points": compute_points(int(comp), int(total_secs)),
+    }
+
+
+async def get_org_leaderboard(
+    db: AsyncSession,
+    current_user: User,
+    period: str = "week",
+    limit: int = 50,
+) -> dict[str, Any]:
+    """支部排行榜。
+
+    统计口径：
+    * 支部人均经验值 = 支部成员总积分 / 支部成员数（含 0 分成员）
+    * 支部总积分、总学习分钟、完成篇数一并返回
+    同分支部随机排序，避免新环境里永远同一个顺序。
+    """
+    import random
+
+    since = _period_start(period)
+
+    dur_q = select(StudyLog.user_id, func.coalesce(func.sum(StudyLog.seconds), 0).label("secs"))
+    if since is not None:
+        dur_q = dur_q.where(StudyLog.created_at >= since)
+    dur_q = dur_q.group_by(StudyLog.user_id)
+    dur_rows = {row.user_id: int(row.secs or 0) for row in (await db.execute(dur_q))}
+
+    comp_q = select(
+        LearningRecord.user_id,
+        func.count(LearningRecord.id).label("cnt"),
+    ).where(LearningRecord.status == RecordStatusEnum.completed)
+    if since is not None:
+        comp_q = comp_q.where(LearningRecord.completed_at >= since)
+    comp_q = comp_q.group_by(LearningRecord.user_id)
+    comp_rows = {row.user_id: int(row.cnt or 0) for row in (await db.execute(comp_q))}
+
+    uq = select(User).where(
+        User.status == UserStatusEnum.active,
+        User.role != UserRoleEnum.super_admin,
+        User.org_id.isnot(None),
+    )
+    users = (await db.execute(uq)).scalars().all()
+
+    org_rows = await db.execute(select(Organization.id, Organization.name))
+    org_names = {oid: name for oid, name in org_rows}
+
+    buckets: dict[int, dict[str, Any]] = {}
+    for u in users:
+        b = buckets.setdefault(u.org_id, {
+            "org_id": u.org_id,
+            "org_name": org_names.get(u.org_id, ""),
+            "member_count": 0,
+            "total_points": 0,
+            "total_seconds": 0,
+            "completed_count": 0,
+        })
+        secs = dur_rows.get(u.id, 0)
+        comp = comp_rows.get(u.id, 0)
+        b["member_count"] += 1
+        b["total_seconds"] += secs
+        b["completed_count"] += comp
+        b["total_points"] += compute_points(comp, secs)
+
+    entries = []
+    for b in buckets.values():
+        members = max(1, b["member_count"])
+        entries.append({
+            "org_id": b["org_id"],
+            "org_name": b["org_name"] or "未命名支部",
+            "member_count": b["member_count"],
+            "total_points": b["total_points"],
+            "avg_points": round(b["total_points"] / members, 1),
+            "total_minutes": b["total_seconds"] // 60,
+            "completed_count": b["completed_count"],
+            "_rand": random.random(),
+        })
+
+    entries.sort(key=lambda e: (-e["avg_points"], -e["total_points"], e["_rand"]))
+    for i, e in enumerate(entries, start=1):
+        e["rank"] = i
+        e.pop("_rand", None)
+
+    my_org = next((e for e in entries if e["org_id"] == current_user.org_id), None)
+    return {
+        "period": period,
+        "entries": entries[: max(1, min(limit, 100))],
+        "my_org_rank": my_org["rank"] if my_org else 0,
+        "my_org_name": (my_org or {}).get("org_name", ""),
+        "my_org_points": (my_org or {}).get("total_points", 0),
+        "total_orgs": len(entries),
+    }

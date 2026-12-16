@@ -1,0 +1,152 @@
+<view class="page">
+  <nav-bar title="学习排行榜" />
+
+  <!-- 个人榜 / 支部榜 -->
+  <view class="seg">
+    <view class="seg-item {{board === 'user' ? 'on' : ''}}" data-board="user" bindtap="onSwitchBoard">个人榜</view>
+    <view class="seg-item {{board === 'org' ? 'on' : ''}}" data-board="org" bindtap="onSwitchBoard">支部榜</view>
+  </view>
+
+  <!-- 我的战绩 -->
+  <view class="my-card">
+    <view class="my-left" wx:if="{{board === 'user'}}">
+      <text class="my-label">我的经验值</text>
+      <text class="my-value">{{myPoints}}</text>
+      <text class="my-sub">本周排名 {{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
+    </view>
+    <view class="my-left" wx:else>
+      <text class="my-label">{{myOrgName || '我的支部'}}</text>
+      <text class="my-value">{{myOrgPoints}}</text>
+      <text class="my-sub">支部排名 {{myOrgRank > 0 ? '第 ' + myOrgRank + ' 名' : '暂未上榜'}}</text>
+    </view>
+    <view class="my-right" wx:if="{{board === 'org'}}">
+      <view class="mini">
+        <text class="mini-v">{{orgEntries.length}}</text>
+        <text class="mini-l">参赛支部</text>
+      </view>
+      <view class="mini">
+        <text class="mini-v">{{period === 'week' ? '周' : (period === 'month' ? '月' : '总')}}</text>
+        <text class="mini-l">统计周期</text>
+      </view>
+    </view>
+    <view class="my-right" wx:else>
+      <view class="mini">
+        <text class="mini-v">{{stats.week_minutes}}</text>
+        <text class="mini-l">本周分钟</text>
+      </view>
+      <view class="mini">
+        <text class="mini-v">{{stats.completed_count}}</text>
+        <text class="mini-l">完成篇数</text>
+      </view>
+      <view class="mini">
+        <text class="mini-v">{{stats.today_minutes}}</text>
+        <text class="mini-l">今日分钟</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 周期切换 -->
+  <view class="tabs">
+    <view
+      class="tab {{period === item.k ? 'active' : ''}}"
+      wx:for="{{periods}}"
+      wx:key="k"
+      data-period="{{item.k}}"
+      bindtap="onSwitchPeriod"
+    >{{item.n}}</view>
+  </view>
+
+  <!-- 范围切换 -->
+  <view class="scope-row" wx:if="{{board === 'user'}}">
+    <view
+      class="scope {{scope === item.k ? 'on' : ''}}"
+      wx:for="{{scopes}}"
+      wx:key="k"
+      data-scope="{{item.k}}"
+      bindtap="onSwitchScope"
+    >{{item.n}}</view>
+    <text class="total-users" wx:if="{{totalUsers > 0}}">共 {{totalUsers}} 人</text>
+  </view>
+
+  <!-- 榜单 -->
+  <view class="list" wx:if="{{board === 'user'}}">
+    <view class="row {{item.rank <= 3 ? 'top' + item.rank : ''}}" wx:for="{{entries}}" wx:key="user_id">
+      <view class="rank {{item.medal ? 'medal-emoji' : ''}}">
+        <text wx:if="{{item.medal}}">{{item.medal}}</text>
+        <text wx:else>{{item.rank}}</text>
+      </view>
+      <view class="avatar-wrap">
+        <image class="avatar" src="{{item.avatarSrc}}" mode="aspectFill" />
+      </view>
+      <view class="who">
+        <text class="name">{{item.real_name}}</text>
+        <text class="org" wx:if="{{item.org_name}}">{{item.org_name}}</text>
+      </view>
+      <view class="score">
+        <text class="pts">{{item.points}}<text class="pts-unit">分</text></text>
+        <text class="pts-l">{{item.study_minutes}} 分钟 · {{item.completed_count}} 篇</text>
+      </view>
+    </view>
+
+    <view class="empty" wx:if="{{loading}}">
+      <text>加载中…</text>
+    </view>
+    <view class="empty" wx:elif="{{errMsg}}">
+      <text>加载失败</text>
+      <text class="empty-sub">{{errMsg}}</text>
+      <view class="retry-btn" bindtap="loadAll">点此重试</view>
+    </view>
+    <view class="empty" wx:elif="{{entries.length === 0}}">
+      <text>榜单暂无数据</text>
+      <text class="empty-sub">完成一篇学习内容就能上榜</text>
+    </view>
+  </view>
+
+  <!-- 支部榜 -->
+  <view class="list" wx:else>
+    <view class="row {{item.rank <= 3 ? 'top' + item.rank : ''}}" wx:for="{{orgEntries}}" wx:key="org_id">
+      <view class="rank {{item.medal ? 'medal-emoji' : ''}}">
+        <text wx:if="{{item.medal}}">{{item.medal}}</text>
+        <text wx:else>{{item.rank}}</text>
+      </view>
+      <view class="avatar-wrap">
+        <view class="org-badge">{{item.org_name[0]}}</view>
+      </view>
+      <view class="who">
+        <text class="name">{{item.org_name}}</text>
+        <text class="org">{{item.member_count}} 名党员 · 共 {{item.total_minutes}} 分钟</text>
+      </view>
+      <view class="score">
+        <text class="pts">{{item.avg_points}}<text class="pts-unit">分/人</text></text>
+        <text class="pts-l">总 {{item.total_points}} 分</text>
+      </view>
+    </view>
+
+    <view class="empty" wx:if="{{orgLoading}}">
+      <text>加载中…</text>
+    </view>
+    <view class="empty" wx:elif="{{orgEntries.length === 0}}">
+      <text>暂无支部数据</text>
+    </view>
+  </view>
+
+  <!-- 我不在前 50 名时补一条 -->
+  <view class="mine-bar" wx:if="{{board === 'user' && myRank > entries.length && entries.length > 0}}">
+    <text>我的排名：第 {{myRank}} 名</text>
+    <text class="pts">{{myPoints}} 经验值</text>
+  </view>
+
+  <!-- 规则 -->
+  <view class="rules">
+    <view class="rules-head" bindtap="onToggleRules">
+      <text>积分规则</text>
+      <text class="rules-toggle">{{showRules ? '收起' : '展开'}}</text>
+    </view>
+    <view class="rules-body" wx:if="{{showRules}}">
+      <text class="rule">· 完成 1 篇内容：+10 经验值</text>
+      <text class="rule">· 有效学习每 1 分钟：+1 经验值</text>
+      <text class="rule">· 只统计真实阅读时长——切到后台、长时间不翻页都会停止计时</text>
+      <text class="rule">· 同一篇内容每天最多累计目标时长的 1.5 倍，防止挂机</text>
+    </view>
+  </view>
+</view>

@@ -5,6 +5,8 @@ const api = {
   login: (data) => post('/auth/login', data),
   register: (data) => post('/auth/register', data),
   wechatLogin: (data) => post('/auth/wechat/login', data),
+  // 首次微信登录（后端返回 need_bind）后认领已有账号：工号/用户名 + 密码
+  bindWechat: (data) => post('/auth/wechat/bind', data),
   getProfile: () => get('/auth/me'),
   updateProfile: (data) => put('/auth/me', data),
   changePassword: (data) => put('/auth/me/password', data),
@@ -38,6 +40,10 @@ const api = {
 
   // Records (heartbeat)
   updateRecord: (data) => post('/records/', data),
+  heartbeat: (data) => post('/records/heartbeat', data),
+  getLeaderboard: (params) => get('/records/leaderboard', params),
+  getOrgLeaderboard: (params) => get('/records/leaderboard/orgs', params),
+  getMyStudyStats: () => get('/records/stats/my'),
   getMyRecords: (params) => get('/records/my', params),
 
   // 间隔复习（艾宾浩斯）

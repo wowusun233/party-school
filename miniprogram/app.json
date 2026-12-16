@@ -15,7 +15,8 @@
         "search/index",
         "task-detail/index",
         "records/index",
-        "review/index"
+        "review/index",
+        "leaderboard/index"
       ]
     },
     {
@@ -48,7 +49,7 @@
   "tabBar": {
     "custom": true,
     "color": "#666666",
-    "selectedColor": "#C41E2B",
+    "selectedColor": "#1677FF",
     "backgroundColor": "#ffffff",
     "borderStyle": "black",
     "list": [

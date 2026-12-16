@@ -10,6 +10,14 @@ class RecordCreate(BaseModel):
     progress_percent: float = 0.0
 
 
+class HeartbeatRequest(BaseModel):
+    """学习心跳：客户端每 15 秒上报一次真实阅读情况。"""
+    content_id: int
+    task_id: int | None = None
+    elapsed_seconds: int = 0     # 距上次心跳的真实秒数
+    read_ratio: float = 0.0      # 已滚动比例 0~1
+
+
 class RecordResponse(BaseModel):
     model_config = {"from_attributes": True}
     id: int
@@ -21,6 +29,8 @@ class RecordResponse(BaseModel):
     task_title: str = ""
     duration_seconds: int
     progress_percent: float
+    read_ratio: float = 0.0
+    target_seconds: int = 0
     status: str
     started_at: datetime
     completed_at: datetime | None = None
@@ -41,3 +51,54 @@ class MyTaskResponse(BaseModel):
     completed_count: int
     total_count: int
     progress_percent: float
+
+
+class LeaderboardEntry(BaseModel):
+    user_id: int
+    real_name: str
+    avatar_url: str = ""
+    gender: str = ""
+    org_name: str = ""
+    study_minutes: int = 0
+    completed_count: int = 0
+    points: int = 0
+    rank: int = 0
+
+
+class LeaderboardResponse(BaseModel):
+    period: str
+    scope: str
+    entries: list[LeaderboardEntry] = []
+    my_rank: int = 0
+    my_points: int = 0
+    my_study_minutes: int = 0
+    my_completed: int = 0
+    total_users: int = 0
+
+
+class MyStudyStats(BaseModel):
+    today_minutes: int = 0
+    week_minutes: int = 0
+    total_minutes: int = 0
+    completed_count: int = 0
+    points: int = 0
+
+
+class OrgLeaderboardEntry(BaseModel):
+    org_id: int
+    org_name: str
+    member_count: int = 0
+    total_points: int = 0
+    avg_points: float = 0.0
+    total_minutes: int = 0
+    completed_count: int = 0
+    rank: int = 0
+
+
+class OrgLeaderboardResponse(BaseModel):
+    period: str
+    entries: list[OrgLeaderboardEntry] = []
+    my_org_rank: int = 0
+    my_org_name: str = ""
+    my_org_points: int = 0
+    total_orgs: int = 0

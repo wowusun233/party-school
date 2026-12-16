@@ -17,14 +17,30 @@
     <text class="app-desc">AI驱动的智慧学习平台</text>
   </view>
 
-  <!-- Tab: Login / Register -->
-  <view class="mode-tabs">
+  <!-- Tab: Login / Register（绑定账号时隐藏，避免误切换丢掉 bind_token） -->
+  <view class="mode-tabs" wx:if="{{!bindMode}}">
     <view class="mode-tab {{mode === 'login' ? 'active' : ''}}" bindtap="onSwitchMode" data-mode="login">登录</view>
     <view class="mode-tab {{mode === 'register' ? 'active' : ''}}" bindtap="onSwitchMode" data-mode="register">注册</view>
   </view>
 
+  <!-- ============ 首次微信登录：认领已有账号 ============ -->
+  <view class="form-card bind-card" wx:if="{{bindMode}}">
+    <text class="bind-title">绑定党员账号</text>
+    <text class="bind-tip">首次使用微信登录，需要先绑定管理员为你创建的账号。绑定成功后，下次点「微信一键登录」即可直接进入。</text>
+    <view class="form-group">
+      <text class="form-label">工号 / 用户名</text>
+      <input class="form-input" placeholder="请输入工号或用户名" value="{{bindUsername}}" bindinput="onBindUsernameInput" />
+    </view>
+    <view class="form-group">
+      <text class="form-label">密码</text>
+      <input class="form-input" type="password" placeholder="请输入密码" value="{{bindPassword}}" bindinput="onBindPasswordInput" />
+    </view>
+    <button class="submit-btn" bindtap="onSubmitBind" loading="{{bindLoading}}" disabled="{{bindLoading}}">绑定并登录</button>
+    <button class="cancel-bind-btn" bindtap="onCancelBind">返回登录</button>
+  </view>
+
   <!-- ============ Login Form ============ -->
-  <view class="form-card" wx:if="{{mode === 'login'}}">
+  <view class="form-card" wx:if="{{mode === 'login' && !bindMode}}">
     <view class="form-group">
       <text class="form-label">用户名</text>
       <input class="form-input" placeholder="请输入用户名" value="{{username}}" bindinput="onUsernameInput" />
@@ -37,7 +53,7 @@
   </view>
 
   <!-- ============ Register Form ============ -->
-  <view class="form-card" wx:else>
+  <view class="form-card" wx:elif="{{mode === 'register' && !bindMode}}">
     <view class="form-group">
       <text class="form-label">用户名 <text class="required">*</text></text>
       <input class="form-input" placeholder="设置登录用户名" value="{{regUsername}}" bindinput="onRegUsernameInput" />
@@ -76,7 +92,7 @@
 
   <!-- 微信登录入口：只有后端配好 AppID/AppSecret 才显示（wechatEnabled 来自 /auth/wechat/status）。
        配置没就绪时整块隐藏，避免用户点了只看到 40013 报错；配好后自动出现，无需改代码。 -->
-  <block wx:if="{{mode === 'login' && wechatEnabled}}">
+  <block wx:if="{{mode === 'login' && wechatEnabled && !bindMode}}">
     <view class="divider-wrap">
       <view class="divider-line"></view>
       <text class="divider-text">或</text>

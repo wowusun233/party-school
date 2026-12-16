@@ -24,11 +24,11 @@ Component({
     // 导航栏默认纸底墨字（不再是满血红），底部一条细线与内容分隔
     background: {
       type: String,
-      value: '#F6F1DE'
+      value: '#3D84E0'
     },
     color: {
       type: String,
-      value: '#24211C'
+      value: '#FFFFFF'
     }
   },
 

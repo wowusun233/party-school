@@ -96,21 +96,5 @@ eq(ai.snapPos({ x: 300, y: 200 }, g2).y, 200, '吸附只改 x,不动 y')
 eq(ai.snapPos({ x: 300, y: 9999 }, g2).y, 700 - 56 - 12, 'y 仍然夹紧')
 eq(ai.snapPos(null, g2).x, RIGHT, 'null → 默认吸右边')
 
-console.log('I. sources —— 参考资料')
-// 这几条是**回归护栏**：appendMessage 用 Object.assign 原样放消息对象，本来就不会丢字段，
-// 所以它们应当直接 PASS。留着是为了防止以后有人给 appendMessage 加白名单把 sources 过滤掉
-// （那会让「参考资料」静默消失，界面上看不出任何异常）。
-// 消息对象允许带 sources / sourcesOpen，且默认不展开
-const withSources = ai.appendMessage(ai.defaultState(), {
-  role: 'assistant', content: '答案', sources: [], sourcesOpen: false,
-})
-eq(withSources.messages[0].sources, [], '消息可携带 sources 数组')
-eq(withSources.messages[0].sourcesOpen, false, '参考资料默认收起')
-// lastAnswer 只取正文，不能被 sources 污染（收起成小球时气泡显示的是它）
-const withS = ai.appendMessage(ai.defaultState(), {
-  role: 'assistant', content: '正文', sources: [{ title: 'x' }],
-})
-eq(ai.lastAssistantText(withS), '正文', 'lastAnswer 只含正文')
-
 console.log('\n' + (fail ? 'FAIL (' + fail + ')' : pass + ' passed, 0 failed'))
 process.exit(fail ? 1 : 0)

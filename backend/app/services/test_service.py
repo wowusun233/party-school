@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
+from app.core.sql_compat import sql_if
 from app.models.exam_paper import ExamPaper, PaperGroup
 from app.models.organization import Organization
 from app.models.test import (
@@ -69,7 +70,7 @@ async def get_tests(
 
     # Sort: practice test (自主练习) first, then by created_at desc
     query = query.order_by(
-        func.if_(Test.test_type == TestTypeEnum.practice, 0, 1),
+        sql_if(Test.test_type == TestTypeEnum.practice, 0, 1),
         Test.created_at.desc()
     )
 

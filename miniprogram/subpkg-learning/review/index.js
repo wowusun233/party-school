@@ -230,6 +230,10 @@ Page({
 
   // done(可选)：语音复习要等判分回来才念「答对/答错」，其余调用方(按钮)不传，行为不变。
   onSubmitQuiz(done) {
+    // ⚠️ WXML 的 bindtap 会把点击事件对象塞进第一个参数。只有语音队列传真正的回调；
+    //    不识别事件对象的话，成功分支里的 done(r) 会抛 TypeError，反过来走 catch 弹「提交失败」，
+    //    于是出现「明明判分结果都出来了，却提示提交失败」的假失败（真机实测）。
+    if (typeof done !== 'function') done = null
     const q = this.data.quiz
     if (!q || q.submitted || q.submitting || q.selected.length === 0) {
       if (done) done(null)
@@ -257,6 +261,7 @@ Page({
           'quiz.mastered': !!r.mastered
         })
         if (done) done(r)
+        else wx.showToast({ title: '提交成功', icon: 'none' })
       })
       .catch(() => {
         this.setData({ 'quiz.submitting': false })

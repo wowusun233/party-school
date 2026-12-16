@@ -1,4 +1,4 @@
-.container { padding: 24rpx; padding-bottom: 60rpx; background: #F6F1DE; min-height: 100vh; }
+.container { padding: 24rpx; padding-bottom: 60rpx; background: #F1F6FD; min-height: 100vh; }
 
 .loading-wrap { text-align: center; padding: 200rpx 0; color: #9A948A; font-size: 30rpx; }
 
@@ -49,7 +49,7 @@
 .radar-card { padding-bottom: 10rpx; }
 .radar-wrap { display: flex; justify-content: center; padding: 10rpx 0; }
 .radar-canvas { width: 500rpx; height: 500rpx; }
-.eval-basis { margin-top: 10rpx; padding: 16rpx 20rpx; background: #F6F1DE; border-radius: 12rpx; }
+.eval-basis { margin-top: 10rpx; padding: 16rpx 20rpx; background: #F1F6FD; border-radius: 12rpx; }
 .basis-title { font-size: 26rpx; font-weight: 600; color: #9A6111; display: block; margin-bottom: 6rpx; }
 .basis-text { font-size: 24rpx; color: #7A550F; line-height: 1.6; }
 
@@ -72,7 +72,7 @@
 
 /* Comments */
 .comment-box {
-  background: linear-gradient(135deg, #F6F1DE, #FBF7EA);
+  background: linear-gradient(135deg, #1677FF, #F4F9FE);
   border-left: 6rpx solid #D94234;
   border-radius: 0 12rpx 12rpx 0;
   padding: 24rpx;

@@ -75,9 +75,14 @@ _ADD_COLUMNS = {
         ("shuffle_questions", "BOOLEAN", "0"),
         ("shuffle_options", "BOOLEAN", "0"),
     ],
+    "learning_records": [
+        ("read_ratio", "NUMERIC(5,4)", "0"),
+        ("target_seconds", "INTEGER", "0"),
+    ],
     "test_results": [("paper_id", "INTEGER", None)],
     "test_answers": [("option_order", "VARCHAR(100)", None)],
     "questions": [("ai_analysis", "TEXT", None)],
+    "users": [("zheliban_user_id", "VARCHAR(64)", None)],
     # 六维能力：存 **AI 的原始打分**（源数据，加权计算的输入）。
     #  老行是 NULL —— 读取一律走 ai_service.resolve_dimensions()，
     #    它会退回推导，保证新旧数据在"小程序"和"管理后台"两端表现一致。

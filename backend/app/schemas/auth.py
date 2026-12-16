@@ -35,6 +35,12 @@ class WechatLoginRequest(BaseModel):
     phone_code: str | None = None
 
 
+class ZhelibanLoginRequest(BaseModel):
+    """浙里办 H5 容器内由 ZWJSBridge.ssoTicket 拿到的一次性票据。"""
+
+    ticket_id: str
+
+
 class UserProfileResponse(BaseModel):
     model_config = {"from_attributes": True}
     id: int

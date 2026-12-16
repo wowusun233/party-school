@@ -21,6 +21,13 @@ Page({
     phoneLoading: false,
     wechatEnabled: false,
 
+    // 首次微信登录：本地还没绑定账号，需要用工号/密码认领（后端返回 need_bind）
+    bindMode: false,
+    bindToken: '',
+    bindUsername: '',
+    bindPassword: '',
+    bindLoading: false,
+
     // Register fields
     regUsername: '',
     regRealName: '',
@@ -188,6 +195,18 @@ Page({
           const payload = { login_code: loginRes.code }
           if (phoneCode) payload.phone_code = phoneCode
           const res = await api.wechatLogin(payload)
+          // 后端没找到绑定的账号：不建号，改为让用户认领已有账号，
+          // 否则会凭空多出一个没有支部、没有角色的空账号，管理端统计不到。
+          if (res && res.need_bind) {
+            this.setData({
+              bindMode: true,
+              bindToken: res.bind_token || '',
+              bindUsername: '',
+              bindPassword: ''
+            })
+            wx.showToast({ title: '请先绑定党员账号', icon: 'none', duration: 2000 })
+            return
+          }
           this._saveLogin(res)
         } catch (e) {
           wx.showToast({
@@ -211,9 +230,43 @@ Page({
     if (res.refresh_token) wx.setStorageSync('refreshToken', res.refresh_token)
     getApp().globalData.isLoggedIn = true
     if (res.user) userStore.setUser(res.user)
+    this.setData({ bindMode: false, bindToken: '', bindPassword: '' })
     wx.showToast({ title: '登录成功', icon: 'success' })
     setTimeout(() => {
       wx.navigateBack({ fail: () => wx.switchTab({ url: '/pages/index/index' }) })
     }, 800)
+  },
+
+  // ---- 首次微信登录：绑定已有账号 ----
+  onBindUsernameInput(e) { this.setData({ bindUsername: e.detail.value }) },
+  onBindPasswordInput(e) { this.setData({ bindPassword: e.detail.value }) },
+
+  async onSubmitBind() {
+    const { bindToken, bindUsername, bindPassword } = this.data
+    if (!bindUsername.trim()) { wx.showToast({ title: '请输入工号或用户名', icon: 'none' }); return }
+    if (!bindPassword) { wx.showToast({ title: '请输入密码', icon: 'none' }); return }
+
+    this.setData({ bindLoading: true })
+    try {
+      const res = await api.bindWechat({
+        bind_token: bindToken,
+        username: bindUsername.trim(),
+        password: bindPassword
+      })
+      this._saveLogin(res)
+    } catch (e) {
+      wx.showToast({
+        title: (e && e.message) || '绑定失败，请检查工号和密码',
+        icon: 'none',
+        duration: 3000
+      })
+    } finally {
+      this.setData({ bindLoading: false })
+    }
+  },
+
+  // 放弃绑定：清掉凭证回到普通登录（凭证 10 分钟过期，下次微信登录会重新签发）
+  onCancelBind() {
+    this.setData({ bindMode: false, bindToken: '', bindUsername: '', bindPassword: '' })
   }
 })

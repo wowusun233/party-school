@@ -3,8 +3,8 @@
   display: flex;
   align-items: center;
   background: #FFFFFF;
-  border: 1rpx solid #E3DAC0;
-  border-left: 4rpx solid #D94234;
+  border: 1rpx solid #E7EFFA;
+  border-left: 4rpx solid #1677FF;
   border-radius: 8rpx;
   padding: 24rpx 26rpx;
   margin-bottom: 20rpx;
@@ -18,13 +18,13 @@
 
 .review-entry-title {
   font-size: 30rpx;
-  color: #24211C;
+  color: #1F2A37;
   letter-spacing: 2rpx;
 }
 
 .review-entry-sub {
   font-size: 24rpx;
-  color: #9A948A;
+  color: #9AA8B8;
   margin-top: 6rpx;
 }
 
@@ -34,7 +34,7 @@
   line-height: 40rpx;
   text-align: center;
   border-radius: 20rpx;
-  background: #D94234;
+  background: #1677FF;
   color: #FFFFFF;
   font-size: 24rpx;
   padding: 0 10rpx;
@@ -43,7 +43,7 @@
 
 .review-entry-arrow {
   font-size: 34rpx;
-  color: #CFC8B8;
+  color: #C6D3E4;
   margin-left: 12rpx;
 }
 
@@ -66,7 +66,7 @@
   position: relative;
   width: 28rpx;
   height: 28rpx;
-  border: 3rpx solid #9A948A;
+  border: 3rpx solid #9AA8B8;
   border-radius: 50%;
   margin-right: 16rpx;
   flex-shrink: 0;
@@ -80,14 +80,14 @@
   width: 14rpx;
   height: 3rpx;
   border-radius: 2rpx;
-  background: #9A948A;
+  background: #9AA8B8;
   transform: rotate(45deg);
 }
 
 .search-input {
   flex: 1;
   font-size: 30rpx;
-  color: #24211C;
+  color: #1F2A37;
 }
 
 /* Tab Bar */
@@ -104,13 +104,13 @@
   text-align: center;
   padding: 16rpx 0;
   font-size: 30rpx;
-  color: #6B665C;
+  color: #5F6F80;
   border-radius: 10rpx;
   transition: all 0.3s;
 }
 
 .tab-item.active {
-  background: #D94234;
+  background: #1677FF;
   color: #fff;
   font-weight: 500;
 }
@@ -123,10 +123,10 @@
   border-radius: 16rpx;
   box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.05);
   margin-bottom: 20rpx;
-  border-left: 6rpx solid #D94234;
+  border-left: 6rpx solid #1677FF;
 }
 .task-card.optional-card {
-  border-left-color: #3E6B8C;
+  border-left-color: #3D84E0;
 }
 
 .task-body {
@@ -147,7 +147,7 @@
 .task-title {
   font-size: 32rpx;
   font-weight: 600;
-  color: #24211C;
+  color: #1F2A37;
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -167,7 +167,7 @@
 /* Description */
 .task-desc {
   font-size: 26rpx;
-  color: #857F74;
+  color: #7B8A9C;
   margin-bottom: 10rpx;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -196,12 +196,12 @@
 
 .task-org {
   font-size: 26rpx;
-  color: #857F74;
+  color: #7B8A9C;
 }
 
 .task-dates {
   font-size: 24rpx;
-  color: #BDB6A7;
+  color: #B7C2D0;
 }
 
 /* Progress section */
@@ -214,7 +214,7 @@
 .progress-bar-wrap {
   width: 100%;
   height: 8rpx;
-  background: #EDE6CE;
+  background: #F1F6FC;
   border-radius: 0;
   overflow: hidden;
   margin-bottom: 8rpx;
@@ -222,7 +222,7 @@
 
 .progress-bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #E18D8A 0%, #D73829 100%);
+  background: linear-gradient(90deg, #4D9BFF 0%, #0E63D8 100%);
   border-radius: 0;
   transition: width 0.4s ease;
 }
@@ -239,13 +239,13 @@
 
 .progress-label {
   font-size: 24rpx;
-  color: #9A948A;
+  color: #9AA8B8;
 }
 
 .progress-pct {
   font-size: 26rpx;
   font-weight: 700;
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* Deadline */
@@ -253,7 +253,7 @@
   display: flex;
   align-items: center;
   padding-top: 10rpx;
-  border-top: 1rpx solid #EDE6CE;
+  border-top: 1rpx solid #F1F6FC;
 }
 
 .deadline-icon {
@@ -263,7 +263,7 @@
 
 .deadline-text {
   font-size: 24rpx;
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* Arrow */
@@ -276,7 +276,7 @@
 
 .task-arrow-icon {
   font-size: 44rpx;
-  color: #CFC8B8;
+  color: #C6D3E4;
   font-weight: 300;
 }
 
@@ -292,7 +292,7 @@
   border-radius: 12rpx;
   margin-right: 20rpx;
   flex-shrink: 0;
-  background: #EDE6CE;
+  background: #F1F6FC;
 }
 
 .content-info {
@@ -305,7 +305,7 @@
 .content-title {
   font-size: 32rpx;
   font-weight: 500;
-  color: #24211C;
+  color: #1F2A37;
   margin-bottom: 8rpx;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -315,7 +315,7 @@
 
 .content-desc {
   font-size: 26rpx;
-  color: #9A948A;
+  color: #9AA8B8;
   margin-bottom: 12rpx;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -334,7 +334,7 @@
 
 .content-extra {
   font-size: 24rpx;
-  color: #9A948A;
+  color: #9AA8B8;
   margin-right: 12rpx;
 }
 
@@ -351,23 +351,23 @@
 }
 
 .content-status.pending {
-  background: #F6E8C9;
-  color: #9A6111;
+  background: #EAF2FF;
+  color: #1677FF;
 }
 
 .content-status.in_progress {
-  background: #EAF0F4;
-  color: #3E6B8C;
+  background: #EAF2FF;
+  color: #3D84E0;
 }
 
 .content-status.completed {
-  background: #EBF1EB;
+  background: #E9F6EF;
   color: #3F7A4F;
 }
 
 .content-deadline {
   font-size: 24rpx;
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* ============ Empty State — uses global .empty-state from app.wxss ============ */
@@ -376,6 +376,84 @@
 .loading-more {
   text-align: center;
   padding: 30rpx;
-  color: #9A948A;
+  color: #9AA8B8;
   font-size: 28rpx;
 }
+
+
+/* 无封面占位：按类型给不同色块，比空白方块好看 */
+.content-thumb.thumb-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16rpx;
+}
+.ph-article { background: linear-gradient(135deg, #6C9BE8 0%, #4472C4 100%); }
+.ph-video { background: linear-gradient(135deg, #F2795F 0%, #1677FF 100%); }
+.ph-glyph {
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 44rpx;
+  font-weight: 600;
+}
+
+
+/* ══════════ 与首页统一：立体卡 + 蓝系 ══════════ */
+.review-entry {
+  background: #FFFFFF;
+  border: none;
+  border-left: none;
+  border-radius: 24rpx;
+  box-shadow: 0 10rpx 0 #DCE9F8, 0 16rpx 28rpx rgba(36, 90, 170, 0.14);
+  margin-bottom: 24rpx;
+}
+.review-entry-title { color: #1F2A37; font-weight: 600 !important; }
+.review-entry-sub { color: #8A97A8; }
+
+.search-input-wrap {
+  background: #FFFFFF;
+  border-radius: 999rpx;
+  box-shadow: 0 6rpx 0 #E3EEFA, 0 10rpx 20rpx rgba(36, 90, 170, 0.10);
+  border: none;
+}
+
+.tab-bar {
+  background: #FFFFFF;
+  border-radius: 999rpx;
+  padding: 8rpx;
+  box-shadow: 0 8rpx 0 #DCE9F8, 0 12rpx 22rpx rgba(36, 90, 170, 0.12);
+}
+.tab-item { border-radius: 999rpx; color: #5F6F80; font-weight: 500 !important; }
+.tab-item.active { background: #1677FF; color: #fff; font-weight: 600 !important; }
+
+/* 任务卡：去掉左侧色条，改立体底座 */
+.task-card {
+  border: none;
+  border-left: none !important;
+  border-radius: 26rpx;
+  padding: 30rpx 28rpx 32rpx;
+  margin-bottom: 30rpx;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FBFDFF 100%);
+  box-shadow: 0 12rpx 0 #DCE9F8, 0 20rpx 30rpx rgba(36, 90, 170, 0.16);
+}
+.task-card.optional-card { background: #FBFDFF; border-left: none !important; }
+.task-title { color: #1F2A37; font-weight: 600 !important; }
+.task-desc { color: #7B8A9C; }
+.task-org { color: #7B8A9C; }
+.task-dates { color: #9AA8B8; }
+.task-deadline-row { color: #1677FF; }
+
+.progress-bar-wrap {
+  height: 12rpx;
+  border-radius: 999rpx;
+  background: #EDF2F9;
+  box-shadow: inset 0 2rpx 5rpx rgba(36, 90, 170, 0.10);
+  overflow: hidden;
+}
+.progress-bar-fill {
+  height: 100%;
+  border-radius: 999rpx;
+  background: linear-gradient(90deg, #4D9BFF 0%, #1677FF 100%);
+}
+.progress-bar-fill.done { background: linear-gradient(90deg, #4CAF7D 0%, #2E8B57 100%); }
+.progress-label { color: #8A97A8; }
+.progress-pct { color: #1677FF; font-weight: 700 !important; }

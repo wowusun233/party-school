@@ -5,6 +5,11 @@ const PUBLIC_ENDPOINTS = [
   '/auth/login',
   '/auth/register',
   '/auth/wechat/login',
+  // 这两个必须在白名单里，否则「未登录」状态会被本地拦截、请求根本发不出去：
+  //   status —— 登录页据此决定是否显示「微信一键登录」按钮
+  //   bind   —— 首次微信登录后认领账号，此时用户本来就没有 token
+  '/auth/wechat/status',
+  '/auth/wechat/bind',
   '/auth/refresh',
   '/contents/public/',
   '/orgs/public-list',

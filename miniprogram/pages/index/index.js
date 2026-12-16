@@ -29,10 +29,180 @@ function formatTaskDate(dateStr) {
   return match ? match[1] : dateStr
 }
 
+// 未设置头像时按性别给卡通默认头像（男/女），避免灰底占位图
+function defaultAvatar(gender) {
+  return gender === 'female' ? '/images/avatars/girl.png' : '/images/avatars/boy.png'
+}
+
+// 把 /uploads/... 解析成完整网络地址
+function resolveMedia(path) {
+  if (!path) return ''
+  if (/^https?:\/\//i.test(path)) return path
+  if (/^\/uploads\//i.test(path)) {
+    const base = require('../../config/index').apiBase.replace(/\/api\/v1\/?$/, '')
+    return base + path
+  }
+  return path
+}
+
 Page({
+
+  // 内容分块切换（学习任务 / AI 推荐 / 公开课）
+  onFeedTab(e) {
+    const tab = e.currentTarget.dataset.tab
+    if (!tab || tab === this.data.feedTab) return
+    this.setData({ feedTab: tab })
+    if ((tab === 'article' || tab === 'video') && !this.data.pubLoaded) {
+      this.loadPublicContents()
+    }
+  },
+
+  // 公开内容：首屏加载
+  async loadPublicContents() {
+    this.setData({ pubLoading: true })
+    try {
+      const res = await api.getPublicContents({ page: 1, page_size: 20 })
+      const { list, hasMore } = this.normalizePublic(res)
+      this.setData({ pubAll: list, pubPage: 1, pubHasMore: hasMore, pubLoading: false, pubLoaded: true })
+      this.applyPub()
+    } catch (e) {
+      this.setData({ pubLoading: false, pubLoaded: true })
+    }
+  },
+
+  // 点击「点击更多」：原地追加下一页，不跳页面
+  async onLoadMore() {
+    if (this.data.pubMoreLoading || !this.data.pubHasMore) return
+    this.setData({ pubMoreLoading: true })
+    try {
+      const next = (this.data.pubPage || 1) + 1
+      const res = await api.getPublicContents({ page: next, page_size: 20 })
+      const { list, hasMore } = this.normalizePublic(res)
+      const merged = (this.data.pubAll || []).concat(list)
+      this.setData({ pubAll: merged, pubPage: next, pubHasMore: hasMore, pubMoreLoading: false })
+      this.applyPub()
+    } catch (e) {
+      this.setData({ pubMoreLoading: false })
+    }
+  },
+
+  // 统一整理接口返回：补全图片地址、时长文案，并判断是否还有下一页
+  normalizePublic(res) {
+    const raw = (res && (res.items || res.data || res)) || []
+    const totalPages = (res && (res.total_pages || res.pages)) || 1
+    const page = (res && res.page) || 1
+    const list = raw.map((it) => ({
+      ...it,
+      coverUrl: resolveMedia(it.cover_image_url || it.cover_url || it.thumbnail || ''),
+      _dur: it.video_duration > 0
+        ? (it.video_duration >= 60
+            ? Math.floor(it.video_duration / 60) + '分' + (it.video_duration % 60) + '秒'
+            : it.video_duration + '秒')
+        : ''
+    }))
+    return { list, hasMore: page < totalPages }
+  },
+
+  // 按「类型 + 二级分类」筛选并刷新列表
+  applyPub() {
+    const tab = this.data.feedTab
+    const cat = this.data.pubCat
+    let list = this.data.pubAll || []
+    // 只展示当前类型（文章 / 视频）
+    if (tab === 'article' || tab === 'video') {
+      list = list.filter((x) => (x.content_type || 'article') === tab)
+    }
+    // 二级分类跟着当前类型走
+    const cats = []
+    list.forEach((x) => {
+      const c = x.category_name
+      if (c && cats.indexOf(c) < 0) cats.push(c)
+    })
+    if (cat) list = list.filter((x) => x.category_name === cat)
+    // 首条大图：只在没有选二级分类时给第一条有封面的
+    const view = list.map((x) => ({ ...x, _big: false }))
+    if (!cat) {
+      const idx = view.findIndex((x) => x.coverUrl)
+      if (idx >= 0) view[idx]._big = true
+    }
+    this.setData({ pubCats: cats, pubList: view })
+  },
+
+  onPubCat(e) {
+    const c = e.currentTarget.dataset.c || ''
+    if (c === this.data.pubCat) return
+    this.setData({ pubCat: c })
+    this.applyPub()
+  },
+
+  onPubTap(e) {
+    const id = e.currentTarget.dataset.id
+    if (!id) return
+    wx.navigateTo({ url: '/subpkg-learning/content-detail/index?content_id=' + id })
+  },
+
+  onGoLearning() {
+    wx.switchTab({ url: '/pages/learning/learning' })
+  },
+
+  // 首页排行榜卡：拉本周前三 + 我的排名
+  async loadRanking() {
+    try {
+      const [lbRes, stRes] = await Promise.allSettled([
+        api.getLeaderboard({ period: 'week', scope: 'all', limit: 3 }),
+        api.getMyStudyStats()
+      ])
+      const updates = {}
+      if (lbRes.status === 'fulfilled') {
+        const lb = (lbRes.value && (lbRes.value.data || lbRes.value)) || {}
+        let rankers = (lb.entries || []).map((e) => ({
+          ...e,
+          avatarSrc: e.avatar_url || defaultAvatar(e.gender)
+        }))
+        const MEDALS = ['🥇', '🥈', '🥉']
+        rankers = rankers.map((e) => ({ ...e, medal: MEDALS[e.rank - 1] || '' }))
+        updates.topRankers = rankers.slice(0, 3)
+        updates.myRank = lb.my_rank || 0
+        updates.myPoints = lb.my_points || (stRes.status === 'fulfilled' ? ((stRes.value && (stRes.value.data || stRes.value)) || {}).points : 0) || 0
+      }
+      this.setData(updates)
+    } catch (e) {
+      // 静默
+    }
+  },
+
+  // 打开学习排行榜
+  onOpenLeaderboard() {
+    wx.navigateTo({ url: '/subpkg-learning/leaderboard/index' })
+  },
+
+  // 备案号：小程序无法直接外链，复制工信部网址供用户查询
+  onCopyBeian() {
+    wx.setClipboardData({
+      data: 'https://beian.miit.gov.cn',
+      success() {
+        wx.showToast({ title: '备案查询网址已复制', icon: 'none' })
+      }
+    })
+  },
+
   behaviors: [require('../../behaviors/care-mode')],
   data: {
     userInfo: null,
+    avatarSrc: '/images/avatars/boy.png',
+    feedTab: 'tasks',
+    pubCat: '',
+    pubCats: [],
+    pubAll: [],
+    pubList: [],
+    pubLoading: false,
+    pubMoreLoading: false,
+    pubPage: 1,
+    pubHasMore: true,
+    pubLoaded: false,
+    topRankers: [],
+    myRank: 0,
+    myPoints: 0,
     tasks: [],
     recommendations: [],
     stats: {
@@ -283,12 +453,16 @@ Page({
     }
     careModeUtil.syncTabBar(this, 'index')
     // Always refresh when tab becomes visible and logged in
-    if (token) this.loadData()
+    if (token) {
+      this.loadData()
+      this.loadRanking()
+    }
   },
 
   // 头像文件在服务器上缺失时（接口返回 404）回退到默认头像，避免头像框空着
   onAvatarError() {
-    this.setData({ 'userInfo.avatar_url': '' })
+    const g = (this.data.userInfo && this.data.userInfo.gender) || ''
+    this.setData({ avatarSrc: defaultAvatar(g), 'userInfo.avatar_url': '' })
   },
 
   async refreshTasks() {
@@ -315,6 +489,7 @@ Page({
       if (profileRes.status === 'fulfilled') {
         const profile = profileRes.value
         if (profile.avatar_url) profile.avatar_url = resolveUrl(profile.avatar_url) + '?t=' + Date.now()
+        updates.avatarSrc = profile.avatar_url || defaultAvatar(profile.gender)
         updates.userInfo = profile
         updates.isLoggedIn = true
         userStore.setUser(profile)
@@ -348,7 +523,9 @@ Page({
 
       if (profileRes.status === 'fulfilled') {
         const p = profileRes.value
-        p.avatar_url = cleanAvatarUrl(p.avatar_url) || '/images/default-avatar.png'
+        const realAvatar = cleanAvatarUrl(p.avatar_url)
+        p.avatar_url = realAvatar || defaultAvatar(p.gender)
+        updates.avatarSrc = p.avatar_url
         updates.userInfo = p
         updates.isLoggedIn = true
         userStore.setUser(p)

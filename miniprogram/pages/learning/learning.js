@@ -212,6 +212,15 @@ Page({
     }
   },
 
+  // 封面图 404 时降级为占位块，避免出现空白方块
+  onCoverError(e) {
+    const id = e.currentTarget.dataset.id
+    const list = this.data.publicContents.map((it) =>
+      String(it.id) === String(id) ? { ...it, _coverError: true } : it
+    )
+    this.setData({ publicContents: list })
+  },
+
   onContentTap(e) {
     const id = e.currentTarget.dataset.id
     wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${id}` })

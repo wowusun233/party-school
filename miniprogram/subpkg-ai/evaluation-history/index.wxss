@@ -154,7 +154,7 @@
 
 .card-footer {
   padding-top: 16rpx;
-  border-top: 1rpx solid #F6F1DE;
+  border-top: 1rpx solid #E8F1FF;
 }
 
 .mini-dim {
@@ -201,7 +201,7 @@
   width: 44rpx;
   height: 44rpx;
   border-radius: 50%;
-  background: #F6F1DE;
+  background: #E8F1FF;
   display: flex;
   align-items: center;
   justify-content: center;

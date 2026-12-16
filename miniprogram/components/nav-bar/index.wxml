@@ -4,7 +4,7 @@
 <!-- 固定导航栏 -->
 <view
   class="nav-bar {{careMode ? 'care' : ''}}"
-  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px; background: {{background}}; color: {{color}};"
+  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px; background: {{careMode ? '#F7F2E3' : background}}; color: {{color}};"
 >
   <view class="nav-inner" style="height: {{navBarHeight}}px;">
     <view wx:if="{{showBack}}" class="nav-back" bindtap="onBack" hover-class="nav-back-hover" hover-stay-time="80">

@@ -14,9 +14,10 @@ from app.schemas.auth import (
     TokenResponse,
     UserProfileResponse,
     WechatLoginRequest,
+    ZhelibanLoginRequest,
 )
 from app.schemas.common import MessageResponse
-from app.services import auth_service
+from app.services import auth_service, zheliban_service
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
@@ -95,6 +96,28 @@ async def login(
     tokens = auth_service.create_tokens(user)
     tokens["user"] = await _build_profile(user, db)
     return tokens
+
+
+@router.post("/zheliban/login", response_model=TokenResponse)
+async def zheliban_login(
+    body: ZhelibanLoginRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """浙里办 H5 免登：前端用 ZWJSBridge.ssoTicket 拿 ticketId，后端换用户。
+
+    没有真实资质时设置 ``ZHELIBAN_MOCK=true``，可用 ``mock`` 或
+    ``mock:用户名`` 作为 ticket_id 做完整演示。
+    """
+    user = await zheliban_service.login_with_ticket(db, body.ticket_id)
+    tokens = auth_service.create_tokens(user)
+    tokens["user"] = await _build_profile(user, db)
+    return tokens
+
+
+@router.get("/zheliban/status")
+async def zheliban_status():
+    """前端据此决定是否展示「模拟浙里办免登」入口。"""
+    return zheliban_service.status_info()
 
 
 @router.post("/register", response_model=TokenResponse)

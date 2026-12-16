@@ -14,7 +14,8 @@
   right: 0;
   z-index: 50;
   box-sizing: border-box;
-  border-bottom: 1rpx solid #E3DAC0;
+  border-bottom: none;
+  box-shadow: 0 2rpx 12rpx rgba(0, 40, 110, 0.10);
   font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
 }
 

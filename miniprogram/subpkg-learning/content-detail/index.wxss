@@ -112,7 +112,7 @@
   font-size: 26rpx;
   color: #9A948A;
   margin-right: 24rpx;
-  background: #F6F1DE;
+  background: #E8F1FF;
   padding: 6rpx 14rpx;
   border-radius: 6rpx;
 }
@@ -312,3 +312,8 @@
 }
 .read-aloud-btn.reading .read-aloud-text { color: #FFFFFF; }
 .read-aloud-hover { opacity: 0.85; }
+
+/* 学习进度提示（服务端按真实时长判定） */
+.progress-hint { display: block; margin-top: 8rpx; font-size: 24rpx; color: #8A8378; }
+.progress-hint.warn { color: #C0392B; }
+.progress-hint.done { color: #2E7D4F; }

@@ -16,7 +16,7 @@ from typing import Optional
 
 PAGES: list[dict] = [
     {"path": "/pages/index/index", "title": "首页", "desc": "今日待办、学习任务、AI 推荐", "params": []},
-    {"path": "/pages/learning/learning", "title": "学习中心", "desc": "学习任务与公开内容列表", "params": []},
+    {"path": "/pages/learning/learning", "title": "学习中心", "desc": "学习任务与公开课程列表", "params": []},
     {"path": "/pages/exams/exams", "title": "考试中心", "desc": "待考、进行中、已完成的考试", "params": []},
     {"path": "/pages/profile/profile", "title": "我的", "desc": "个人信息与各项统计", "params": []},
     {

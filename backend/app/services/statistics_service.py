@@ -6,6 +6,7 @@ from typing import Any, Optional
 from sqlalchemy import String, case, cast, func, literal, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.sql_compat import sql_if
 from app.models.learning_content import LearningContent
 from app.models.learning_record import LearningRecord, RecordStatusEnum
 from app.models.organization import Organization
@@ -47,7 +48,7 @@ async def get_overview(
     comp_query = select(
         func.count(LearningRecord.id).label("total"),
         func.sum(
-            func.if_(
+            sql_if(
                 LearningRecord.status == RecordStatusEnum.completed, 1, 0
             )
         ).label("completed"),
@@ -117,7 +118,7 @@ async def get_overview(
         select(
             TestResult.user_id,
             TestResult.test_id,
-            func.max(func.if_(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
+            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
         .where(TestResult.is_passed.isnot(None))
         .group_by(TestResult.user_id, TestResult.test_id)
@@ -219,7 +220,7 @@ async def _get_completion_by_org(
             Organization.name.label("org_name"),
             func.count(LearningRecord.id).label("total"),
             func.sum(
-                func.if_(
+                sql_if(
                     LearningRecord.status == RecordStatusEnum.completed, 1, 0
                 )
             ).label("completed"),
@@ -379,7 +380,7 @@ async def _get_test_stats(
             TestResult.test_id,
             TestResult.user_id,
             func.max(TestResult.total_score).label("best_score"),
-            func.max(func.if_(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
+            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
         .where(TestResult.total_score.isnot(None))
         .group_by(TestResult.test_id, TestResult.user_id)
@@ -523,7 +524,7 @@ async def _get_pass_rate_by_org(
         select(
             TestResult.user_id,
             TestResult.test_id,
-            func.max(func.if_(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
+            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
         .where(TestResult.is_passed.isnot(None))
         .group_by(TestResult.user_id, TestResult.test_id)
@@ -612,7 +613,7 @@ async def _get_paper_stats(
             Test.paper_id,
             TestResult.user_id,
             func.max(TestResult.total_score).label("best_score"),
-            func.max(func.if_(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
+            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
         .join(Test, Test.id == TestResult.test_id)
         .where(TestResult.total_score.isnot(None))
@@ -1047,7 +1048,7 @@ async def get_content_learning(
             func.count(func.distinct(LearningRecord.user_id)).label("learners"),
             func.count(LearningRecord.id).label("visits"),
             func.sum(
-                func.if_(LearningRecord.status == RecordStatusEnum.completed, 1, 0)
+                sql_if(LearningRecord.status == RecordStatusEnum.completed, 1, 0)
             ).label("completed"),
         )
         .join(LearningRecord, LearningRecord.content_id == LearningContent.id)

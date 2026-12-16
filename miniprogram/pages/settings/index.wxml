@@ -29,7 +29,7 @@
     <text class="card-title">个人信息</text>
     <!-- Avatar -->
     <view class="avatar-row">
-      <image class="avatar-preview" src="{{avatarUrl || '/images/default-avatar.png'}}" mode="aspectFill" />
+      <image class="avatar-preview" src="{{avatarUrl}}" mode="aspectFill" />
       <button class="avatar-btn" bindtap="onChooseAvatar">更换头像</button>
     </view>
     <view class="form-group">

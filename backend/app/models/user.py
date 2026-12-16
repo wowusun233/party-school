@@ -62,6 +62,10 @@ class User(Base):
         default=UserRoleEnum.member,
     )
     party_join_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    # 浙里办统一身份标识（SSO userId），用于跨端稳定绑定；普通账号为空
+    zheliban_user_id: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True
+    )
     status: Mapped[UserStatusEnum] = mapped_column(
         SAEnum(UserStatusEnum, values_callable=lambda obj: [e.value for e in obj]),
         default=UserStatusEnum.active,

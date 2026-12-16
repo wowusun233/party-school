@@ -48,6 +48,10 @@ class LearningRecord(Base):
     progress_percent: Mapped[float] = mapped_column(
         Numeric(5, 2), default=0.0
     )
+    # 真实阅读比例 0~1（由客户端上报"已滚到底"的比例，服务端 clamp）
+    read_ratio: Mapped[float] = mapped_column(Numeric(5, 4), default=0.0)
+    # 该内容的目标学习时长（秒），由正文字数/视频时长在服务端计算
+    target_seconds: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[RecordStatusEnum] = mapped_column(
         SAEnum(RecordStatusEnum, values_callable=lambda obj: [e.value for e in obj]),
         default=RecordStatusEnum.in_progress,
