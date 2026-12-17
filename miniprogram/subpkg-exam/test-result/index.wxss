@@ -82,8 +82,8 @@
 
 .pass-badge.failed {
   /* 大号通过/未通过条：形状与 .passed 保持一致（同为胶囊），只用颜色区分状态 */
-  background: rgba(217,66,52,0.08);
-  color: #D94234;
+  background: rgba(22,119,255,0.08);
+  color: #1677FF;
 }
 
 .pass-badge.practice {
@@ -286,7 +286,7 @@
 
 .back-btn {
   width: 100%;
-  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%);
   color: #fff;
   border-radius: 12rpx;
   font-size: 32rpx;

@@ -87,7 +87,7 @@
 }
 
 .result-score.failed {
-  color: #D94234;
+  color: #1677FF;
 }
 
 .result-max {
@@ -111,7 +111,7 @@
 
 .result-arrow {
   font-size: 26rpx;
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* Empty */

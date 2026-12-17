@@ -7,7 +7,7 @@
 }
 
 .test-header-card {
-  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%);
   border-radius: 16rpx;
   padding: 50rpx 30rpx;
   text-align: center;
@@ -67,7 +67,7 @@
 }
 
 .pass-score {
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* Rules */
@@ -124,7 +124,7 @@
 }
 
 .summary-num.failed {
-  color: #D94234;
+  color: #1677FF;
 }
 
 .summary-label {
@@ -154,7 +154,7 @@
   border-bottom: 1rpx solid #EDE6CE;
   letter-spacing: 3rpx;
   padding-left: 16rpx;
-  border-left: 4rpx solid #D94234;
+  border-left: 4rpx solid #1677FF;
   line-height: 1.15;
 }
 
@@ -203,7 +203,7 @@
 }
 
 .attempt-score.failed {
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* 通过/未通过标签统一走 app.wxss 的 .tag 体系 */
@@ -226,7 +226,7 @@
 /* Start / Retry Button */
 .start-btn {
   width: 100%;
-  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%);
   color: #fff;
   border-radius: 12rpx;
   font-size: 34rpx;
@@ -267,7 +267,7 @@
 }
 
 .retry-btn {
-  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%);
   color: #fff;
   border-radius: 12rpx;
   font-size: 30rpx;
