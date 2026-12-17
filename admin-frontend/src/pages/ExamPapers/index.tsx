@@ -218,7 +218,7 @@ export default function ExamPapers() {
 
   // Expand detail
   const [expandedRowKeys, setExpandedRowKeys] = useState<number[]>([])
-  const [detailQuestions, setDetailQuestions] = useState<Record<number, PaperQuestion[]>>({})
+  const [detailQuestions, setDetailQuestions] = useState<Record<number, PaperQuestion[] | undefined>>({})
   const [detailLoading, setDetailLoading] = useState<Record<number, boolean>>({})
 
   // Categories for auto-generate and question filters

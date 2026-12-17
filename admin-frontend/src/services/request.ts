@@ -78,4 +78,16 @@ request.interceptors.response.use(
   },
 )
 
-export default request
+// 响应拦截器已经解包出 response.data，这里用类型断言让调用方拿到业务数据
+interface UnwrappedRequest {
+  get<T = any, R = any>(url: string, config?: any): Promise<R>
+  post<T = any, R = any>(url: string, data?: any, config?: any): Promise<R>
+  put<T = any, R = any>(url: string, data?: any, config?: any): Promise<R>
+  patch<T = any, R = any>(url: string, data?: any, config?: any): Promise<R>
+  delete<T = any, R = any>(url: string, config?: any): Promise<R>
+  request<T = any, R = any>(config: any): Promise<R>
+  defaults: any
+  interceptors: any
+}
+
+export default request as unknown as UnwrappedRequest

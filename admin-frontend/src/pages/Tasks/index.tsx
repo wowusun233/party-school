@@ -446,7 +446,8 @@ export default function Tasks() {
   }
 
   // ---- Transfer change ----
-  const handleTransferChange = (nextTargetKeys: string[]) => {
+  const handleTransferChange = (keys: any[]) => {
+    const nextTargetKeys = keys.map(String)
     setTargetKeys(nextTargetKeys)
     form.setFieldsValue({ content_ids: nextTargetKeys })
   }

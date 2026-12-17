@@ -37,6 +37,13 @@ const footnoteStyle: React.CSSProperties = {
   lineHeight: 1.9,
 }
 
+const beianStyle: React.CSSProperties = {
+  marginTop: 6,
+  textAlign: 'center',
+  fontSize: 11,
+  color: 'var(--c-text-faint)',
+}
+
 export default function Login() {
   const [loading, setLoading] = useState(false)
   /** 页面内联错误：不依赖 toast，保证任何情况下用户都能看到反馈 */
@@ -373,6 +380,17 @@ export default function Login() {
               </div>
 
               <div style={footnoteStyle}>账号问题请联系组织部信息科</div>
+
+              <div style={beianStyle}>
+                <a
+                  href="https://beian.miit.gov.cn"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: 'inherit', textDecoration: 'none' }}
+                >
+                  浙ICP备2026108756号-1
+                </a>
+              </div>
             </>
           )}
         </div>

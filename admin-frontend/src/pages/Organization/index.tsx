@@ -498,10 +498,11 @@ export default function Organization() {
               treeData={treeSelectNodes}
               treeDefaultExpandAll
               styles={{ popup: { root: { maxHeight: 300 } } }}
-              filterOption={(input, option) =>
-                (option?.title as string || '')
+              showSearch
+              filterTreeNode={(input, node) =>
+                String((node as any)?.title || '')
                   .toLowerCase()
-                  .includes(input.toLowerCase())
+                  .includes(String(input || '').toLowerCase())
               }
             />
           </Form.Item>
