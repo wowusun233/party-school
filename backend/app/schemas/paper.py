@@ -113,6 +113,10 @@ class AutoGenerateRequest(BaseModel):
     single_choice_count: int = 0
     multi_choice_count: int = 0
     true_false_count: int = 0
+    # 各题型每题分值；不传则沿用题库里每道题自己的分值
+    single_choice_score: float | None = None
+    multi_choice_score: float | None = None
+    true_false_score: float | None = None
     pass_score: float
     duration_minutes: int
 

@@ -23,6 +23,7 @@ import {
   Tooltip,
   Spin,
   Switch,
+  Slider,
 } from 'antd'
 import {
   PlusOutlined,
@@ -163,6 +164,42 @@ function newPgSection(question_type: PgSection['question_type'] = 'single_choice
   }
 }
 
+function PassScoreSlider({
+  value,
+  onChange,
+  max,
+}: {
+  value?: number
+  onChange?: (v: number) => void
+  max: number
+}) {
+  const safeMax = Math.max(1, Math.round(max || 0))
+  const v = Math.min(Math.max(0, Number(value ?? 0)), safeMax)
+  return (
+    <Row gutter={12} align="middle">
+      <Col flex="1">
+        <Slider
+          min={0}
+          max={safeMax}
+          step={1}
+          value={v}
+          onChange={(x) => onChange?.(Number(x) || 0)}
+          marks={safeMax >= 10 ? { 0: '0', [Math.round(safeMax * 0.6)]: '60%', [safeMax]: String(safeMax) } : undefined}
+        />
+      </Col>
+      <Col>
+        <InputNumber
+          min={0}
+          max={safeMax}
+          value={v}
+          onChange={(x) => onChange?.(Number(x) || 0)}
+          style={{ width: 96 }}
+        />
+      </Col>
+    </Row>
+  )
+}
+
 export default function ExamPapers() {
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<Paper[]>([])
@@ -183,6 +220,7 @@ export default function ExamPapers() {
   // Auto-generate modal
   const [autoModalOpen, setAutoModalOpen] = useState(false)
   const [autoLoading, setAutoLoading] = useState(false)
+  const [autoTotalScore, setAutoTotalScore] = useState(0)
   const [autoForm] = Form.useForm()
 
   // 组卷方式三选一：整页切换（true 时正文显示三张卡片，false 显示试卷列表）
@@ -368,10 +406,26 @@ export default function ExamPapers() {
     }
   }
 
+  const recalcAutoTotal = (changed?: any, all?: any) => {
+    const v = all || autoForm.getFieldsValue()
+    const total =
+      (Number(v.single_choice_count) || 0) * (Number(v.single_choice_score) || 0) +
+      (Number(v.multi_choice_count) || 0) * (Number(v.multi_choice_score) || 0) +
+      (Number(v.true_false_count) || 0) * (Number(v.true_false_score) || 0)
+    setAutoTotalScore(total)
+    const cur = v.pass_score
+    if (cur !== undefined && cur !== null && cur !== '' && Number(cur) > total) {
+      autoForm.setFieldsValue({ pass_score: total })
+    } else if ((cur === undefined || cur === null || cur === '') && total > 0) {
+      autoForm.setFieldsValue({ pass_score: Math.round(total * 0.6) })
+    }
+  }
+
   // ===== Auto Generate Modal =====
 
   const handleOpenAutoGenerate = () => {
     autoForm.resetFields()
+    setAutoTotalScore(0)
     setAutoModalOpen(true)
   }
 
@@ -379,6 +433,14 @@ export default function ExamPapers() {
     try {
       const values = await autoForm.validateFields()
       setAutoLoading(true)
+      const total =
+        (Number(values.single_choice_count) || 0) * (Number(values.single_choice_score) || 0) +
+        (Number(values.multi_choice_count) || 0) * (Number(values.multi_choice_score) || 0) +
+        (Number(values.true_false_count) || 0) * (Number(values.true_false_score) || 0)
+      if (total > 0 && Number(values.pass_score) > total) {
+        message.warning(`及格分数不能大于总分（${total} 分）`)
+        return
+      }
       const payload = {
         title: values.title,
         pass_score: values.pass_score,
@@ -386,6 +448,9 @@ export default function ExamPapers() {
         single_choice_count: values.single_choice_count || 0,
         multi_choice_count: values.multi_choice_count || 0,
         true_false_count: values.true_false_count || 0,
+        single_choice_score: values.single_choice_score ?? 1,
+        multi_choice_score: values.multi_choice_score ?? 1,
+        true_false_score: values.true_false_score ?? 1,
         category_id: values.category_id,
         difficulties: values.difficulties || [],
       }
@@ -1314,7 +1379,7 @@ export default function ExamPapers() {
         confirmLoading={autoLoading}
         width={600}
       >
-        <Form form={autoForm} layout="vertical" style={{ marginTop: 16 }}>
+        <Form form={autoForm} layout="vertical" style={{ marginTop: 16 }} onValuesChange={recalcAutoTotal}>
           <Form.Item
             name="title"
             label="试卷标题"
@@ -1326,10 +1391,10 @@ export default function ExamPapers() {
             <Col span={12}>
               <Form.Item
                 name="pass_score"
-                label="及格分数"
-                rules={[{ required: true, message: '请输入及格分数' }]}
+                label={`及格分数${autoTotalScore > 0 ? `（总分 ${autoTotalScore} 分）` : ''}`}
+                rules={[{ required: true, message: '请拖动滑杆设置及格分数' }]}
               >
-                <InputNumber min={0} style={{ width: '100%' }} placeholder="及格分数" />
+                <PassScoreSlider max={autoTotalScore} />
               </Form.Item>
             </Col>
             <Col span={12}>
@@ -1343,7 +1408,7 @@ export default function ExamPapers() {
             </Col>
           </Row>
 
-          <Divider>题目配置</Divider>
+          <Divider>题目配置{autoTotalScore > 0 ? `（总分 ${autoTotalScore} 分）` : ''}</Divider>
 
           <Row gutter={16}>
             <Col span={8}>
@@ -1359,6 +1424,24 @@ export default function ExamPapers() {
             <Col span={8}>
               <Form.Item name="true_false_count" label="判断题数量" initialValue={0}>
                 <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={16}>
+            <Col span={8}>
+              <Form.Item name="single_choice_score" label="单选题每题分值" initialValue={1}>
+                <InputNumber min={0} step={0.5} style={{ width: '100%' }} addonAfter="分" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="multi_choice_score" label="多选题每题分值" initialValue={1}>
+                <InputNumber min={0} step={0.5} style={{ width: '100%' }} addonAfter="分" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="true_false_score" label="判断题每题分值" initialValue={1}>
+                <InputNumber min={0} step={0.5} style={{ width: '100%' }} addonAfter="分" />
               </Form.Item>
             </Col>
           </Row>

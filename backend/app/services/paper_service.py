@@ -315,7 +315,7 @@ async def auto_generate(
     旧契约(兼容 admin 前端):按题型数量随机抽题,分数取题目自身分值。
     """
     # Helper: randomly fetch questions
-    async def _pick_random(q_type: str, count: int) -> list[dict]:
+    async def _pick_random(q_type: str, count: int, score: float | None = None) -> list[dict]:
         if count <= 0:
             return []
 
@@ -344,23 +344,26 @@ async def auto_generate(
 
         items = []
         for q in questions:
-            score = float(q.score) if q.score else 1.0
+            if score is not None and float(score) > 0:
+                item_score = float(score)
+            else:
+                item_score = float(q.score) if q.score else 1.0
             items.append({
                 "question_id": q.id,
-                "score": score,
+                "score": item_score,
             })
         return items
 
     # 逐题型随机抽题(先预检后取题,缺题即报错,不产生脏数据)
     paper_question_items: list[dict] = []
     paper_question_items.extend(
-        await _pick_random("single_choice", data.single_choice_count)
+        await _pick_random("single_choice", data.single_choice_count, data.single_choice_score)
     )
     paper_question_items.extend(
-        await _pick_random("multi_choice", data.multi_choice_count)
+        await _pick_random("multi_choice", data.multi_choice_count, data.multi_choice_score)
     )
     paper_question_items.extend(
-        await _pick_random("true_false", data.true_false_count)
+        await _pick_random("true_false", data.true_false_count, data.true_false_score)
     )
 
     if not paper_question_items:
