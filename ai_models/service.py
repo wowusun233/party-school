@@ -657,6 +657,42 @@ def _format_options(options: Any) -> str:
 ANALYSIS_SYSTEM_PROMPT = "你是党校考试辅导老师，讲解准确、克制，不编造史实。"
 
 
+def _format_options_plain(options: Any) -> str:
+    """选项只列内容、不带字母：选项顺序会按考生打乱，字母会和界面不一致。"""
+    texts: list[str] = []
+    if isinstance(options, dict):
+        texts = [str(v).strip() for v in options.values() if str(v).strip()]
+    elif isinstance(options, list):
+        for opt in options:
+            if isinstance(opt, dict):
+                t = opt.get("text") or opt.get("label") or opt.get("content") or ""
+            else:
+                t = str(opt)
+            if str(t).strip():
+                texts.append(str(t).strip())
+    return "\n".join(f"- {t}" for t in texts) if texts else "（本题无选项）"
+
+
+def _correct_option_texts(options: Any, correct_answer: str) -> list[str]:
+    """把答案字母翻译成对应选项内容。"""
+    keys = {a.strip().upper() for a in str(correct_answer or "").split(",") if a.strip()}
+    texts: list[str] = []
+    if isinstance(options, dict):
+        for k, v in options.items():
+            if str(k).strip().upper() in keys and str(v).strip():
+                texts.append(str(v).strip())
+    elif isinstance(options, list):
+        for idx, opt in enumerate(options):
+            if isinstance(opt, dict):
+                key = str(opt.get("key") or opt.get("value") or chr(65 + idx)).strip().upper()
+                t = opt.get("text") or opt.get("label") or opt.get("content") or ""
+            else:
+                key, t = chr(65 + idx), str(opt)
+            if key in keys and str(t).strip():
+                texts.append(str(t).strip())
+    return texts
+
+
 def _build_question_analysis_prompt(
     stem: str,
     question_type: str,
@@ -664,7 +700,11 @@ def _build_question_analysis_prompt(
     correct_answer: str,
     existing_analysis: Optional[str],
 ) -> str:
-    """题目解析的 prompt（流式与非流式共用，避免两处 prompt 走偏）。"""
+    """题目解析的 prompt（流式与非流式共用，避免两处 prompt 走偏）。
+
+    注意：**不带选项字母**。考试会按考生随机打乱选项顺序、界面重新编号，
+    带字母的话 AI 说的字母会和屏幕上的对不上；统一用选项内容来指代。
+    """
     type_cn = {
         "single_choice": "单选题",
         "multi_choice": "多选题",
@@ -681,23 +721,27 @@ def _build_question_analysis_prompt(
         )
     else:
         task = (
-            "题库没有这道题的解析，请从零讲解：先给结论（正确项是哪个、为什么对），"
+            "题库没有这道题的解析，请从零讲解：先给结论（哪个选项正确、为什么对），"
             "再逐项说明其它选项错在哪里，最后点出本题考查的知识点与常见易混点。"
         )
+
+    correct_texts = _correct_option_texts(options, correct_answer)
+    correct_desc = "、".join(f"「{t}」" for t in correct_texts) if correct_texts else "（见选项内容）"
 
     return f"""你是一名党校考试辅导老师，正在给学生讲一道{type_cn}。
 
 【题干】{stem}
 【选项】
-{_format_options(options)}
-【正确答案】{correct_answer}
+{_format_options_plain(options)}
+【正确答案】{correct_desc}
 
 {task}
 
 写作要求：
 1. 中文，分点陈述，200 字以内；直接给解析正文，不要复述题干，也不要以「解析：」开头。
-2. 只讲有把握的内容。涉及具体史实、时间、数字、文件条款时，若不确定就写「此处请以教材原文为准」，绝对不要编造。
-3. 不要出现「根据我的知识库」「作为AI」这类表述。
+2. 提到选项时必须写选项内容本身（例如「撤销党内职务」），**不要写 A/B/C/D 这类字母**——考试界面会随机打乱选项顺序，字母会和屏幕上的不一致。
+3. 只讲有把握的内容。涉及具体史实、时间、数字、文件条款时，若不确定就写「此处请以教材原文为准」，绝对不要编造。
+4. 不要出现「根据我的知识库」「作为AI」这类表述。
 """
 
 
