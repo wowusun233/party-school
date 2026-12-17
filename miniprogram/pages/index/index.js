@@ -171,12 +171,12 @@ Page({
     wx.switchTab({ url: '/pages/learning/learning' })
   },
 
-  // 首页排行榜卡：拉本周前三 + 我的排名
+  // 首页排行榜卡：拉总榜前三 + 我的排名
   async loadRanking() {
     const generation = userStore.generation
     try {
       const [lbRes, stRes] = await Promise.allSettled([
-        api.getLeaderboard({ period: 'week', scope: 'all', limit: 3 }),
+        api.getLeaderboard({ period: 'all', scope: 'all', limit: 3 }),
         api.getMyStudyStats()
       ])
       if (generation !== userStore.generation) return

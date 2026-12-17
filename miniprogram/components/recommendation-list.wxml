@@ -16,9 +16,8 @@
     <view wx:for="{{recommendations}}" wx:key="content_id" class="rc-card {{speakIndex === index + recOffset ? 'speaking' : ''}}">
       <view data-id="{{item.content_id}}" bindtap="onContentTap">
         <view class="rc-top">
-          <view class="rc-cover">
-            <image wx:if="{{item.coverUrl}}" src="{{item.coverUrl}}" mode="aspectFill" binderror="onCoverError" data-id="{{item.content_id}}" />
-            <text wx:else>{{item.category}}</text>
+          <view class="rc-cover" wx:if="{{item.coverUrl}}">
+            <image src="{{item.coverUrl}}" mode="aspectFill" binderror="onCoverError" data-id="{{item.content_id}}" />
           </view>
           <view class="rc-info">
             <view class="rc-meta"><text class="rc-tag">{{item.label}}</text>{{item.typeName}} · {{item.durationText}}</view>

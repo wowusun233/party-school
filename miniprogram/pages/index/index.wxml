@@ -167,11 +167,11 @@
     </view>
   </view>
 
-  <!-- 学习排行榜（本周前三 + 我的排名）-->
+  <!-- 学习排行榜（总榜前三 + 我的排名）-->
   <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
     <view class="rank-head">
       <text class="rank-title">学习排行榜</text>
-      <text class="rank-more">本周 ›</text>
+      <text class="rank-more">总榜 ›</text>
     </view>
     <view wx:if="{{topRankers.length > 0}}">
       <view class="rank-item {{item.rank === 1 ? 'first' : ''}}" wx:for="{{topRankers}}" wx:key="user_id">
@@ -186,7 +186,7 @@
         <text class="ri-pts">{{item.points}}</text>
       </view>
     </view>
-    <view class="rank-empty" wx:else>本周还没有人上榜，你可以是第一个</view>
+    <view class="rank-empty" wx:else>还没有人上榜，你可以是第一个</view>
     <view class="rank-mine">
       <text class="rm-label">我的排名</text>
       <text class="rm-rank">{{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>

@@ -17,7 +17,7 @@ Page({
     myOrgName: '',
     myOrgPoints: 0,
     orgLoading: false,
-    period: 'week',
+    period: 'all',
     scope: 'all',
     entries: [],
     myRank: 0,

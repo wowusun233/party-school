@@ -35,3 +35,19 @@
 .care .rc-cover { width: 100%; height: 180rpx; margin-bottom: 18rpx; }
 .care .rc-title, .care .rc-cover text { font-size: calc(34rpx * var(--care-scale, 1)); }
 .care .rc-card.speaking { border-color: #195da8; }
+
+/* ── 关怀模式配色统一：去掉蓝色系，对齐全局「朱红 #A32A29 + 金 #C9A86A + 米黄」── */
+.care .rc-panel { background: transparent; color: #24211C; }
+.care .rc-card { background: #FFFDF5; border: 2rpx solid #C9A86A; }
+.care .rc-title { color: #24211C; }
+.care .rc-ask, .care .rc-link, .care .rc-bottom, .care .rc-notice text { color: #A32A29; }
+.care .rc-tag { background: rgba(163, 42, 41, 0.14); color: #A32A29; }
+.care .rc-meta, .care .rc-progress, .care .rc-actions { color: #5A554C; }
+.care .rc-track { background: #EADFBE; }
+.care .rc-track view { background: #A32A29; }
+.care .rc-why { background: #F6E8C9; color: #5A3E1E; }
+.care .rc-start { background: #A32A29; }
+.care .rc-card.speaking { border-color: #A32A29; }
+.care .rc-cover { background: #EDE6CE; }
+.care .rc-skeleton view { background: #EDE6CE; }
+.care .rc-bottom view + view { border-left-color: #D9C9A6; }
