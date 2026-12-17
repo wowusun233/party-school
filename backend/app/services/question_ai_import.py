@@ -68,7 +68,8 @@ def build_system_prompt(categories: list[str] | None = None) -> str:
         names = "、".join(categories)
         return BASE_PROMPT_HEAD.replace(
             "分类名，必须从给定分类列表中选择",
-            f"分类名，必须从以下分类中选择最贴切的一个：{names}；实在都不合适就填「未分类」",
+            f"分类名。优先从现有分类中选择最贴切的一个（现有分类：{names}）；"
+            "确实没有合适的，可以新建一个简短分类名（2—6 个字，如「乡村振兴」）",
         )
     return BASE_PROMPT_HEAD
 

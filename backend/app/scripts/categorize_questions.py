@@ -7,6 +7,15 @@
 """
 
 import asyncio
+import os
+import sys
+
+# 兼容 `python -m app.scripts.categorize_questions` 与直接运行：
+# 把项目根目录（含 ai_models/）和 backend/ 放进 sys.path
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+for _p in (_ROOT, os.path.join(_ROOT, "backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from sqlalchemy import select
 
@@ -21,10 +30,11 @@ def _build_prompt(categories: list[str], count: int) -> str:
     return (
         "你是党员教育题库的分类助手。请为下面每一道题，从下列现有分类中选择最贴切的一个：\n"
         + "、".join(categories)
+        + "；若确实没有合适的，可以新建一个简短分类名（2—6 个字）。"
         + "\n\n只输出一个 JSON 对象，不要解释：\n"
         + '{"results":[{"index":0,"category":"分类名"}]}\n'
         + f"规则：\n1. 必须给出全部 {count} 道题的归类，index 从 0 开始逐题对应；\n"
-        + "2. category 必须是上面列出的分类名之一，不能新造；\n"
+        + "2. category 优先使用上面列出的分类名；确实没有合适的可以新建一个简短分类名；\n"
         + "3. 实在无法判断时，选内容上最接近的一个。"
     )
 
@@ -78,10 +88,22 @@ async def main() -> None:
                 print(f"  批次 {start // BATCH_SIZE + 1} 失败：{exc}")
                 continue
             for idx, q in enumerate(batch):
-                cat = qai.match_category(mapping.get(idx, ""), names)
-                if cat in name_to_id:
-                    q.category_id = name_to_id[cat]
-                    updated += 1
+                raw_cat = str(mapping.get(idx, "") or "").strip()
+                if not raw_cat:
+                    continue
+                cat = qai.match_category(raw_cat, names)
+                cat_id = name_to_id.get(cat)
+                if cat_id is None:
+                    # AI 新建的分类：直接建出来
+                    new_cat = QuestionCategory(name=cat, sort_order=99)
+                    db.add(new_cat)
+                    await db.flush()
+                    cat_id = new_cat.id
+                    name_to_id[cat] = cat_id
+                    names.append(cat)
+                    print(f"  + 新建分类：{cat}")
+                q.category_id = cat_id
+                updated += 1
             await db.commit()
             print(f"  已处理 {min(start + BATCH_SIZE, len(pending))}/{len(pending)}")
 
