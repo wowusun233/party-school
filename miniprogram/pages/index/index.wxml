@@ -167,53 +167,6 @@
     </view>
   </view>
 
-  <view class="feed" wx:if="{{isLoggedIn}}">
-    <scroll-view class="feed-tabs" scroll-x show-scrollbar="{{false}}">
-      <view class="feed-tab {{feedTab === 'tasks' ? 'active' : ''}}" data-tab="tasks" bindtap="onFeedTab">
-        学习计划<text class="ft-count" wx:if="{{tasks.length > 0}}">{{tasks.length}}</text>
-      </view>
-      <view class="feed-tab {{feedTab === 'recs' ? 'active' : ''}}" data-tab="recs" bindtap="onFeedTab">AI 推荐</view>
-    </scroll-view>
-    <!-- 任务 -->
-    <view class="feed-panel" wx:if="{{feedTab === 'tasks'}}">
-      <view class="feed-empty" wx:if="{{loading}}">正在加载学习计划…</view>
-      <view class="feed-empty" wx:elif="{{planError}}" bindtap="loadData">学习计划加载失败，点击重试</view>
-      <block wx:elif="{{tasks.length > 0}}">
-        <view class="feed-item" wx:for="{{tasks}}" wx:if="{{index === 0 || planExpanded}}" wx:key="id" wx:for-item="task"
-              bindtap="onTaskTap" data-id="{{task.id}}" hover-class="feed-item-hover" hover-stay-time="80">
-          <view class="fi-head">
-            <text class="fi-title">{{task.title}}</text>
-            <text class="fi-tag {{task.is_mandatory ? 'need' : 'opt'}}">{{task.is_mandatory ? '必修' : '选修'}}</text>
-          </view>
-          <view class="fi-meta">
-            <text>{{task.org_name || '组织任务'}}</text>
-            <text> · {{task.state.label}} {{task.end_date ? '· 截止 ' + task.end_date : ''}} {{task.time}}</text>
-            <text> · {{task.my_completed_count || 0}}/{{task.content_count || 0}} 项</text>
-          </view>
-          <view class="fi-progress">
-            <view class="fi-bar">
-              <view class="fi-fill {{task.my_progress_percent >= 100 ? 'done' : ''}}" style="width: {{task.my_progress_percent || 0}}%"></view>
-            </view>
-            <text class="fi-pct {{task.my_progress_percent >= 100 ? 'done' : ''}}">{{task.my_progress_percent || 0}}%</text>
-            <text class="home-go">{{task.action}} ›</text>
-          </view>
-        </view>
-      </block>
-      <view class="feed-empty" wx:else>
-        <text>暂无待完成的学习任务</text>
-        <text class="fe-sub">组织分配的任务会显示在这里</text>
-      </view>
-      <view class="feed-more" wx:if="{{tasks.length > 1 && !planError}}" bindtap="onShowPlan">{{planExpanded ? '收起计划' : '展开其余 ' + (tasks.length - 1) + ' 项计划'}}</view>
-      <view class="feed-more" wx:else bindtap="onMoreTasks">查看全部任务 ›</view>
-    </view>
-
-    <!-- AI 推荐 -->
-    <view class="feed-panel" wx:elif="{{feedTab === 'recs'}}">
-      <include src="../../components/recommendation-list.wxml" />
-    </view>
-
-  </view>
-
   <!-- 学习排行榜（本周前三 + 我的排名）-->
   <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
     <view class="rank-head">
@@ -239,6 +192,53 @@
       <text class="rm-rank">{{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
       <text class="rm-pts">{{myPoints}} 经验值 ›</text>
     </view>
+  </view>
+
+  <view class="feed" wx:if="{{isLoggedIn}}">
+    <scroll-view class="feed-tabs" scroll-x show-scrollbar="{{false}}">
+      <view class="feed-tab {{feedTab === 'tasks' ? 'active' : ''}}" data-tab="tasks" bindtap="onFeedTab">
+        学习任务<text class="ft-count" wx:if="{{tasks.length > 0}}">{{tasks.length}}</text>
+      </view>
+      <view class="feed-tab {{feedTab === 'recs' ? 'active' : ''}}" data-tab="recs" bindtap="onFeedTab">AI 推荐</view>
+    </scroll-view>
+    <!-- 任务 -->
+    <view class="feed-panel" wx:if="{{feedTab === 'tasks'}}">
+      <view class="feed-empty" wx:if="{{loading}}">正在加载学习任务…</view>
+      <view class="feed-empty" wx:elif="{{planError}}" bindtap="loadData">学习任务加载失败，点击重试</view>
+      <block wx:elif="{{tasks.length > 0}}">
+        <view class="feed-item" wx:for="{{tasks}}" wx:if="{{index === 0 || planExpanded}}" wx:key="id" wx:for-item="task"
+              bindtap="onTaskTap" data-id="{{task.id}}" hover-class="feed-item-hover" hover-stay-time="80">
+          <view class="fi-head">
+            <text class="fi-title">{{task.title}}</text>
+            <text class="fi-tag {{task.is_mandatory ? 'need' : 'opt'}}">{{task.is_mandatory ? '必修' : '选修'}}</text>
+          </view>
+          <view class="fi-meta">
+            <text>{{task.org_name || '组织任务'}}</text>
+            <text> · {{task.state.label}} {{task.end_date ? '· 截止 ' + task.end_date : ''}} {{task.time}}</text>
+            <text> · {{task.my_completed_count || 0}}/{{task.content_count || 0}} 项</text>
+          </view>
+          <view class="fi-progress">
+            <view class="fi-bar">
+              <view class="fi-fill {{task.my_progress_percent >= 100 ? 'done' : ''}}" style="width: {{task.my_progress_percent || 0}}%"></view>
+            </view>
+            <text class="fi-pct {{task.my_progress_percent >= 100 ? 'done' : ''}}">{{task.my_progress_percent || 0}}%</text>
+            <text class="home-go">{{task.action}} ›</text>
+          </view>
+        </view>
+      </block>
+      <view class="feed-empty" wx:else>
+        <text>暂无待完成的学习任务</text>
+        <text class="fe-sub">组织分配的任务会显示在这里</text>
+      </view>
+      <view class="feed-more" wx:if="{{tasks.length > 1 && !planError}}" bindtap="onShowPlan">{{planExpanded ? '收起任务' : '展开其余 ' + (tasks.length - 1) + ' 项任务'}}</view>
+      <view class="feed-more" wx:else bindtap="onMoreTasks">查看全部任务 ›</view>
+    </view>
+
+    <!-- AI 推荐 -->
+    <view class="feed-panel" wx:elif="{{feedTab === 'recs'}}">
+      <include src="../../components/recommendation-list.wxml" />
+    </view>
+
   </view>
 
   <view class="feed">

@@ -9,17 +9,17 @@ import {
   theme,
 } from 'antd'
 import {
-  RobotOutlined,
   SendOutlined,
   HistoryOutlined,
   BulbOutlined,
   DeleteOutlined,
-  FileTextOutlined,
   BarChartOutlined,
   TableOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import ReactECharts from 'echarts-for-react'
+import assistantIcon from '../../assets/ai-assistant.png'
+import welcomeIcon from '../../assets/ai-float.png'
 import { aiAPI, download, type QueryHistory, type QuerySelection, type QueryResult } from '../../services/ai'
 
 const { TextArea } = Input
@@ -495,9 +495,11 @@ export default function AIQuery() {
 
         )}
         {loading && (
-          <div className="ai-empty">
-            <Spin size="large" />
-            <b style={{ marginTop: 20 }}>AI 正在分析…</b>
+          <div className="ai-empty" role="status">
+            <div className="ai-empty-icon is-analyzing">
+              <img src={assistantIcon} alt="" />
+            </div>
+            <b>AI 正在分析…</b>
             <span>正在核对查询条件和学习记录</span>
           </div>
         )}
@@ -511,7 +513,7 @@ export default function AIQuery() {
             {result.answer_text && (
               <section className="ai-answer">
                 <div className="ai-block-head" style={{ marginBottom: 14 }}>
-                  <FileTextOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
+                  <img className="ai-answer-avatar" src={assistantIcon} alt="" />
                   分析结果
                 </div>
                 <b>{question}</b>
@@ -630,13 +632,11 @@ export default function AIQuery() {
         {!loading && !result && (
           <div className="ai-empty">
             <div className="ai-empty-icon">
-              <RobotOutlined style={{ fontSize: 24 }} />
+              <img src={welcomeIcon} alt="" />
             </div>
-            <b>输入自然语言问题，AI 将为您分析数据</b>
+            <b>今天想了解哪些学习情况？</b>
             <span>
-              支持查询学员数据、考试统计、学习进度等
-              <br />
-              也可以直接点选上方的示例问题
+              可以查询学员进度、任务完成率或考试成绩，也可以选择上方的示例问题。
             </span>
           </div>
         )}

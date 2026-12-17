@@ -115,6 +115,11 @@ test('点击直接发起半屏问答，题目与编号分开，关怀版也不�
     assert.deepEqual(calls[2].recommendation_ids, [8])
     assert.equal(sheet.data.draft, '')
     assert.ok(sheet.data.sending && sheet.data.open)
+    sheet.finish()
+    p.onAskRec()
+    assert.deepEqual(calls[3].recommendation_ids, [7, 8, 9])
+    assert.equal(calls[3].source, 'care')
+    assert.match(calls[3].messages.at(-1).content, /安排今天/)
   } finally { unsub(); p.stopRecommendations() }
 })
 

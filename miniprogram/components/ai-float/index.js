@@ -352,7 +352,7 @@ Component({
       this._pending = ''
       this._streamDone = false
 
-      const kind = learningIntent(text)
+      const kind = rec && rec.ids && rec.ids.length ? '' : learningIntent(text)
       const app = getApp()
       let st = ai.appendMessage(app.globalData.aiFloat, { role: 'user', content: text, recommendation: rec || null })
       st = ai.appendMessage(st, { role: 'assistant', content: '', streaming: true, sources: [], sourcesOpen: false, answerKind: kind })

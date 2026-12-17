@@ -110,12 +110,15 @@ test('assistant adapts to the page, toggles size and renders actionable tasks', 
   } finally { unsub() }
 })
 
-test('ranking stays between plan and public media without a duplicate navigation row', () => {
+test('ranking precedes learning tasks and AI recommendations, followed by public media', () => {
   const xml = require('node:fs').readFileSync(require.resolve('../pages/index/index.wxml'), 'utf8')
-  const plan = xml.indexOf('data-tab="tasks"')
   const rank = xml.indexOf('class="rank-card"')
+  const tasks = xml.indexOf('data-tab="tasks"')
+  const recs = xml.indexOf('data-tab="recs"')
   const article = xml.indexOf('data-tab="article"')
-  assert.ok(plan >= 0 && plan < rank && rank < article)
+  assert.ok(rank >= 0 && rank < tasks && tasks < recs && recs < article)
+  assert.match(xml.slice(tasks, recs), /学习任务/)
+  assert.doesNotMatch(xml.slice(tasks, article), /学习计划|收起计划|项计划/)
   assert.ok(xml.includes('data-tab="video"'))
   assert.ok(!xml.includes('home-links'))
 })

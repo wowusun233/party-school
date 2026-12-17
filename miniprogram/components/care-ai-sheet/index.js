@@ -230,7 +230,7 @@ Component({
       this._readingHistory = false
       const turn = this._turn = (this._turn || 0) + 1
       const generation = userStore.generation
-      const kind = learningIntent(text)
+      const kind = rec && rec.ids && rec.ids.length ? '' : learningIntent(text)
       // basisLine 必须在**发问前**清空，不能放在 finish() 里：
       //   sources 事件先于 done 到达，而 finish() 是在 done 之后（打字机放完）才执行，
       //   在 finish() 里清会把刚拿到的依据立刻擦掉。
