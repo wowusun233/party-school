@@ -15,6 +15,9 @@ import {
   Col,
   Tooltip,
   App,
+  Checkbox,
+  Spin,
+  Tag,
 } from 'antd'
 import {
   PlusOutlined,
@@ -23,6 +26,7 @@ import {
   EditOutlined,
   DeleteOutlined,
   SearchOutlined,
+  RobotOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { questionAPI } from '../../services/question'
@@ -121,6 +125,14 @@ export default function QuestionBank() {
   const [importModalOpen, setImportModalOpen] = useState(false)
   const [importFile, setImportFile] = useState<File | null>(null)
   const [importLoading, setImportLoading] = useState(false)
+
+  // AI 智能识别（Word → 题目）
+  const [aiModalOpen, setAiModalOpen] = useState(false)
+  const [aiFile, setAiFile] = useState<File | null>(null)
+  const [aiParsing, setAiParsing] = useState(false)
+  const [aiQuestions, setAiQuestions] = useState<any[]>([])
+  const [aiExcluded, setAiExcluded] = useState<Record<number, boolean>>({})
+  const [aiImporting, setAiImporting] = useState(false)
 
   // ==================== Data Loading ====================
 
@@ -361,6 +373,77 @@ export default function QuestionBank() {
     }
   }
 
+  // ==================== AI 智能识别 ====================
+
+  const resetAiModal = () => {
+    setAiFile(null)
+    setAiQuestions([])
+    setAiExcluded({})
+    setAiParsing(false)
+    setAiImporting(false)
+  }
+
+  const handleAiParse = async () => {
+    if (!aiFile) {
+      message.warning('请选择要识别的 Word 或文本文件')
+      return
+    }
+    setAiParsing(true)
+    setAiQuestions([])
+    setAiExcluded({})
+    try {
+      const formData = new FormData()
+      formData.append('file', aiFile)
+      const result: any = await questionAPI.aiParse(formData)
+      const questions = result?.questions || []
+      setAiQuestions(questions)
+      const excluded: Record<number, boolean> = {}
+      questions.forEach((q: any, i: number) => {
+        if (q.problem) excluded[i] = true
+      })
+      setAiExcluded(excluded)
+      if (!questions.length) {
+        message.warning('没有识别到题目，请检查文件内容')
+      } else {
+        message.success(`识别到 ${questions.length} 道题，请核对后导入`)
+      }
+    } catch (err: any) {
+      message.error('识别失败: ' + (err?.message || '未知错误'))
+    } finally {
+      setAiParsing(false)
+    }
+  }
+
+  const handleAiImport = async () => {
+    const items = aiQuestions.filter((_, i) => !aiExcluded[i])
+    if (!items.length) {
+      message.warning('请至少勾选一道题目')
+      return
+    }
+    setAiImporting(true)
+    try {
+      const result: any = await questionAPI.aiImport(items)
+      const { success, total, errors } = result || {}
+      if (errors && errors.length > 0) {
+        message.warning(`导入完成：共 ${total} 条，成功 ${success} 条，失败 ${errors.length} 条`)
+        const detail = errors.slice(0, 5).map((e: any) => `第${e.row}题: ${e.error}`).join('\n')
+        modal.warning({
+          title: '部分导入失败',
+          content: <div style={{ whiteSpace: 'pre-line', fontSize: 13 }}>{detail}</div>,
+        })
+      } else {
+        message.success(`导入成功：共 ${total} 条`)
+      }
+      setAiModalOpen(false)
+      resetAiModal()
+      loadData()
+    } catch (err: any) {
+      message.error('导入失败: ' + (err?.message || '未知错误'))
+    } finally {
+      setAiImporting(false)
+    }
+  }
+
   const handleDownloadTemplate = async () => {
     try {
       const response = await questionAPI.downloadTemplate()
@@ -545,6 +628,9 @@ export default function QuestionBank() {
             </Button>
             <Button icon={<UploadOutlined />} onClick={() => setImportModalOpen(true)}>
               批量导入
+            </Button>
+            <Button icon={<RobotOutlined />} onClick={() => setAiModalOpen(true)}>
+              AI 智能识别
             </Button>
           </>
         }
@@ -769,6 +855,123 @@ export default function QuestionBank() {
               下载导入模板
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      {/* ===== AI 智能识别（Word → 题目） ===== */}
+      <Modal
+        title="AI 智能识别题目"
+        open={aiModalOpen}
+        onCancel={() => {
+          setAiModalOpen(false)
+          resetAiModal()
+        }}
+        width={880}
+        footer={[
+          <Button key="cancel" onClick={() => { setAiModalOpen(false); resetAiModal() }}>
+            关闭
+          </Button>,
+          <Button key="parse" disabled={!aiFile || aiParsing} onClick={handleAiParse}>
+            {aiQuestions.length ? '重新识别' : '开始识别'}
+          </Button>,
+          <Button
+            key="import"
+            type="primary"
+            loading={aiImporting}
+            disabled={!aiQuestions.length}
+            onClick={handleAiImport}
+          >
+            {`确认导入（${aiQuestions.filter((_, i) => !aiExcluded[i]).length} 题）`}
+          </Button>,
+        ]}
+      >
+        <div>
+          <div style={{ marginBottom: 12, color: 'var(--c-text-muted)', fontSize: 13 }}>
+            上传含题目的 Word（.docx）或文本文件，AI 会逐题识别出来供你核对。
+            旧版 .doc 请先在 Word 里「另存为」.docx。
+          </div>
+          <Upload
+            accept=".docx,.txt"
+            maxCount={1}
+            beforeUpload={(file) => {
+              setAiFile(file)
+              return false
+            }}
+            onRemove={() => setAiFile(null)}
+            fileList={aiFile ? [aiFile as any] : []}
+          >
+            <Button icon={<UploadOutlined />}>选择 Word 文件</Button>
+          </Upload>
+
+          {aiParsing && (
+            <div style={{ textAlign: 'center', padding: '40px 0' }}>
+              <Spin />
+              <div style={{ marginTop: 12, color: 'var(--c-text-muted)' }}>
+                AI 正在识别题目，请稍候（约 10—60 秒）…
+              </div>
+            </div>
+          )}
+
+          {!aiParsing && aiQuestions.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div style={{ marginBottom: 8, fontWeight: 600 }}>
+                共识别 {aiQuestions.length} 道题（已勾选 {aiQuestions.filter((_, i) => !aiExcluded[i]).length} 道）
+                <Button type="link" size="small" onClick={() => setAiExcluded({})}>全选</Button>
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    const m: Record<number, boolean> = {}
+                    aiQuestions.forEach((_, i) => { m[i] = true })
+                    setAiExcluded(m)
+                  }}
+                >
+                  全不选
+                </Button>
+              </div>
+              <div style={{ maxHeight: 420, overflowY: 'auto', border: '1px solid #eef2f7', borderRadius: 8, padding: 8 }}>
+                {aiQuestions.map((q: any, i: number) => (
+                  <div
+                    key={i}
+                    style={{
+                      display: 'flex',
+                      gap: 10,
+                      padding: '10px 8px',
+                      borderBottom: i < aiQuestions.length - 1 ? '1px solid #f1f4f8' : 'none',
+                    }}
+                  >
+                    <Checkbox
+                      checked={!aiExcluded[i]}
+                      onChange={(e) => setAiExcluded((prev) => ({ ...prev, [i]: !e.target.checked }))}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ marginBottom: 4 }}>
+                        <Tag color={q.type === 'multi_choice' ? 'gold' : q.type === 'true_false' ? 'green' : 'blue'}>
+                          {q.type_label}
+                        </Tag>
+                        {q.category ? <Tag>{q.category}</Tag> : null}
+                        {q.problem ? <Tag color="red">{q.problem}</Tag> : null}
+                        <span style={{ fontWeight: 600 }}>{i + 1}. {q.stem}</span>
+                      </div>
+                      {q.options && Object.keys(q.options).length > 0 && (
+                        <div style={{ color: '#4b5563', fontSize: 13, lineHeight: 1.7 }}>
+                          {Object.entries(q.options).map(([k, v]) => (
+                            <div key={k}>{k}. {String(v)}</div>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 13, marginTop: 4 }}>
+                        <span style={{ color: '#1762bb' }}>答案：{q.answer || '（空）'}</span>
+                        {q.analysis ? (
+                          <span style={{ color: '#6b7280', marginLeft: 16 }}>解析：{q.analysis}</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </Modal>
     </div>

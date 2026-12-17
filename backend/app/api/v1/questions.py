@@ -79,6 +79,32 @@ async def batch_import_questions(
     return result
 
 
+@router.post("/ai-parse", response_model=dict)
+async def ai_parse_questions(
+    file: UploadFile = File(...),
+    _admin=Depends(get_panel_admin),
+):
+    """AI 智能识别 Word/文本题库：只解析不落库，返回逐题列表供管理员确认。"""
+    from app.services import question_ai_import  # noqa: PLC0415
+
+    return await question_ai_import.parse_upload(file)
+
+
+@router.post("/ai-import", response_model=dict)
+async def ai_import_questions(
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_panel_admin),
+):
+    """导入经管理员确认的 AI 识别题目。"""
+    from app.services import question_ai_import  # noqa: PLC0415
+
+    items = payload.get("questions") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        return {"total": 0, "success": 0, "errors": [{"row": 0, "error": "缺少 questions 列表"}]}
+    return await question_ai_import.import_questions(db, items, current_user.id)
+
+
 @router.get("/template")
 async def download_import_template(
     _admin=Depends(get_panel_admin),
