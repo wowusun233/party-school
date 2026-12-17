@@ -381,22 +381,6 @@
 }
 
 
-/* 无封面占位：按类型给不同色块，比空白方块好看 */
-.content-thumb.thumb-ph {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 16rpx;
-}
-.ph-article { background: linear-gradient(135deg, #6C9BE8 0%, #4472C4 100%); }
-.ph-video { background: linear-gradient(135deg, #F2795F 0%, #1677FF 100%); }
-.ph-glyph {
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 44rpx;
-  font-weight: 600;
-}
-
-
 /* ══════════ 与首页统一：立体卡 + 蓝系 ══════════ */
 .review-entry {
   background: #FFFFFF;
