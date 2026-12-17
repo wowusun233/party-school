@@ -1,4 +1,4 @@
-<view class="container tab-content-safe {{careRootClass}} has-speak-bar">
+<view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="考试中心" show-back="{{careMode}}" />
 
   <!-- ═══════════ 关怀模式:两张大卡(删掉三分段 tab,只在这里不渲染) ═══════════ -->

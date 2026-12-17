@@ -58,4 +58,6 @@ class UserProfileResponse(BaseModel):
     created_at: datetime
     total_learning_minutes: float = 0.0
     completed_tests: int = 0
-    avg_score: float = 0.0
+    passed_tests: int | None = None
+    exam_scope: str | None = None
+    avg_score: float | None = None

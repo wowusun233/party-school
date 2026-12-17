@@ -1,14 +1,13 @@
-"""回归护栏：AI 助教（材料型）的行为不能被改坏。
+"""助教按问题组织回答，仍须遵守材料范围和出处要求。"""
 
-第二期给 `/ai/chat` 加了"没有 content_id 就走查询型助手"的分流。
-分流最容易出的事故是**顺手把助教的 prompt 也改了** —— 那是已经验收的功能。
-这里把助教模板的关键约束钉死：谁动了它，测试立刻红。
-"""
+from ai_models.service import (
+    ASSISTANT_SYSTEM_TEMPLATE,
+    CHAT_SYSTEM_TEMPLATE,
+    CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE,
+)
 
-from ai_models.service import ASSISTANT_SYSTEM_TEMPLATE, CHAT_SYSTEM_TEMPLATE
 
-
-class TestTutorTemplateUnchanged:
+class TestTutorTemplate:
     """助教必须继续"只读材料"。"""
 
     def test_still_scoped_to_the_material(self):
@@ -18,9 +17,17 @@ class TestTutorTemplateUnchanged:
         assert "这份材料未提及" in CHAT_SYSTEM_TEMPLATE
         assert "以下为材料外补充" in CHAT_SYSTEM_TEMPLATE
 
-    def test_still_uses_the_three_sections(self):
-        for section in ("【要点】", "【依据】", "【延伸】"):
-            assert section in CHAT_SYSTEM_TEMPLATE, section
+    def test_adapts_to_question(self):
+        for template in (CHAT_SYSTEM_TEMPLATE, CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE):
+            assert "指定的格式和句数" in template
+            assert "简单追问用一两句话" in template
+            for section in ("【要点】", "【依据】", "【延伸】"):
+                assert section not in template
+
+    def test_chunk_answers_keep_citations(self):
+        prompt = CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE.format(title="标题", chunks="[1] 原文")
+        assert "只依据上面这些片段回答" in prompt
+        assert "每一条结论后面标出处编号" in prompt
 
     def test_still_has_title_and_body_slots(self):
         # .format(title=..., body=...) 依赖这两个占位符

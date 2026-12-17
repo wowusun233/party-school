@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel
+from pydantic import model_validator, BaseModel
 
 
 class RecordCreate(BaseModel):
@@ -31,6 +31,20 @@ class RecordResponse(BaseModel):
     progress_percent: float
     read_ratio: float = 0.0
     target_seconds: int = 0
+    studied_seconds: int | None = None
+    required_seconds: int | None = None
+    remaining_seconds: int | None = None
+    is_completed: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def from_record(cls, value):
+        if isinstance(value, dict) or not getattr(value, "content", None):
+            return value
+        from app.services.record_service import progress_facts
+        return {**{k: getattr(value, k) for k in cls.model_fields if hasattr(value, k)},
+                **progress_facts(value.content, value)}
+
     status: str
     started_at: datetime
     completed_at: datetime | None = None

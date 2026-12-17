@@ -48,7 +48,7 @@
         <view class="progress-wrap" wx:if="{{isDirectVideo}}">
           <text class="progress-label">观看进度: {{progressPercent}}%<text wx:if="{{targetText}}"> · 已看 {{studiedText}} / 需 {{targetText}}</text></text>
           <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
-          <text class="progress-hint" wx:if="{{!completed && videoNeedText}}">观看满 {{videoNeedText}} 即算完成</text>
+          <text class="progress-hint" wx:if="{{!completed && videoNeedText}}">{{remainingText}} · 观看满 {{videoNeedText}} 即可完成</text>
           <text class="progress-hint done" wx:elif="{{completed}}">已完成学习</text>
         </view>
         <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
@@ -57,62 +57,56 @@
 
     <!-- Article Content -->
     <block wx:elif="{{contentType === 'article'}}">
-      <scroll-view class="article-scroll" scroll-y bindscroll="onArticleScroll" scroll-top="{{scrollTop}}">
-        <image wx:if="{{coverImageUrl}}" class="article-cover" src="{{coverImageUrl}}" mode="widthFix" />
-        <view class="article-header {{speakIndex === 0 ? 'speaking' : ''}}">
-          <text class="content-title">{{content.title}}</text>
-          <view class="content-meta-row">
-            <text class="meta-item">文章</text>
-            <text class="meta-item" wx:if="{{content.source}}">来源 {{content.source}}</text>
-          </view>
-          <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
+      <image wx:if="{{coverImageUrl}}" class="article-cover" bindload="onCoverReady" binderror="onCoverReady" src="{{coverImageUrl}}" mode="widthFix" />
+      <view class="article-header {{speakIndex === 0 ? 'speaking' : ''}}">
+        <text class="content-title">{{content.title}}</text>
+        <view class="content-meta-row">
+          <text class="meta-item">文章</text>
+          <text class="meta-item" wx:if="{{content.source}}">来源 {{content.source}}</text>
         </view>
+        <text class="content-summary" wx:if="{{content.summary}}">{{content.summary}}</text>
+      </view>
 
-        <!-- Rich text body -->
-        <view class="article-body {{speakIndex === 1 ? 'speaking' : ''}}">
-          <rich-text nodes="{{htmlNodes}}" wx:if="{{htmlNodes}}" />
-          <view class="article-text" wx:else>
-            <text>{{content.body_text || content.body || content.content || '暂无内容'}}</text>
-          </view>
+      <view wx:if="{{excerpt}}" style="background:#fff5d9;padding:24rpx;line-height:1.8;border-radius:16rpx;">
+        <view>引用原文及上下文</view><text selectable>{{excerpt}}</text>
+      </view>
+      <!-- Rich text body -->
+      <view class="article-body {{speakIndex === 1 ? 'speaking' : ''}}">
+        <rich-text nodes="{{htmlNodes}}" wx:if="{{htmlNodes}}" />
+        <view class="article-text" wx:else>
+          <text>{{content.body_text || content.body || content.content || '暂无内容'}}</text>
         </view>
+      </view>
 
-        <!-- Complete Button -->
-        <view class="complete-section">
-          <view class="progress-wrap">
-            <text class="progress-label">阅读进度: {{progressPercent}}%<text wx:if="{{targetText}}"> · 已学 {{studiedText}} / 需 {{targetText}}</text></text>
-            <progress percent="{{progressPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
-            <text class="progress-hint warn" wx:if="{{pausedTip}}">长时间未翻页，计时已暂停</text>
-            <text class="progress-hint" wx:elif="{{!completed && targetText}}">读完并学满 {{targetText}} 才计完成</text>
-            <text class="progress-hint done" wx:elif="{{completed}}">已完成学习</text>
-          </view>
-          <button
-            class="complete-btn {{completed ? 'completed' : ''}}"
-            bindtap="onMarkComplete"
-            disabled="{{completed}}"
-          >
-            {{completed ? '已完成学习' : '完成学习'}}
-          </button>
+      <!-- Complete Button -->
+      <view class="complete-section">
+        <view class="progress-wrap">
+          <text class="progress-label">正文已读 {{readPercent}}%<text wx:if="{{targetText}}"> · 已学 {{studiedText}}</text></text>
+          <progress percent="{{readPercent}}" stroke-width="6" activeColor="#D94234" backgroundColor="#EFEAE0" />
+          <text class="progress-hint warn" wx:if="{{pausedTip && !completed}}">长时间未翻页，计时已暂停</text>
+          <text class="progress-hint" wx:elif="{{!completed && targetText}}">{{remainingText}} · 正文读到 90% 且学习满 {{articleNeedText}} 即可完成</text>
+          <text class="progress-hint done" wx:elif="{{completed}}">已完成学习</text>
         </view>
-      </scroll-view>
+        <button
+          class="complete-btn {{completed ? 'completed' : submitting ? 'submitting' : ''}}"
+          bindtap="onMarkComplete"
+          disabled="{{completed || submitting}}" loading="{{submitting}}"
+        >
+          {{completed ? '已完成学习' : '完成学习'}}
+        </button>
+      </view>
     </block>
 
-    <!-- AI 助教：唯一入口，内容加载成功后才出现（图标是纯 CSS 画的机器人脸，无图片资源） -->
+    <!-- AI 助教：唯一入口，内容加载成功后才出现 -->
     <view class="agent-fab" bindtap="onOpenAgent">
-      <view class="agent-fab-antenna"></view>
-      <view class="agent-fab-face">
-        <view class="agent-fab-eyes">
-          <view class="agent-fab-eye"></view>
-          <view class="agent-fab-eye"></view>
-        </view>
-        <view class="agent-fab-mouth"></view>
-      </view>
+      <image src="/images/icons/ai-tutor.png" mode="aspectFit" style="width:100%;height:100%;display:block" aria-label="AI 助教" />
     </view>
   </block>
 
   <!-- Error state -->
   <view class="error-state" wx:elif="{{!loading}}">
     <text class="error-text">内容加载失败</text>
-    <button class="retry-btn" bindtap="loadContent" data-id="{{contentId}}">重新加载</button>
+    <button class="retry-btn" bindtap="onRetry">重新加载</button>
   </view>
 
   <care-speak-bar parts="{{speakParts}}" />

@@ -1,3 +1,4 @@
+const credentials = require('../../services/session-credentials')
 const api = require('../../services/api')
 const { formatTime } = require('../../utils/util')
 const { TEST_TYPE_MAP } = require('../../utils/constants')
@@ -19,17 +20,13 @@ Page({
     speakIndex: -1
   },
 
-  onLoad() {
-    const token = wx.getStorageSync('accessToken')
-    if (token) this.loadTests()
-  },
 
   onShow() {
     careModeUtil.applyCare(this)
     // 自定义 tabBar 组件内取不到当前页,必须由页面显式告知自己是谁
     careModeUtil.syncTabBar(this, 'exams')
     // Always refresh when returning to this tab (e.g., after finishing a test)
-    if (wx.getStorageSync('accessToken')) {
+    if (credentials.getAccess()) {
       this.loadTests()
     }
   },

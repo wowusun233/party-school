@@ -1,9 +1,7 @@
 const api = require('../../services/api')
+const { prepareReports } = require('../report-dimensions')
 const careModeUtil = require('../../utils/care-mode')
-const { formatTime } = require('../../utils/util')
-
-// Module-level cache — shared with detail page to avoid redundant API calls
-let evaluationCache = []
+const { beijingTime } = require('../../utils/study-links')
 
 Page({
   behaviors: [require('../../behaviors/care-mode')],
@@ -27,18 +25,23 @@ Page({
   },
 
   async loadHistory() {
+    const owner = require('../../stores/userStore').generation
+    if (owner !== this._owner) this.setData({ history: [], speakParts: [], speakText: '' })
+    this._owner = owner
     this.setData({ loading: true, error: '' })
     try {
       const res = await api.getEvaluationHistory()
       const items = res.evaluations || res.items || res.data || []
 
-      const mapped = (Array.isArray(items) ? items : []).map(item => {
-        const totalScore = this.normalizeScore(item.composite_score || item.total_score || item.score || 0)
-        const level = this.getScoreLevel(totalScore)
+      const reports = await prepareReports(Array.isArray(items) ? items : [])
+      if (owner !== require('../../stores/userStore').generation) return
+      const mapped = reports.map(item => {
+        const totalScore = this.normalizeScore(item.composite_score != null ? item.composite_score : item.total_score || item.score || 0)
+        const level = item.composite_score==null && item.total_score==null && item.score==null ? '暂无数据' : this.getScoreLevel(totalScore)
         return {
           ...item,
-          displayDate: formatTime(item.evaluation_date || item.created_at || item.date),
-          totalScore,
+          displayDate: beijingTime(item.evaluation_date || item.created_at || item.date),
+          totalScore: item.composite_score==null && item.total_score==null && item.score==null?'—':totalScore,
           level,
           // Colours must be precomputed: WXML {{ }} cannot call page methods
           levelColor: this.getLevelColor(level),
@@ -46,16 +49,15 @@ Page({
         }
       })
 
-      evaluationCache = mapped  // update shared cache
       this.setData({ history: mapped, loading: false })
       // 关怀模式:0 概览 → 1..N 每份报告(与页面的卡一一对应),最多念前 10 份
       const parts = [{ text: '共有' + mapped.length + '份历史评估报告。' }]
       mapped.slice(0, 10).forEach((h) => {
         parts.push({
-          text: (h.displayDate || '') + '，综合评估' + h.totalScore + '分，等级' + h.level + '。'
+          text: (h.displayDate || '') + (h.totalScore === '—' ? '，暂无综合分。' : '，综合评估' + h.totalScore + '分，等级' + h.level + '。')
         })
       })
-      this.setData({ speakParts: parts.map((text) => ({ text })) })
+      this.setData({ speakParts: parts })
     } catch (e) {
       this.setData({
         loading: false,
@@ -65,9 +67,7 @@ Page({
   },
 
   normalizeScore(score) {
-    if (score > 1 && score <= 10) return score * 10
-    if (score <= 1) return Math.round(score * 100)
-    return score
+    return Math.max(0, Math.min(100, Number(score) || 0))
   },
 
   getScoreLevel(score) {
@@ -93,8 +93,8 @@ Page({
   normalizeDimensions(dims) {
     if (!dims) return []
     if (Array.isArray(dims)) {
-      return dims.map(d => {
-        const percent = d.percent != null ? d.percent : Math.round(d.score || d.value || 0)
+      return dims.filter(d=>d.percent != null || d.score != null || d.value != null).map(d => {
+        const percent = d.percent != null ? d.percent : Math.round(d.score != null ? d.score : d.value)
         return {
           name: d.name || d.dimension || '',
           percent,
@@ -103,7 +103,7 @@ Page({
       })
     }
     if (typeof dims === 'object') {
-      return Object.keys(dims).map(key => {
+      return Object.keys(dims).filter(key => dims[key] != null).map(key => {
         const percent = Math.round(dims[key] || 0)
         return { name: key, percent, color: this.getScoreColor(percent) }
       })
@@ -113,10 +113,8 @@ Page({
 
   onItemTap(e) {
     const idx = e.currentTarget.dataset.index
-    // Store selected evaluation in global cache for detail page
-    const app = getApp()
-    app.globalData.selectedEvaluation = evaluationCache[idx]
-    wx.navigateTo({ url: `/subpkg-ai/evaluation/index?from=history&idx=${idx}` })
+    const report = this.data.history[idx]
+    if (report) wx.navigateTo({ url: '/subpkg-ai/evaluation/index?from=history&id=' + report.id })
   },
 
   onDeleteTap(e) {
@@ -136,13 +134,7 @@ Page({
         if (!res.confirm) return
         try {
           await api.deleteEvaluation(item.id)
-          const history = this.data.history.filter((_, i) => i !== idx)
-          evaluationCache = history  // keep shared cache in sync
-          const app = getApp()
-          if (app.globalData.selectedEvaluation && app.globalData.selectedEvaluation.id === item.id) {
-            app.globalData.selectedEvaluation = null
-          }
-          this.setData({ history })
+          await this.loadHistory()
           wx.showToast({ title: '已删除', icon: 'success' })
         } catch (err) {
           // request.js already surfaces the server message / 网络错误 toast

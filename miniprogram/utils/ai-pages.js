@@ -20,6 +20,9 @@ const AI_PATHS = [
   '/pages/learning/learning',
   '/pages/exams/exams',
   '/pages/profile/profile',
+  '/subpkg-learning/task-detail/index',
+  '/subpkg-learning/leaderboard/index',
+  '/subpkg-exam/test-taking/index',
   '/subpkg-learning/review/index',
   '/subpkg-learning/records/index',
   '/subpkg-exam/results/index',
@@ -37,7 +40,10 @@ const AI_PATHS = [
  * 后端 `sanitize_actions` 已经过滤过一轮，这里是**第二道**。
  */
 const AI_PARAMS = {
-  '/subpkg-learning/content-detail/index': ['content_id']
+  '/subpkg-learning/content-detail/index': ['content_id', 'task_id'],
+  '/subpkg-learning/task-detail/index': ['task_id'],
+  '/subpkg-exam/test-taking/index': ['mode'],
+  '/subpkg-learning/review/index': ['tab']
 }
 
 /** 底部 tab 页要用 switchTab，子包页用 navigateTo —— 用错 API 会直接失败 */
@@ -64,6 +70,7 @@ function cleanParams(path, params) {
   for (const k in params) {
     if (ok.indexOf(k) < 0) continue
     const v = params[k]
+    if (k === 'mode' && v !== 'practice' || k === 'tab' && v !== 'quiz') continue
     if (typeof v === 'number' && isFinite(v)) out[k] = v
     else if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, 64)
   }

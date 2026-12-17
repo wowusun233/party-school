@@ -4,68 +4,91 @@
   <!-- ① 底部对话面板 -->
   <block wx:if="{{open}}">
     <view class="af-mask" bindtap="onClose"></view>
-    <view class="af-sheet">
+    <view class="af-sheet {{expanded ? 'af-full' : ''}}" style="{{expanded ? 'top:' + topInset + 'px' : ''}}">
       <view class="af-head">
         <view class="af-robot s">
-          <view class="af-antenna"></view>
-          <view class="af-face">
-            <view class="af-eyes"><view class="af-eye"></view><view class="af-eye"></view></view>
-            <view class="af-mouth"></view>
-          </view>
+          <image src="/images/icons/ai-assistant.png" mode="aspectFit" style="width:100%;height:100%;display:block" aria-label="AI 助手" />
         </view>
         <view class="af-who">
           <view class="af-name">AI助手</view>
-          <view class="af-role">AI 智能助理</view>
+          <view class="af-role">{{sending ? '正在回复…' : '学习答疑与任务查询'}}</view>
         </view>
-        <view class="af-x" bindtap="onClose">✕</view>
+        <view class="af-control" bindtap="onResize">{{expanded ? '半屏' : '全屏'}}</view>
+        <view class="af-control" bindtap="onClose">收起</view>
       </view>
 
-      <scroll-view class="af-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
-        <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="af-msg-{{idx}}">
-          <view class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+      <scroll-view class="af-body" scroll-y bindtouchmove="onReadHistory" bindscrolltolower="onFollowLatest" scroll-into-view="{{scrollTarget}}" scroll-with-animation>
+        <view wx:if="{{!messages.length}}" class="af-welcome">
+          <view class="af-greeting">{{welcome}}</view>
+          <view>{{loggedIn ? '想先学什么？选一个问题，编辑后发送。' : '登录后可以查看学习计划、查询成绩或提问。'}}</view>
+          <view wx:if="{{!loggedIn}}" class="af-control" bindtap="onLogin">去登录 ›</view>
+        </view>
+        <view wx:for="{{messages}}" wx:key="index" wx:for-index="idx" id="af-msg-{{idx}}">
+          <view wx:if="{{item.tasks.length}}" class="af-plan">
+            <view class="af-plan-title">我的学习任务</view>
+            <view wx:if="{{item.taskSummary}}" class="af-task-info">{{item.taskSummary}}</view>
+            <view class="af-task" wx:for="{{item.tasks}}" wx:for-item="task" wx:key="id" data-id="{{task.id}}" bindtap="onAssignedTask">
+              <view class="af-task-title">{{task.title}}</view>
+              <view class="af-task-info">{{task.deadline ? '截止 ' + task.deadline : '无截止日期'}} · {{task.state}} {{task.time}} · {{task.progressText || '已完成 ' + task.progress + '%'}}</view>
+              <view class="af-task-link">{{task.action}} ›</view>
+            </view>
+          </view>
+          <view wx:elif="{{item.content || item.streaming}}" class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content || '正在整理回答…'}}</view>
+          <view class="af-error" wx:if="{{item.error}}">
+            <view>未能完成回复</view>
+            <view>{{item.error}}</view>
+            <view class="af-control" wx:if="{{!sending}}" data-index="{{idx}}" bindtap="onRetry">重新发送 ›</view>
+          </view>
           <!-- 参考资料：RAG 检索到的原文片段，点条目跳原文。
                默认收起（sourcesOpen=false）—— 答案本身才是主角，依据不该抢版面。
                ⚠️ 外层循环的索引变量是 idx（wx:for-index="idx"），不是 index。 -->
           <view wx:if="{{item.sources && item.sources.length}}" class="af-sources">
-            <view class="af-sources-head" data-index="{{idx}}" bindtap="onToggleSources">
-              <text class="af-sources-title">参考资料 ({{item.sources.length}})</text>
-              <text class="af-sources-arrow">{{item.sourcesOpen ? '▾' : '▸'}}</text>
+            <view class="af-sources-head {{item.sourcesOpen ? 'is-open' : ''}}"
+                  data-index="{{idx}}" bindtap="onToggleSources" hover-class="af-sources-pressed"
+                  aria-role="button" aria-label="{{item.sourcesOpen ? '收起' : '展开'}}参考资料，共{{item.sources.length}}条">
+              <text>参考资料（{{item.sources.length}}）</text>
+              <view class="af-sources-toggle">{{item.sourcesOpen ? '收起' : '展开'}}<view class="af-sources-arrow"></view></view>
             </view>
             <view wx:if="{{item.sourcesOpen}}" class="af-sources-body">
               <view
                 wx:for="{{item.sources}}"
                 wx:for-item="src"
-                wx:key="heading"
+                wx:key="number"
                 class="af-source-item"
-                data-content-id="{{src.content_id}}"
+                data-content-id="{{src.content_id}}" data-quote="{{src.text}}"
                 bindtap="onSourceTap"
               >
-                <text class="af-source-heading">{{src.heading || src.title}}</text>
-                <text class="af-source-text">{{src.text}}…</text>
+                <text class="af-source-heading">[{{src.number}}] {{src.heading || src.title || '原文'}}</text>
+                <text class="af-source-text">{{src.text}}</text>
               </view>
             </view>
           </view>
           <!-- 跳转按钮：由后端在正文之后单独发出（不在正文里放标记）。
                最多 2 个、文字最多 8 字，都是后端 sanitize 过的；前端仍会再校验路径。 -->
+          <view class="answer-tools" wx:if="{{item.role === 'assistant' && !item.error}}">
+            <text wx:if="{{item.content}}" data-index="{{idx}}" bindtap="onCopyAnswer">复制</text>
+            <text wx:if="{{!sending}}" data-index="{{idx}}" bindtap="onRetry">重新回答</text>
+          </view>
           <view class="af-acts" wx:if="{{item.actions.length > 0}}">
-            <view class="af-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="path"
+            <view class="af-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="label"
                   data-path="{{act.path}}" data-params="{{act.params}}"
                   bindtap="onActionTap" hover-class="af-act-hover">{{act.label}} →</view>
           </view>
         </view>
         <!-- 建议问题:空对话时当引导,有对话后当"再问点什么"(移动也是这么做的) -->
-        <view class="af-chips" wx:if="{{!sending}}">
-          <view class="af-chip" wx:for="{{suggestions}}" wx:key="*this"
+        <view class="af-chips" wx:if="{{loggedIn && !sending}}">
+          <view class="af-chip" wx:for="{{taskContext ? taskFollowups : suggestions}}" wx:key="*this"
                 data-q="{{item}}" bindtap="onPickSuggestion">{{item}}</view>
         </view>
       </scroll-view>
+      <view class="answer-stop" wx:if="{{sending}}" bindtap="onStopAnswer">停止生成</view>
 
-      <view class="af-foot">
+      <view class="af-foot" wx:if="{{loggedIn}}">
         <!-- 底栏两种形态,**高度完全一致**(切换时底栏不跳):
              打字态 = 输入框 + 话筒切换键 + ↑;语音态 = 键盘图标 + 整条「按住 说话」。
              ⚠️ 话筒键只是**切换键**(点它不录音),真正录音是按住那一条 ——
                 与中国移动关怀版 / 微信聊天的两步式一致(用户明确要求)。
-             ⚠️ 图标全部纯 CSS 画(与机器脸、↑ 同一套做法),不引图片资源。
+             ⚠️ 键盘和话筒图标使用 CSS 绘制。
              ⚠️ 录音中整条反色(米黄底 + 红字 + 红描边)= 正在听;手指滑出 = 取消丢弃。
              ⚠️ sending 时两种形态一起置灰。 -->
         <block wx:if="{{voiceMode}}">
@@ -88,7 +111,7 @@
           </view>
         </block>
         <block wx:else>
-          <input class="af-input" value="{{draft}}" placeholder="请输入您要咨询的内容"
+          <input class="af-input" value="{{draft}}" placeholder-class="af-placeholder" placeholder="请输入您要咨询的内容"
                  confirm-type="send" bindinput="onInput" bindconfirm="onSend" />
           <view class="af-mic {{sending ? 'disabled' : ''}}" bindtap="onToggleVoiceMode">
             <view class="af-mic-cap"></view>
@@ -103,16 +126,12 @@
   <!-- ② 圆形悬浮球(收起态):可拖动 + 右上角小 ✕ 完全关闭。
        ⚠️ 球只在"没展开面板 且 没被关掉"时显示。
        ⚠️ movable-area 必须显式给宽高(见 wxss 的注释)。 -->
-  <movable-area class="af-area" wx:if="{{!open && !dismissed}}">
+  <movable-area class="af-area" wx:if="{{!open && !dismissed && !inlineEntry}}">
     <movable-view class="af-ball" direction="all" damping="30"
                   x="{{ballX}}" y="{{ballY}}"
                   bindchange="onBallMove" bindtouchend="onBallEnd">
       <view class="af-robot s2" bindtap="onOpen">
-        <view class="af-antenna"></view>
-        <view class="af-face">
-          <view class="af-eyes"><view class="af-eye"></view><view class="af-eye"></view></view>
-          <view class="af-mouth"></view>
-        </view>
+        <image src="/images/icons/ai-float.png" mode="aspectFit" style="width:100%;height:100%;display:block" aria-label="AI 助手" />
       </view>
       <!-- 小 ✕:catchtap 阻止冒泡,否则会同时触发球的 onOpen -->
       <view class="af-close" catchtap="onDismiss">✕</view>

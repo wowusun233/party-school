@@ -1,3 +1,4 @@
+const credentials = require('../../services/session-credentials')
 /**
  * AI 助手悬浮窗。两个形态由 globalData.aiFloat 驱动:
  *   open=true  → 底部对话面板
@@ -12,13 +13,21 @@ const careModeUtil = require('../../utils/care-mode')
 const api = require('../../services/api')
 const { streamNdjson } = require('../../utils/stream')
 
-const SUGGESTIONS = ['我今天该干什么？', '我的考试成绩怎么样？', '帮我看看评估报告']
+const store = require('../../stores/userStore')
+const { learningIntent, answerLearning, TASK_FOLLOWUPS } = require('../../services/personal-assistant')
+function suggestionsFor(route) {
+  if (/exam|test-|quiz/.test(route)) return ['如何安排考前复习？', '我的考试成绩怎么样？', '我的学习计划']
+  if (/profile|evaluation/.test(route)) return ['帮我看看评估报告', '我还需要提升哪些方面？', '我的学习计划']
+  if (/learning|content|review/.test(route)) return ['我的学习计划', '如何高效复习所学内容？', '帮我制定复习提纲']
+  return ['我的学习计划', '我的考试成绩怎么样？', '帮我看看评估报告']
+}
 
 // 路径白名单抽到 utils/ai-pages.js —— 标准版和关怀版共用一份，
 // definitions.test.js 的 D 段也从那里比对（不再从这个文件抠）。
 const { isAllowed, goto } = require('../../utils/ai-pages')
 
 Component({
+  properties: { inlineEntry: { type: Boolean, value: false } },
   // 语音输入的编排(onMicTap / beginRecord / abortRecording / handleRecorded)来自
   // behaviors/voice-input.js;录音、授权、上传、按 maxLen 截断在 utils/asr.js(有护栏测试)。
   // 回填字段用默认的 draft —— 本组件的输入字段就叫 draft,无需覆写 applyVoiceText。
@@ -31,7 +40,10 @@ Component({
     messages: [],
     draft: '',
     sending: false,
-    suggestions: SUGGESTIONS,
+    suggestions: suggestionsFor(''),
+    taskFollowups: TASK_FOLLOWUPS,
+    taskContext: false,
+    expanded: false, loggedIn: false, welcome: '',
     scrollTarget: '',
     ballX: 0,
     ballY: ai.DEFAULT_Y
@@ -56,7 +68,7 @@ Component({
       // 正在录音必须先停掉并丢弃:每个页面的 <ai-float /> 都是新实例,
       // 不处理的话旧实例的麦克风会一直开着,识别结果还会写进已经没了的组件
       this.abortRecording()
-      if (this._conn && this._conn.abort) {
+      if (this._conn && this._conn.abort && !this.data.sending) {
         try { this._conn.abort() } catch (e) {}
         this._conn = null
       }
@@ -89,19 +101,39 @@ Component({
      */
     refreshCare() {
       this.setData({ careMode: !!careModeUtil.getCareState().careMode })
-      this.refreshVisible()
+      this.syncFromGlobal()
     },
 
     /** 把 globalData 的状态同步到界面 */
     syncFromGlobal() {
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
+      if (st.open && !this.data.open) {
+        const pages = getCurrentPages()
+        const page = pages[pages.length - 1] || {}
+        const user = store.data.userInfo || {}
+        const name = user.real_name || user.username
+        const hour = new Date().getHours()
+        const greeting = hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
+        this.setData({
+          welcome: name ? greeting + '，' + name : greeting,
+          suggestions: suggestionsFor(page.route || ''),
+          loggedIn: !!credentials.getAccess(),
+          topInset: (wx.getWindowInfo().statusBarHeight || 20) + 48
+        })
+      }
+      if (st.restoredDraft) {
+        this.setData({ draft: st.restoredDraft })
+        delete st.restoredDraft
+      }
       // 位置做边界夹紧:位置是持久的,换机型后旧坐标可能落到屏幕外
       const pos = ai.clampPos(st.pos, this.geo())
       if (!st.pos || st.pos.x !== pos.x || st.pos.y !== pos.y) {
         app.globalData.aiFloat = Object.assign({}, st, { pos })
       }
+      const last = (st.messages || []).slice(-1)[0]
       this.setData({
+        taskContext: !!(last && last.answerKind === 'tasks'),
         open: !!st.open,
         dismissed: !!st.dismissed,
         messages: st.messages || [],
@@ -117,7 +149,7 @@ Component({
       const info = wx.getWindowInfo()
       return {
         areaW: info.windowWidth,
-        areaH: info.windowHeight,
+        areaH: Math.max(120, info.windowHeight - (this.hasTabBar() ? 90 : 112)),
         ballSize: ai.BALL_SIZE,
         margin: ai.MARGIN
       }
@@ -170,17 +202,69 @@ Component({
     /** 写回 globalData(所有变更的唯一出口),并通知其他订阅者(同页只有一个实例,主要是保持一致) */
     commit(next) {
       getApp().globalData.aiFloat = next
-      this.syncFromGlobal()
       ai.notify(next)
     },
 
+    onReadHistory() { this._readingHistory = true },
+    onFollowLatest() { this._readingHistory = false },
+    onCopyAnswer(e) {
+      const msg = this.data.messages[Number(e.currentTarget.dataset.index)]
+      if (msg && msg.content) wx.setClipboardData({ data: msg.content })
+    },
+    onStopAnswer() {
+      if (!this.data.sending) return
+      const active = getApp().globalData.activeAssistant
+      if (active && active !== this && active._generation === store.generation) return active.onStopAnswer()
+      this._turn = (this._turn || 0) + 1
+      if (this._conn && this._conn.abort) this._conn.abort()
+      clearInterval(this._revealTimer)
+      this._revealTimer = null
+      this._pending = ''
+      const last = this.data.messages[this.data.messages.length - 1]
+      this.finishAssistant(last && last.content ? '' : '已停止生成')
+    },
+
     scrollToBottom() {
+      if (this._readingHistory) return
       const n = (this.data.messages || []).length
       if (n) this.setData({ scrollTarget: 'af-msg-' + (n - 1) })
     },
 
+    onResize() {
+      this.setData({ expanded: !this.data.expanded })
+    },
+
+    onLogin() {
+      this.onClose()
+      wx.navigateTo({ url: '/pages/login/index' })
+    },
+
+    onAssignedTask(e) {
+      const id = Number(e.currentTarget.dataset.id)
+      if (!id) return
+      this.onClose()
+      wx.navigateTo({ url: '/subpkg-learning/task-detail/index?task_id=' + id })
+    },
+
+    onRetry(e) {
+      const question = this.data.messages[Number(e.currentTarget.dataset.index) - 1]
+      if (!question || this.data.sending || question.role !== 'user') return
+      if (this.data.draft) return wx.showToast({ title: '请先处理输入框中的内容', icon: 'none' })
+      this.setData({ draft: question.content, voiceMode: false })
+      this.onSend({ recommendation: question.recommendation })
+    },
+
+    openForRecommendations(context) {
+      this.onOpen()
+      this.setData({ expanded: false,
+        suggestions: ['我最近哪些知识掌握得不好？', '帮我安排今天的学习内容。', '根据我的评估报告推荐学习资料。'] })
+      if (this.data.sending) return wx.showToast({ title: '请等当前回答完成', icon: 'none' })
+      this.setData({ voiceMode: false })
+      this.onSend({ recommendation: context })
+    },
+
     onOpen() {
-      this.commit(ai.toggleOpen(getApp().globalData.aiFloat, true))
+      this.commit(ai.reopen(getApp().globalData.aiFloat))
     },
 
     /** 面板的 ✕ / 点遮罩:收起成球(球还在,随时能再点开)。收起前先停录音并丢弃。 */
@@ -223,10 +307,11 @@ Component({
      * 这里先攒进 _pending,再按固定节奏吐字 —— 与 agent 页同一思路(50ms / 2 字,积压多了加速)。
      */
     pushDelta(piece) {
+      if (this._generation !== store.generation) return
       this._pending = (this._pending || '') + piece
       if (this._revealTimer) return
       this._revealTimer = setInterval(() => {
-        const buf = this._pending || ''
+        const buf = this._generation === store.generation ? this._pending || '' : ''
         if (!buf) {
           clearInterval(this._revealTimer)
           this._revealTimer = null
@@ -240,27 +325,62 @@ Component({
       }, 50)
     },
 
-    onSend() {
-      const text = String(this.data.draft || '').trim()
+    async sendLearningAnswer(text, kind, turn) {
+      try {
+        const result = await answerLearning(text, kind)
+        if (turn !== this._turn || this._generation !== store.generation) return
+        this.patchLastAssistant(() => result.reply)
+        const actions = result.tasks && result.tasks.length ? result.actions.slice(-1) : result.actions
+        actions.forEach(item => this.attachAction(item))
+        this.finishAssistant('', result)
+      } catch (_) {
+        if (turn !== this._turn || this._generation !== store.generation) return
+        this.finishAssistant(kind === 'tasks' ? '学习任务暂时无法读取，请稍后重试。' : '学习计划暂时无法整理，请稍后重试。')
+      }
+    },
+
+    onSend(event = {}) {
+      const rec = event.recommendation
+      const text = String(rec ? rec.question : this.data.draft || '').trim()
       if (!text || this.data.sending) return
+      this._readingHistory = false
+      const turn = this._turn = (this._turn || 0) + 1
+      if (!credentials.getAccess()) return this.onLogin()
+      this._generation = store.generation
+      getApp().globalData.activeAssistant = this
       this.setData({ draft: '' })
       this._pending = ''
       this._streamDone = false
 
+      const kind = learningIntent(text)
       const app = getApp()
-      let st = ai.appendMessage(app.globalData.aiFloat, { role: 'user', content: text })
-      st = ai.appendMessage(st, { role: 'assistant', content: '', streaming: true, sources: [], sourcesOpen: false })
+      let st = ai.appendMessage(app.globalData.aiFloat, { role: 'user', content: text, recommendation: rec || null })
+      st = ai.appendMessage(st, { role: 'assistant', content: '', streaming: true, sources: [], sourcesOpen: false, answerKind: kind })
       st.sending = true
       this.commit(st)
 
+      if (kind) return this.sendLearningAnswer(text, kind, turn)
+
       // 与 agent 页一致:只发有内容的消息(空的那条助手占位不能发出去)
       const messages = (st.messages || [])
-        .filter((m) => m.content && String(m.content).trim())
+        .filter((m, i, list) => !m.error && !(list[i + 1] && list[i + 1].error) && m.content && String(m.content).trim())
         .map((m) => ({ role: m.role, content: m.content }))
       // source 告诉后端这条对话来自哪个入口 —— 统计页要分渠道看用量。
       //  不能靠后端猜：标准版/关怀版/助教是两套 UI、两拨用户。
-      const payload = { messages, source: 'assistant' }
+      const payload = { messages, hidden_recommendations: require('../../services/recommendations').hiddenIds(), source: 'assistant' }
 
+      if (rec) {
+        payload.recommendation_ids = rec.ids
+        // 旧服不识别推荐上下文，直接使用当前卡片的可验证记录，避免把编号解释成知识库片段。
+        if (rec.legacy && rec.fallback) {
+          require('../../services/recommendations').legacyAnswer(rec, 'assistant').then(answer => {
+            if (!answer || turn !== this._turn) return
+            this.patchLastAssistant(() => answer)
+            this.finishAssistant()
+          })
+          return
+        }
+      }
       const conn = streamNdjson({
         url: '/ai/chat/stream',
         data: payload,
@@ -283,6 +403,7 @@ Component({
      *  前端**再校验一次**白名单（走 utils/ai-pages 的 isAllowed）。
      */
     attachAction(action) {
+      if (this._generation !== store.generation) return
       if (!action || !isAllowed(action.path)) return
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
@@ -298,7 +419,7 @@ Component({
         }
       }
       app.globalData.aiFloat = Object.assign({}, st, { messages: list })
-      if (this._alive) this.syncFromGlobal()
+      ai.notify(app.globalData.aiFloat)
     },
 
     /**
@@ -307,18 +428,27 @@ Component({
      *  后端保证 sources 事件在 done 之前发出，所以此刻最后一条助手消息一定是本轮答案。
      */
     attachSources(items) {
+      if (this._generation !== store.generation) return
       if (!Array.isArray(items) || !items.length) return
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
       const list = (st.messages || []).slice()
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].role === 'assistant') {
-          list[i] = Object.assign({}, list[i], { sources: items })
+          // 正文已收完，但打字动画可能尚未显示末尾的引用编号。
+          const answer = (list[i].content || '') + (this._pending || '')
+          const refs = new Set()
+          const groups = answer.match(/\[\s*\d+(?:\s*[,，、]\s*\d+)*\s*\]/g) || []
+          groups.forEach(group => group.match(/\d+/g).forEach(n => refs.add(Number(n))))
+          const numbered = items.map((src, index) => ({ ...src, number: src.number || index + 1 }))
+          const cited = numbered.filter(src => refs.has(src.number))
+          // 保留原编号，如 [1][3]。没有有效标注时不挂引用。
+          list[i] = Object.assign({}, list[i], { sources: cited })
           break
         }
       }
       app.globalData.aiFloat = Object.assign({}, st, { messages: list })
-      if (this._alive) this.syncFromGlobal()
+      ai.notify(app.globalData.aiFloat)
     },
 
     /** 展开/收起某条消息的「参考资料」。状态也写回 globalData，切页回来不会丢。 */
@@ -330,7 +460,8 @@ Component({
       if (!list[index]) return
       list[index] = Object.assign({}, list[index], { sourcesOpen: !list[index].sourcesOpen })
       app.globalData.aiFloat = Object.assign({}, st, { messages: list })
-      if (this._alive) this.syncFromGlobal()
+      // 只刷新当前折叠状态，避免翻阅历史回答时触发自动滚到底部。
+      this.setData({ messages: list })
     },
 
     /** 点参考资料条目：先收成小球再跳（与 onActionTap 同一行为：面板别挡着要看的页） */
@@ -340,7 +471,8 @@ Component({
       this.commit(ai.toggleOpen(getApp().globalData.aiFloat, false))
       // 走 utils/ai-pages 的 goto：content-detail 是子包页（navigateTo），
       // 且 content_id 的 query 拼装/过滤与动作按钮共用同一处（不自造 URL）。
-      goto('/subpkg-learning/content-detail/index', { content_id: contentId })
+      const quote = encodeURIComponent(String(e.currentTarget.dataset.quote || '').slice(0, 100))
+      wx.navigateTo({ url: '/subpkg-learning/content-detail/index?content_id=' + contentId + '&quote=' + quote })
     },
 
     /** 点动作按钮：先把面板收成小球，再跳页。 */
@@ -361,6 +493,7 @@ Component({
      *   那时不能再 setData —— **一律先写 globalData**,只有组件还活着才顺带刷新界面。
      */
     patchLastAssistant(fn) {
+      if (this._generation !== store.generation) return
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
       const list = (st.messages || []).slice()
@@ -373,43 +506,61 @@ Component({
       const next = Object.assign({}, st, { messages: list })
       next.lastAnswer = ai.lastAssistantText(next)
       app.globalData.aiFloat = next
-      if (this._alive) this.syncFromGlobal()
+      ai.notify(app.globalData.aiFloat)
     },
 
-    /** 收尾:清 streaming / sending;传 errorText 则把提示拼进气泡,避免永远转圈 */
-    finishAssistant(errorText) {
+    finishAssistant(errorText, localAnswer) {
+      if (this._generation !== store.generation) return
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
       const list = (st.messages || []).slice()
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].role === 'assistant') {
           const patch = { streaming: false }
-          if (errorText) {
-            patch.content = ((list[i].content || '') + (list[i].content ? '\n' : '')) + errorText
+          if (errorText) patch.error = errorText
+          if (localAnswer && localAnswer.tasks && localAnswer.tasks.length) {
+            patch.tasks = localAnswer.tasks
+            patch.taskSummary = localAnswer.summary
           }
           list[i] = Object.assign({}, list[i], patch)
           break
         }
       }
+      if (app.globalData.activeAssistant === this) app.globalData.activeAssistant = null
       const next = Object.assign({}, st, { messages: list, sending: false })
       next.lastAnswer = ai.lastAssistantText(next)
       app.globalData.aiFloat = next
-      if (this._alive) this.syncFromGlobal()
+      ai.notify(app.globalData.aiFloat)
     },
 
     /** 非流式兜底:基础库不支持分块、或流式失败时用(与 test-result 的处理一致) */
     fallbackChat(payload, streamErr) {
+      const turn = this._turn
+      if (this._fallbackTurn === turn && turn) return
+      this._fallbackTurn = turn
+      const last = this.data.messages[this.data.messages.length - 1]
+      if (this._pending || last && last.content) {
+        clearInterval(this._revealTimer)
+        this._revealTimer = null
+        this._pending = ''
+        return this.finishAssistant(streamErr || '网络中断，回答未完成，请重试。')
+      }
+      if (this._generation !== store.generation) return
       api.chatWithAgent(payload)
         .then((res) => {
+          if (turn !== this._turn) return
           const reply = (res && res.reply) || ''
           if (reply) {
+            ;(res.actions || []).forEach(a => this.attachAction(a))
             this.patchLastAssistant(() => reply)
+            this.attachSources(res.sources)
             this.finishAssistant()
           } else {
             this.finishAssistant((streamErr || '') + 'AI 这次没有返回内容，请再问一次。')
           }
         })
         .catch(() => {
+          if (turn !== this._turn || this._generation !== store.generation) return
           this.finishAssistant(streamErr || 'AI 助手暂时不可用，请稍后再试。')
         })
     }

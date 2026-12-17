@@ -86,7 +86,13 @@ _ADD_COLUMNS = {
     # 六维能力：存 **AI 的原始打分**（源数据，加权计算的输入）。
     #  老行是 NULL —— 读取一律走 ai_service.resolve_dimensions()，
     #    它会退回推导，保证新旧数据在"小程序"和"管理后台"两端表现一致。
-    "ai_evaluation_logs": [("dimensions", "JSON", None)],
+    "ai_evaluation_logs": [("dimensions", "JSON", None), ("evidence", "JSON", None)],
+    "review_items": [
+        ("review_errors", "INTEGER", "0"),
+        ("reviewed_at", "DATETIME", None),
+        ("last_question_id", "INTEGER", None),
+        ("last_answer", "VARCHAR(100)", None),
+    ],
 }
 
 

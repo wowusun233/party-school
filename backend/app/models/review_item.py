@@ -16,6 +16,7 @@ from sqlalchemy import (
     Enum as SAEnum,
     ForeignKey,
     Integer,
+    String,
     UniqueConstraint,
     func,
 )
@@ -70,6 +71,11 @@ class ReviewItem(Base):
     correct_streak: Mapped[int] = mapped_column(Integer, default=0)
     # 累计答错次数（用于识别高频错题）
     wrong_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 只累计微测验错误，考试/练习错误由 test_answers 汇总。
+    review_errors: Mapped[int] = mapped_column(Integer, default=0)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_question_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_answer: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     status: Mapped[ReviewStatusEnum] = mapped_column(
         SAEnum(ReviewStatusEnum, values_callable=lambda obj: [e.value for e in obj]),
         default=ReviewStatusEnum.pending,
@@ -84,3 +90,17 @@ class ReviewItem(Base):
             f"<ReviewItem(id={self.id}, user_id={self.user_id}, "
             f"{self.source_type}={self.source_id}, step={self.step}, due={self.due_at})>"
         )
+
+
+class ReviewEvent(Base):
+    """Immutable evidence. ReviewItem alone only retains the next due date."""
+    __tablename__ = "review_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    item_id: Mapped[int] = mapped_column(Integer, index=True)
+    source_id: Mapped[int] = mapped_column(Integer)
+    question_id: Mapped[Optional[int]] = mapped_column(Integer)
+    correct: Mapped[Optional[bool]]
+    due_at: Mapped[datetime] = mapped_column(DateTime)
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    mastered: Mapped[bool]

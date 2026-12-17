@@ -119,3 +119,52 @@ class TestFormatChunksForPrompt:
 
     def test_empty_returns_empty_string(self):
         assert retriever.format_chunks_for_prompt([]) == ""
+
+
+def test_merge_preserves_rank_and_removes_overlap_across_three_chunks():
+    a = _chunk(1, 0, "甲乙")
+    b = _chunk(2, 1, "乙丙")
+    c = _chunk(3, 2, "丙丁")
+    b.char_start, b.char_end = 1, 3
+    c.char_start, c.char_end = 2, 4
+    other = _chunk(4, 0, "最高分")
+    other.content_id = 9
+    result = retriever.merge_adjacent([other, b, a, c])
+    assert [chunk.text for chunk in result] == ["最高分", "甲乙丙丁"]
+    assert a.text == "甲乙"
+
+
+def test_prompt_and_cards_share_numbers_even_when_sections_repeat():
+    chunks = [_chunk(1, 0, "甲", "总纲"), _chunk(2, 1, "乙", "党员"),
+              _chunk(3, 3, "以此作为行动指南。", "总纲")]
+    merged = retriever.merge_adjacent(chunks)
+    prompt = retriever.format_chunks_for_prompt(merged)
+    cards = retriever.build_sources(merged, "行动指南是什么？")
+    assert "[1]（总纲）甲" in prompt and "[2]（党员）乙" in prompt and "[3]" not in prompt
+    assert [card["heading"] for card in cards] == ["总纲", "党员"]
+    assert "行动指南" in cards[0]["text"]
+
+
+def test_rerank_and_preview_use_question_without_bypassing_threshold(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    import numpy as np
+
+    chunks = [
+        _chunk(1, 0, "中国共产党党员的义务。", "第一章"),
+        _chunk(2, 2, "背景。" * 40 + "中国共产党以此作为行动指南。", "总纲"),
+        _chunk(3, 5, "中国共产党的行动指南是什么", "低分"),
+    ]
+    matrix = np.array([[0.81], [0.80], [0.47]])
+    monkeypatch.setattr(retriever.settings, "RAG_ENABLED", True)
+    monkeypatch.setattr(retriever.settings, "RAG_TOP_K", 1)
+    monkeypatch.setattr(retriever.settings, "RAG_SCORE_THRESHOLD", 0.48)
+    monkeypatch.setattr(retriever.embedding, "embedding_available", lambda: True)
+    monkeypatch.setattr(retriever.embedding, "encode_query", lambda _: np.array([1.0]))
+    monkeypatch.setattr(retriever.store, "load_all", AsyncMock(return_value=(chunks, matrix)))
+    result = asyncio.run(retriever.retrieve(None, "中国共产党的行动指南是什么？"))
+    assert len(result.sources) == 1
+    assert result.sources[0]["heading"] == "总纲"
+    assert "行动指南" in result.sources[0]["text"]
+    assert len(result.sources[0]["text"]) <= 80

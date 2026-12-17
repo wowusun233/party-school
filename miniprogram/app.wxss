@@ -142,3 +142,15 @@ nav-bar {
 .tag-failed { background: rgba(217,66,52,0.08); color: #D94234; }   /* 未通过 / 错误 */
 .tag-pending { background: #F6E8C9; color: #9A6111; }               /* 待开始 */
 .tag-muted { background: #EDE6CE; color: #9A948A; }                 /* 已结束 / 未作答 */
+
+/* 标准版主页面共用卡片和标题尺寸，关怀版由字号设置控制。 */
+.standard-tab .card, .standard-tab .rank-card, .standard-tab .feed {
+  border-radius: 28rpx;
+}
+.standard-tab .fi-title, .standard-tab .task-title, .standard-tab .content-title,
+.standard-tab .test-title, .standard-tab .menu-title {
+  font-size: 32rpx;
+  line-height: 1.5;
+  min-width: 0;
+  word-break: break-all;
+}

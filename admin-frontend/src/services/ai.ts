@@ -1,8 +1,31 @@
 import request from './request'
 
+export interface QueryHistory {
+  id: number
+  query_text: string
+  created_at: string
+  available: boolean
+  favorite: boolean
+}
+
+export interface QuerySelection { user_id?: number; org_id?: number }
+export interface QueryResult {
+  id?: number
+  answer_text: string
+  data: Record<string, string | number | null>[]
+  choices: (QuerySelection & {label: string})[]
+  filters: string[]
+  stats?: Record<string, number>
+  analysis: string
+  advice: string
+  source: string
+  chart_config?: { type: string; key: string }
+  suggested_questions: string[]
+}
+
 export const aiAPI = {
-  nlQuery: (data: { query_text: string }) =>
-    request.post('/ai/nl-query', data),
+  nlQuery: (data: QuerySelection & { query_text: string; parent_id?: number; replay_id?: number }) =>
+    request.post<unknown, QueryResult>('/ai/nl-query', data),
 
   getRecommendations: () => request.get('/ai/recommendations'),
 
@@ -18,10 +41,20 @@ export const aiAPI = {
     request.post('/ai/nl-query', { query_text: data.question }),
 
   getHistory: () =>
-    request.get('/ai/nl-query/history'),
+    request.get<unknown, QueryHistory[]>('/ai/nl-query/history'),
+  snapshot: (id: number) => request.get<unknown, QueryResult>(`/ai/nl-query/history/${id}`),
+  favorite: (id: number) => request.put(`/ai/nl-query/history/${id}/favorite`),
 
   getSuggestions: () => request.get('/ai/recommendations'),
 
-  // Deprecated — no equivalent in current backend spec; kept for existing page compatibility
   deleteConversation: (id: number) => request.delete(`/ai/nl-query/${id}`),
+}
+
+export async function download(path: string, name: string) {
+  const blob = await request.get<unknown, Blob>(path,{responseType:'blob'})
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = name
+  a.click()
+  setTimeout(()=> URL.revokeObjectURL(a.href),10000)
 }

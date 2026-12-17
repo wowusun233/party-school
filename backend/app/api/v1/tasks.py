@@ -71,10 +71,10 @@ async def get_task(
     # Filter archived/draft content for non-admin users (miniprogram)
     user_role = current_user.role.value if hasattr(current_user.role, 'value') else str(current_user.role)
     if user_role not in (UserRoleEnum.super_admin.value, UserRoleEnum.admin.value):
-        result.content_items = [
-            ci for ci in result.content_items
-            if ci.content and ci.content.status == ContentPubStatus.published
-        ]
+        from app.core.exceptions import NotFoundException
+        if not current_user.org_id or current_user.org_id != result.org_id or result.status == "draft":
+            raise NotFoundException("学习任务不存在")
+        return (await task_service.personal_tasks(db, [result], current_user.id))[0]
 
     return result
 

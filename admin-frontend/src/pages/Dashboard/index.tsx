@@ -1,46 +1,14 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { Skeleton, theme } from 'antd'
 import ReactECharts from 'echarts-for-react'
 import PageHeader from '../../components/PageHeader'
 import StatCard from '../../components/StatCard'
+import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
+import { useMetricResource } from '../../hooks/useMetricResource'
 import { statisticsAPI } from '../../services/statistics'
 import { useAuthStore } from '../../stores/authStore'
 
 const { useToken } = theme
-
-interface OverviewData {
-  total_users: number
-  active_users: number
-  completion_rate: number
-  pass_rate: number
-}
-
-interface CompletionByOrg {
-  org_name: string
-  rate: number
-}
-
-interface DailyActive {
-  date: string
-  count: number
-}
-
-interface LearningStatsData {
-  completion_by_org: CompletionByOrg[]
-  daily_active: DailyActive[]
-}
-
-const FALLBACK_OVERVIEW: OverviewData = {
-  total_users: 0,
-  active_users: 0,
-  completion_rate: 0,
-  pass_rate: 0,
-}
-
-const FALLBACK_LEARNING_STATS: LearningStatsData = {
-  completion_by_org: [],
-  daily_active: [],
-}
 
 const CHART_STYLE = {
   backgroundColor: '#FFFFFF',
@@ -68,54 +36,17 @@ function useChartHeight(baseHeight = 300): number {
   return height
 }
 
-/** 图表骨架：保留与真实图表一致的高度，避免加载完成时页面跳动 */
-function ChartSkeleton() {
-  return (
-    <Skeleton
-      active
-      title={false}
-      paragraph={{ rows: 6, width: ['100%', '100%', '100%', '100%', '100%', '60%'] }}
-    />
-  )
-}
-
 export default function Dashboard() {
   const user = useAuthStore((s) => s.user)
   const isAdmin = user?.role === 'super_admin' || user?.role === 'admin'
   const { token } = useToken()
 
-  const [loading, setLoading] = useState(true)
-  const [overview, setOverview] = useState<OverviewData>(FALLBACK_OVERVIEW)
-  const [learningStats, setLearningStats] = useState<LearningStatsData>(
-    FALLBACK_LEARNING_STATS,
-  )
-
+  const overviewState = useMetricResource(statisticsAPI.getOverview)
+  const learningState = useMetricResource(statisticsAPI.getLearning)
+  const overview = overviewState.data
+  const learningStats = learningState.data
+  const hasCompletion = overview?.completion_rate != null && overview.learning_record_count !== 0
   const chartHeight = useChartHeight(300)
-
-  const loadData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const [dashboardRes, learningRes] = await Promise.all([
-        statisticsAPI.getDashboard(),
-        statisticsAPI.getLearningStats(),
-      ])
-      if (dashboardRes) setOverview(dashboardRes)
-      if (learningRes) setLearningStats(learningRes)
-    } catch {
-      // API failed — keep empty state
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  // Auto-refresh every 30s
-  const loadDataRef = useRef(loadData)
-  loadDataRef.current = loadData
-  useEffect(() => {
-    loadData()
-    const timer = setInterval(() => loadDataRef.current(), 30000)
-    return () => clearInterval(timer)
-  }, [loadData])
 
   /* 完成率条形图：低于 60% 的支部标赭金，提示需重点跟进 */
   const barOption = {
@@ -193,7 +124,7 @@ export default function Dashboard() {
         smooth: 0.36,
         symbol: 'circle',
         symbolSize: 5.5,
-        showSymbol: false,
+        showSymbol: learningStats?.daily_active?.length === 1,
         data: learningStats?.daily_active?.map((d) => d.count) || [],
         lineStyle: { color: token.colorPrimary, width: 2.2 },
         itemStyle: { color: token.colorPrimary, borderColor: '#fff', borderWidth: 2 },
@@ -220,30 +151,30 @@ export default function Dashboard() {
       key: 'total_users',
       label: '总成员数',
       hint: '数据库党员总量',
-      value: overview?.total_users ?? 0,
+      value: overview?.total_users ?? '—',
       accent: 'blue' as const,
     },
     {
       key: 'active_users',
       label: '本月活跃学员',
       hint: '近 30 天有学习记录',
-      value: overview?.active_users ?? 0,
+      value: overview?.active_users ?? '—',
       accent: 'sky' as const,
     },
     {
       key: 'completion_rate',
       label: '学习完成率',
-      hint: '任务整体完成比例',
-      value: (overview?.completion_rate ?? 0).toFixed(1),
-      suffix: '%',
+      hint: overview?.learning_record_count === 0 ? '暂无学习记录' : '已完成记录占比',
+      value: hasCompletion ? overview!.completion_rate.toFixed(1) : '—',
+      suffix: hasCompletion ? '%' : undefined,
       accent: 'green' as const,
     },
     {
       key: 'pass_rate',
       label: '考试通过率',
-      hint: '已结束考试统计',
-      value: (overview?.pass_rate ?? 0).toFixed(1),
-      suffix: '%',
+      hint: overview && overview.pass_rate == null ? '暂无有效正式考试成绩' : '按有效正式考试统计',
+      value: overview?.pass_rate == null ? '—' : overview.pass_rate.toFixed(1),
+      suffix: overview?.pass_rate == null ? undefined : '%',
       accent: 'red' as const,
     },
   ]
@@ -256,9 +187,10 @@ export default function Dashboard() {
         subtitle="汇总全校党员学习进度、活跃情况与考试结果，数据每 30 秒自动刷新。"
       />
 
+      {overviewState.failed && <MetricFailure title="仪表盘指标加载失败" retry={overviewState.retry} />}
       {/* 指标卡：标签在左、大号衬线数字在右，左侧 2px 彩条标识语义 */}
       <div className="stat-grid">
-        {loading
+        {overviewState.loading
           ? Array.from({ length: 4 }).map((_, i) => (
               <div className="stat-card" key={i}>
                 <Skeleton active title={false} paragraph={{ rows: 2 }} />
@@ -276,6 +208,9 @@ export default function Dashboard() {
             ))}
       </div>
 
+      {learningState.failed && <div style={{ marginTop: 16 }}>
+        <MetricFailure title="学习趋势加载失败，以上仪表盘指标不受影响" retry={learningState.retry} />
+      </div>}
       {/* 图表：管理员看完成率分布，支部书记只看活跃趋势 */}
       <div
         style={{
@@ -299,14 +234,13 @@ export default function Dashboard() {
                 各支部学习完成率
               </h2>
               <p style={{ fontSize: 12, color: 'var(--c-text-faint)', marginTop: 5 }}>
-                按支部统计的任务完成比例，低于 60% 的支部需重点跟进
+                按支部统计学习记录中已完成的比例；不等于必修任务完成率
               </p>
             </div>
-            {loading ? (
-              <ChartSkeleton />
-            ) : (
+            <MetricPanel loading={learningState.loading} failed={learningState.failed}
+              hasRows={!!learningStats?.completion_by_org?.length} empty="暂无支部学习记录" height={chartHeight}>
               <ReactECharts option={barOption} style={{ height: chartHeight }} />
-            )}
+            </MetricPanel>
           </section>
         )}
         <section className="card-flat" style={{ padding: 24 }}>
@@ -325,11 +259,10 @@ export default function Dashboard() {
               每日产生学习行为的去重人数
             </p>
           </div>
-          {loading ? (
-            <ChartSkeleton />
-          ) : (
+          <MetricPanel loading={learningState.loading} failed={learningState.failed}
+            hasRows={!!learningStats?.daily_active?.length} empty="近 30 天暂无有效学习记录" height={chartHeight}>
             <ReactECharts option={lineOption} style={{ height: chartHeight }} />
-          )}
+          </MetricPanel>
         </section>
       </div>
     </div>

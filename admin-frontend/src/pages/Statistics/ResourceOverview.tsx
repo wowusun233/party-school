@@ -6,22 +6,10 @@
  *  内容与题库是**全局资产**（不属于某个支部），所以这几项不随 org 变；
  *    「党员数 / 学习任务数」是组织相关的，会随 org 变 —— 后端已经处理好。
  */
-import { useEffect, useState } from 'react'
-import { Card, Col, Row, Skeleton, message, theme } from 'antd'
+import { Card, Col, Row, Skeleton, theme } from 'antd'
+import { useMetricResource } from '../../hooks/useMetricResource'
+import { MetricFailure } from '../../components/MetricFeedback'
 import { statisticsAPI } from '../../services/statistics'
-
-interface ResourceOverview {
-  content_total: number
-  content_by_type: Record<string, number>
-  content_public: number
-  question_total: number
-  question_by_type: Record<string, number>
-  paper_total: number
-  task_total: number
-  org_total: number
-  member_total: number
-  top_categories: { name: string; count: number }[]
-}
 
 /** 后端返回的枚举 key 是英文，这里换成中文（找不到就原样显示） */
 /** 后端返回的是枚举值。
@@ -50,30 +38,7 @@ function breakdown(map: Record<string, number> | undefined) {
 
 export default function ResourceOverview({ orgId }: { orgId?: number }) {
   const { token } = theme.useToken()
-  const [data, setData] = useState<ResourceOverview | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    statisticsAPI
-      .getResources(orgId ? { org_id: orgId } : undefined)
-      .then((res: any) => {
-        if (alive) setData(res)
-      })
-      .catch((err: any) => {
-        //  必须把错误报出来 —— 静默吞掉会显示"暂无数据"，
-        // 把真 bug 藏起来（接口 500 时用户以为是"还没数据"）。踩过。
-        message.error(err?.response?.data?.message || '统计数据加载失败，请刷新重试')
-        if (alive) setData(null)
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [orgId])
+  const { data, loading, failed, retry } = useMetricResource(statisticsAPI.getResources, orgId)
 
   if (loading) {
     return (
@@ -82,6 +47,11 @@ export default function ResourceOverview({ orgId }: { orgId?: number }) {
       </Card>
     )
   }
+  if (failed) return (
+    <Card title="资源与题库概览" style={{ marginTop: 16 }}>
+      <MetricFailure title="资源与题库统计加载失败" retry={retry} />
+    </Card>
+  )
   if (!data) return null
 
   const cells = [

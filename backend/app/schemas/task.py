@@ -56,6 +56,7 @@ class TaskContentItemResponse(BaseModel):
     title: str
     content_type: str
     sort_order: int
+    study: dict | None = None
 
 
 class TaskResponse(BaseModel):
@@ -66,9 +67,11 @@ class TaskResponse(BaseModel):
     org_id: int | None = None
     org_name: str | None = None
     assigned_by: int | None = None
-    start_date: date
-    end_date: date
+    start_date: date | None = None
+    end_date: date | None = None
     status: TaskStatus
+    task_state: dict | None = None
+    remaining_seconds: int | None = None
     is_mandatory: bool
     content_count: int = 0
     created_at: datetime

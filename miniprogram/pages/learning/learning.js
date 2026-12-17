@@ -1,3 +1,5 @@
+const credentials = require('../../services/session-credentials')
+const { taskView, durationText } = require('../../services/study')
 const api = require('../../services/api')
 const careModeUtil = require('../../utils/care-mode')
 const speak = require('../../utils/speak-text')
@@ -39,11 +41,14 @@ Page({
     tasksLoaded: false
   },
 
-  onLoad() {
-    this.loadCurrentTab()
-  },
 
   onShow() {
+    const owner = require('../../stores/userStore').generation
+    if (owner !== this._owner) {
+      this._owner = owner
+      this.setData({ tasks: [], publicContents: [], careTask: null, reviewCount: 0, speakParts: [], speakText: '', tasksLoaded: false, reviewLoaded: false })
+    }
+    this.setData({ taskPage: 1, contentPage: 1 })
     careModeUtil.applyCare(this)
     // 自定义 tabBar 组件内取不到当前页,必须由页面显式告知自己是谁
     careModeUtil.syncTabBar(this, 'learning')
@@ -53,7 +58,7 @@ Page({
 
   // 今日复习角标（艾宾浩斯间隔复习）
   loadReviewCount() {
-    if (!wx.getStorageSync('accessToken')) return
+    if (!credentials.getAccess()) return
     api
       .getReviewSummary()
       .then((r) => {
@@ -71,7 +76,7 @@ Page({
   refreshCareView() {
     const tasks = this.data.tasks || []
     // 优先展示"还没做完的第一个任务",全做完就展示第一个
-    const pending = tasks.filter((t) => (t.my_progress_percent || 0) < 100)
+    const pending = tasks.filter(t => t.state && t.state.can_study)
     const careTask = pending.length ? pending[0] : (tasks.length ? tasks[0] : null)
     this.setData({
       careReviewDue: this.data.reviewCount || 0,
@@ -90,7 +95,7 @@ Page({
     if (this.data.tasksLoaded) {
       texts.push(
         careTask
-          ? '学习任务' + careTask.title + '，已完成' + (careTask.my_progress_percent || 0) + '%。'
+          ? '学习任务' + careTask.title + '，' + careTask.state.label + '，已完成' + (careTask.my_progress_percent || 0) + '%。'
           : '当前没有学习任务。'
       )
     }
@@ -105,7 +110,7 @@ Page({
 
   loadCurrentTab() {
     if (this.data.activeTab === 0) {
-      const token = wx.getStorageSync('accessToken')
+      const token = credentials.getAccess()
       if (token) this.loadTasks()
     } else {
       this.loadPublicContents()
@@ -127,7 +132,7 @@ Page({
     const index = parseInt(e.currentTarget.dataset.index)
     this.setData({ activeTab: index })
     if (index === 0 && this.data.tasks.length === 0) {
-      const token = wx.getStorageSync('accessToken')
+      const token = credentials.getAccess()
       if (token) this.loadTasks()
     } else if (index === 1 && this.data.publicContents.length === 0) {
       this.loadPublicContents()
@@ -141,16 +146,8 @@ Page({
       let items = res.items || res.data || res || []
       // Resolve relative image URLs + pre-compute duration display (WXML can't call .toFixed)
       items = items.map(item => {
-        const dur = item.video_duration || 0
-        let durText = ''
-        if (dur >= 60) {
-          durText = Math.floor(dur / 60) + '分' + (dur % 60) + '秒'
-        } else if (dur > 0) {
-          durText = dur + '秒'
-        }
         return {
-          ...item,
-          _durationText: durText,
+          ...taskView(item),
           cover_image_url: resolveUrl(item.cover_image_url || item.cover_url || item.thumbnail),
           cover_url: resolveUrl(item.cover_url || item.cover_image_url || item.thumbnail),
           thumbnail: resolveUrl(item.thumbnail || item.cover_image_url || item.cover_url),
@@ -171,20 +168,14 @@ Page({
   async loadPublicContents() {
     this.setData({ loading: true })
     try {
-      const res = await api.getPublicContents({ page: this.data.contentPage, page_size: 20 })
+      const params = { page: this.data.contentPage, page_size: 20 }
+      const res = credentials.getAccess() ? await api.getPublicStudy(params).catch(() => api.getPublicContents(params)) : await api.getPublicContents(params)
       let items = res.items || res.data || res || []
       // Resolve relative image URLs + pre-compute duration display (WXML can't call .toFixed)
       items = items.map(item => {
-        const dur = item.video_duration || 0
-        let durText = ''
-        if (dur >= 60) {
-          durText = Math.floor(dur / 60) + '分' + (dur % 60) + '秒'
-        } else if (dur > 0) {
-          durText = dur + '秒'
-        }
         return {
           ...item,
-          _durationText: durText,
+          _durationText: item.study ? durationText(item.study) : '暂无时长信息',
           cover_image_url: resolveUrl(item.cover_image_url || item.cover_url || item.thumbnail),
           cover_url: resolveUrl(item.cover_url || item.cover_image_url || item.thumbnail),
           thumbnail: resolveUrl(item.thumbnail || item.cover_image_url || item.cover_url),

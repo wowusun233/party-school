@@ -1,3 +1,6 @@
+const credentials = require('../../services/session-credentials')
+const { taskView, durationText } = require('../../services/study')
+const { authorized } = require('../../services/session')
 const api = require('../../services/api')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
@@ -47,12 +50,13 @@ Page({
       if (task) {
         const contentItems = (task.content_items || []).map(item => ({
           ...item,
-          progress: 0,
-          completed: false,
+          progress: item.study && item.study.progress_percent,
+          time: durationText(item.study || {}),
+          completed: !!(item.study && item.study.is_completed),
           duration: 0,
         }))
         this.setData({
-          task,
+          task: taskView(task),
           contentItems,
           progressPercent: task.my_progress_percent || 0,
           completedCount: task.my_completed_count || 0,
@@ -91,7 +95,7 @@ Page({
     ]
     ;(this.data.contentItems || []).forEach((it) => {
       const name = it.title || it.content_title || '未命名内容'
-      parts.push(name + '，' + (it.completed ? '已完成' : '未完成') + '。')
+      parts.push(name + '，' + (it.completed ? '已完成' : it.time || '未完成') + '。')
     })
     this.setData({
       speakParts: parts.map((text) => ({ text })),
@@ -103,24 +107,25 @@ Page({
     return new Promise((resolve, reject) => {
       const app = getApp()
       const baseUrl = app.globalData.apiBase || 'http://localhost:8001/api/v1'
-      wx.request({
+      authorized({
         url: `${baseUrl}/tasks/${taskId}`,
-        header: { 'Authorization': `Bearer ${wx.getStorageSync('accessToken')}` },
+        header: { 'Authorization': `Bearer ${credentials.getAccess()}` },
         success: (resp) => {
-          const t = resp.data
+          const t = resp.statusCode === 200 && resp.data
           if (t) {
             const items = (t.content_items || []).map(item => ({
               ...item,
-              progress: 0,
-              completed: false,
+              progress: item.study && item.study.progress_percent,
+              time: durationText(item.study || {}),
+              completed: !!(item.study && item.study.is_completed),
               duration: 0,
             }))
             this.setData({
-              task: t,
+              task: taskView(t),
               contentItems: items,
-              progressPercent: 0,
-              completedCount: 0,
-              progressFromServer: false,
+              progressPercent: t.my_progress_percent || 0,
+              completedCount: t.my_completed_count || 0,
+              progressFromServer: !!t.task_state,
               loading: false
             })
             this.loadProgress(items)
@@ -157,7 +162,7 @@ Page({
       const task = items.find(t => t.id == this.data.taskId)
       if (task) {
         this.setData({
-          task,
+          task: taskView(task),
           progressPercent: task.my_progress_percent || 0,
           completedCount: task.my_completed_count || 0
         })
@@ -178,12 +183,13 @@ Page({
       let completedCount = 0
       const updatedItems = items.map(item => {
         const record = records.find(r => r.content_id === item.content_id && r.task_id == taskId)
-        const progress = record ? (record.progress_percent || 0) : 0
-        const completed = progress >= 100
+        const progress = record ? record.progress_percent : item.study && item.study.progress_percent
+        const completed = record ? record.is_completed === true || record.status === 'completed' : !!(item.study && item.study.is_completed)
         if (completed) completedCount++
         return {
           ...item,
           progress,
+          time: durationText(record || item.study || {}),
           completed,
           duration: record ? (record.duration_seconds || 0) : 0,
         }
@@ -196,7 +202,7 @@ Page({
         patch.progressPercent = total > 0 ? Math.round((completedCount / total) * 100) : 0
         patch.completedCount = completedCount
       }
-      this.setData(patch)
+      this.setData(patch, () => this.refreshSpeakText())
     } catch (e) {
       // Silent fail — items will show without per-item progress
       // Progress from task-level data (my_progress_percent) is still shown
@@ -204,6 +210,7 @@ Page({
   },
 
   onContentItemTap(e) {
+    if (!this.data.task.state.can_study && this.data.task.state.code !== 'completed') return wx.showToast({ title: this.data.task.state.label, icon: 'none' })
     const contentId = e.currentTarget.dataset.contentId
     if (contentId) {
       const taskId = this.data.taskId
@@ -218,7 +225,7 @@ Page({
     // Find the first uncompleted content item and navigate to it
     const nextItem = this.data.contentItems.find(item => !item.completed)
     if (nextItem) {
-      wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${nextItem.content_id}` })
+      wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${nextItem.content_id}&task_id=${this.data.taskId}` })
     }
   },
 

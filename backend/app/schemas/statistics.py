@@ -8,10 +8,12 @@ class OverviewStats(BaseModel):
     active_users: int = 0
     total_contents: int = 0
     completion_rate: float = 0.0
+    learning_record_count: int | None = None
     avg_study_hours: float = 0.0
+    avg_study_seconds: int | None = None
     total_exams: int = 0
-    avg_score: float = 0.0
-    pass_rate: float = 0.0
+    avg_score: float | None = None
+    pass_rate: float | None = None
 
 
 class LearningStats(BaseModel):

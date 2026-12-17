@@ -20,10 +20,19 @@ PAGES: list[dict] = [
     {"path": "/pages/exams/exams", "title": "考试中心", "desc": "待考、进行中、已完成的考试", "params": []},
     {"path": "/pages/profile/profile", "title": "我的", "desc": "个人信息与各项统计", "params": []},
     {
+        "path": "/subpkg-learning/task-detail/index", "title": "任务详情", "desc": "当前组织的学习任务", "params": ["task_id"],
+    },
+    {
+        "path": "/subpkg-learning/leaderboard/index", "title": "学习排行榜", "desc": "学习积分", "params": [],
+    },
+    {
+        "path": "/subpkg-exam/test-taking/index", "title": "自主练习", "desc": "仅支持 mode=practice", "params": ["mode"],
+    },
+    {
         "path": "/subpkg-learning/review/index",
         "title": "我的复习",
         "desc": "今天要复习的内容，可以直接开始答题",
-        "params": [],
+        "params": ["tab"],
     },
     {
         "path": "/subpkg-learning/records/index",
@@ -56,7 +65,7 @@ PAGES: list[dict] = [
         #  必须带 content_id 才能打开 —— 没有它页面会一直停在「加载中」
         #    （看 content-detail 的 onLoad：`if (contentId) {...}`，没 id 就什么都不做，
         #      而 loading 初始为 true，只有 loadContent 才会置 false）。
-        "params": ["content_id"],
+        "params": ["content_id", "task_id"],
     },
 ]
 

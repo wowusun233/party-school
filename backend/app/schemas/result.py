@@ -60,8 +60,9 @@ class TestResultResponse(BaseModel):
     start_time: datetime | None = None
     submit_time: datetime | None = None
     total_score: float | None = None
-    score: float = 0.0
-    max_score: float = 0.0
+    score: float | None = None
+    max_score: float | None = None
+    test_type: str | None = None
     is_passed: bool | None = None
     status: str
     answers: list[AnswerResultResponse] = []

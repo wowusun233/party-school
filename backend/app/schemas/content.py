@@ -80,6 +80,7 @@ class ContentStatusUpdate(BaseModel):
 
 
 class ContentResponse(BaseModel):
+    study: dict | None = None
     model_config = {"from_attributes": True}
     id: int
     title: str

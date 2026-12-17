@@ -371,8 +371,6 @@ async def get_user_tasks(
     params: PaginationParams,
 ) -> dict[str, Any]:
     """Return active tasks assigned to a user's branch (org) with per-user progress. Only active tasks are visible to users."""
-    from sqlalchemy import func as sa_func
-
     query = (
         select(LearningTask)
         .options(
@@ -381,7 +379,7 @@ async def get_user_tasks(
                 TaskContentItem.content
             ),
         )
-        .where(LearningTask.org_id == org_id)
+        .where(LearningTask.org_id == org_id, LearningTask.org_id.isnot(None))
         .where(LearningTask.status == TaskStatusEnum.active)
         .order_by(LearningTask.created_at.desc())
     )
@@ -393,43 +391,34 @@ async def get_user_tasks(
         page_size=params.page_size,
     )
 
-    # Filter out archived/draft content — miniprogram users should only see published items
-    from app.models.learning_content import ContentStatusEnum as ContentPubStatus
-    for task in result["items"]:
-        task.content_items = [
-            ci for ci in task.content_items
-            if ci.content and ci.content.status == ContentPubStatus.published
-        ]
+    result["items"] = await personal_tasks(db, result["items"], user_id)
+    return result
 
-    # Compute per-task progress for the current user
-    task_ids = [t.id for t in result["items"]]
-    if task_ids:
-        progress_query = (
-            select(
-                LearningRecord.task_id,
-                sa_func.count(LearningRecord.id).label("completed"),
-            )
-            .where(
-                LearningRecord.user_id == user_id,
-                LearningRecord.task_id.in_(task_ids),
-                LearningRecord.status == RecordStatusEnum.completed,
-            )
-            .group_by(LearningRecord.task_id)
-        )
-        progress_rows = (await db.execute(progress_query)).all()
-        progress_map = {row.task_id: row.completed for row in progress_rows}
 
-        # Convert ORM objects to dicts via Pydantic so we can inject progress fields
-        from app.schemas.task import TaskResponse as TaskResponseSchema
+async def personal_tasks(db, tasks, user_id):
+    """只读过滤，避免修改 ORM 关系导致在后续提交时删除任务项。"""
+    from app.schemas.task import TaskResponse
+    from app.services.record_service import progress_facts
+    from app.services.task_state import task_state
 
-        enriched: list[dict[str, Any]] = []
-        for task in result["items"]:
-            task_dict = TaskResponseSchema.model_validate(task, from_attributes=True).model_dump()
-            completed = progress_map.get(task.id, 0)
-            total = task.content_count
-            task_dict["my_completed_count"] = completed
-            task_dict["my_progress_percent"] = round((completed / total) * 100) if total > 0 else 0
-            enriched.append(task_dict)
-        result["items"] = enriched
-
+    if not tasks:
+        return []
+    rows = await db.scalars(select(LearningRecord).where(
+        LearningRecord.user_id == user_id, LearningRecord.task_id.in_([t.id for t in tasks])))
+    records = {(r.task_id, r.content_id): r for r in rows}
+    result = []
+    for task in tasks:
+        data = TaskResponse.model_validate(task).model_dump()
+        items = []
+        for ci, item in zip(task.content_items, data["content_items"]):
+            if ci.content and ci.content.status == "published":
+                item["study"] = progress_facts(ci.content, records.get((task.id, ci.content_id)))
+                items.append(item)
+        done = sum(i["study"]["is_completed"] for i in items)
+        total = len(items)
+        data.update(content_count=total, content_items=items, my_completed_count=done,
+                    my_progress_percent=round(100 * done / total) if total else 0,
+                    remaining_seconds=sum(i["study"]["remaining_seconds"] for i in items) if items else None,
+                    task_state=task_state(task, total > 0 and done == total))
+        result.append(data)
     return result

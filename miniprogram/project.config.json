@@ -1,7 +1,7 @@
 {
   "description": "数智党校学习系统",
   "packOptions": {
-    "ignore": [],
+    "ignore": [{"type": "folder", "value": "tests"}],
     "include": []
   },
   "setting": {

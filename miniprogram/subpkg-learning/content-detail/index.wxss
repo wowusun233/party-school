@@ -2,9 +2,6 @@
   padding: 0;
 }
 
-/* AI 助教悬浮球：只在内容详情页出现，右下角不挡「标记为完成」按钮
-   图标为纯 CSS 绘制的机器人脸（朱红底 + 白脸 + 深红眼/微笑 + 天线点），
-   不依赖图片资源，任何分辨率都清晰，改主色只需改这里的 #D94234 / #A82A20。 */
 .agent-fab {
   position: fixed;
   right: 32rpx;
@@ -13,58 +10,12 @@
   width: 96rpx;
   height: 96rpx;
   border-radius: 50%;
-  background: #D94234;
-  box-shadow: 0 6rpx 20rpx rgba(217,66,52,0.3);
+  background: linear-gradient(145deg, #FFE9A6, #FFB54D); box-sizing: border-box; padding: 2px;
+  box-shadow: 0 6rpx 20rpx rgba(23,47,79,.22);
 }
 
 .agent-fab:active {
   opacity: 0.85;
-}
-
-/* 天线点 */
-.agent-fab-antenna {
-  position: absolute;
-  left: 41rpx;
-  top: 8rpx;
-  width: 14rpx;
-  height: 14rpx;
-  border-radius: 50%;
-  background: #FFFFFF;
-}
-
-/* 脸板 */
-.agent-fab-face {
-  position: absolute;
-  left: 18rpx;
-  top: 23rpx;
-  width: 60rpx;
-  height: 46rpx;
-  border-radius: 15rpx;
-  background: #FFFFFF;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-
-.agent-fab-eyes {
-  display: flex;
-  gap: 9rpx;
-  margin-bottom: 5rpx;
-}
-
-.agent-fab-eye {
-  width: 10rpx;
-  height: 16rpx;
-  border-radius: 5rpx;
-  background: #A82A20;
-}
-
-.agent-fab-mouth {
-  width: 18rpx;
-  height: 5rpx;
-  border-radius: 3rpx;
-  background: #A82A20;
 }
 
 .loading-wrap {
@@ -130,10 +81,6 @@
 }
 
 /* Article */
-.article-scroll {
-  height: 100vh;
-}
-
 .article-cover {
   width: 100%;
   display: block;
@@ -148,7 +95,6 @@
 .article-body {
   background: #fff;
   padding: 30rpx;
-  min-height: 60vh;
   font-size: 32rpx;
   line-height: 2;
   color: #24211C;
@@ -185,7 +131,7 @@
   opacity: 0.8;
 }
 
-.complete-btn[disabled] {
+.complete-btn.submitting {
   background: #CFC8B8;
   color: #fff;
 }

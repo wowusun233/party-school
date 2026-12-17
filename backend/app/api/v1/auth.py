@@ -17,7 +17,14 @@ from app.schemas.auth import (
     ZhelibanLoginRequest,
 )
 from app.schemas.common import MessageResponse
-from app.services import auth_service, zheliban_service
+from app.services import auth_service
+
+try:
+    import app.services.zheliban_service as zheliban_service
+except ModuleNotFoundError as exc:
+    if exc.name != "app.services.zheliban_service":
+        raise
+    zheliban_service = None
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
@@ -38,24 +45,9 @@ async def _build_profile(user: User, db: AsyncSession) -> dict:
     total_seconds = duration_result.scalar() or 0
     total_learning_minutes = round(total_seconds / 60, 1)
 
-    # Completed tests count
-    completed_result = await db.execute(
-        select(func.count(TestResult.id)).where(
-            TestResult.user_id == user.id,
-            TestResult.status.in_([ResultStatusEnum.submitted, ResultStatusEnum.graded]),
-        )
-    )
-    completed_tests = completed_result.scalar() or 0
-
-    # Average score
-    avg_result = await db.execute(
-        select(func.coalesce(func.avg(TestResult.total_score), 0)).where(
-            TestResult.user_id == user.id,
-            TestResult.status.in_([ResultStatusEnum.submitted, ResultStatusEnum.graded]),
-            TestResult.total_score.isnot(None),
-        )
-    )
-    avg_score = round(float(avg_result.scalar() or 0), 1)
+    from app.services.participation import exam_summary
+    scores = await exam_summary(db, TestResult.user_id == user.id)
+    completed_tests, avg_score = scores["completed_tests"], scores["avg_score"]
 
     # Resolve org_name via explicit query (avoids lazy-load in async context)
     org_name = ""
@@ -82,6 +74,8 @@ async def _build_profile(user: User, db: AsyncSession) -> dict:
         "created_at": user.created_at,
         "total_learning_minutes": total_learning_minutes,
         "completed_tests": completed_tests,
+        "passed_tests": scores["passed_tests"],
+        "exam_scope": "formal_best",
         "avg_score": avg_score,
     }
 
@@ -108,6 +102,8 @@ async def zheliban_login(
     没有真实资质时设置 ``ZHELIBAN_MOCK=true``，可用 ``mock`` 或
     ``mock:用户名`` 作为 ticket_id 做完整演示。
     """
+    if zheliban_service is None:
+        raise HTTPException(status_code=503, detail="浙里办登录服务未安装")
     user = await zheliban_service.login_with_ticket(db, body.ticket_id)
     tokens = auth_service.create_tokens(user)
     tokens["user"] = await _build_profile(user, db)
@@ -117,6 +113,8 @@ async def zheliban_login(
 @router.get("/zheliban/status")
 async def zheliban_status():
     """前端据此决定是否展示「模拟浙里办免登」入口。"""
+    if zheliban_service is None:
+        return {"enabled": False, "configured": False, "mock": False}
     return zheliban_service.status_info()
 
 

@@ -42,24 +42,24 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.loadAll().then(() => wx.stopPullDownRefresh())
+    (this.data.board === 'org' ? this.loadOrgs() : this.loadAll()).then(() => wx.stopPullDownRefresh())
   },
 
   async loadAll() {
-    this.setData({ loading: true })
+    const seq = this._seq = (this._seq || 0) + 1
+    this.setData({ loading: true, errMsg: '' })
     try {
       const [lbRes, statsRes] = await Promise.all([
         api.getLeaderboard({ period: this.data.period, scope: this.data.scope, limit: 50 }),
         api.getMyStudyStats()
       ])
+      if (seq !== this._seq) return
       const lb = (lbRes && (lbRes.data || lbRes)) || {}
       const st = (statsRes && (statsRes.data || statsRes)) || {}
-      const MEDALS = ['🥇', '🥈', '🥉']
       let entries = (lb.entries || []).map((e) => ({
         ...e,
         initial: (e.real_name || '学').slice(0, 1),
-        avatarSrc: avatarOfUser(e),
-        medal: MEDALS[e.rank - 1] || ''
+        avatarSrc: avatarOfUser(e)
       }))
       this.setData({
         entries,
@@ -77,6 +77,7 @@ Page({
         loading: false
       })
     } catch (e) {
+      if (seq !== this._seq) return
       const msg = (e && (e.message || e.errMsg || e.msg)) || JSON.stringify(e)
       console.error('[排行榜] 加载失败', e)
       this.setData({ loading: false, entries: [], errMsg: String(msg).slice(0, 120) })
@@ -96,17 +97,19 @@ Page({
     const b = e.currentTarget.dataset.board
     if (!b || b === this.data.board) return
     this.setData({ board: b })
-    if (b === 'org' && this.data.orgEntries.length === 0) this.loadOrgs()
+    if (b === 'org') this.loadOrgs()
+    else this.loadAll()
   },
 
   // 支部榜
   async loadOrgs() {
-    this.setData({ orgLoading: true })
+    const seq = this._seq = (this._seq || 0) + 1
+    this.setData({ orgLoading: true, errMsg: '' })
     try {
       const res = await api.getOrgLeaderboard({ period: this.data.period, limit: 50 })
+      if (seq !== this._seq) return
       const d = (res && (res.data || res)) || {}
-      const MEDALS = ['🥇', '🥈', '🥉']
-      const entries = (d.entries || []).map((x) => ({ ...x, medal: MEDALS[x.rank - 1] || '' }))
+      const entries = d.entries || []
       this.setData({
         orgEntries: entries,
         myOrgRank: d.my_org_rank || 0,
@@ -115,6 +118,7 @@ Page({
         orgLoading: false
       })
     } catch (e) {
+      if (seq !== this._seq) return
       const msg = (e && (e.message || e.errMsg || e.msg)) || JSON.stringify(e)
       console.error('[支部榜] 加载失败', e)
       this.setData({ orgLoading: false, errMsg: String(msg).slice(0, 120) })

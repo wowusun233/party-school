@@ -115,6 +115,9 @@ async def get_admin_or_scope_org(
     from app.models.user import UserRoleEnum
     role = current_user.role.value if hasattr(current_user.role, 'value') else str(current_user.role)
     if role == UserRoleEnum.branch_secretary.value:
+        if not current_user.org_id:
+            from fastapi import HTTPException
+            raise HTTPException(403, "未绑定组织")
         return current_user.org_id
     return None
 

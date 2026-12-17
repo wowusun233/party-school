@@ -1,6 +1,10 @@
+const credentials = require('../../services/session-credentials')
+const store = require('../../stores/userStore')
+const { authorized } = require('../../services/session')
 const api = require('../../services/api')
 const config = require('../../config/index')
 const careModeUtil = require('../../utils/care-mode')
+const { learningIntent, answerLearning, TASK_FOLLOWUPS } = require('../../services/personal-assistant')
 
 // 首屏引导问题：固定三条（便宜、快）
 const QUICK_ASKS = [
@@ -24,6 +28,13 @@ Page({
     require('../../behaviors/voice-input'),
   ],
   onShow() {
+    if (this._owner != null && this._owner !== store.generation) {
+      this.stopNetwork()
+      this.clearReveal()
+      this.setData({messages: [], sending: false, input: ''})
+      this._reportId = null
+    }
+    this._owner = store.generation
     careModeUtil.applyCare(this)
   },
 
@@ -51,6 +62,12 @@ Page({
   aborted: false,     // 用户点了「停止生成」：此时请求中断属于预期行为，不能触发兜底重发
 
   onLoad(options) {
+    this._owner = store.generation
+    const channel = this.getOpenerEventChannel && this.getOpenerEventChannel()
+    if (channel && channel.on) channel.on('studyPrompt', (prompt) => {
+      if (prompt && typeof prompt === "object" && prompt.text) { this._reportId = prompt.reportId; prompt = prompt.text }
+      if (typeof prompt === 'string' && prompt.trim()) this.send(prompt)
+    })
     this.setData({
       contentId: options.content_id || '',
       scope: decodeURIComponent(options.title || ''),
@@ -93,6 +110,7 @@ Page({
   async send(text) {
     if (this.data.sending) return
 
+    this._readingHistory = false
     const userMsg = { id: `u${Date.now()}`, role: 'user', content: text }
     const aiId = `a${Date.now()}`
     // sources/sourcesOpen: RAG 检索到的原文出处。默认收起 —— 折叠区只是「万一想核对」的入口，
@@ -117,12 +135,32 @@ Page({
     this.setData({ messages, input: '', sending: true })
     this.scrollToBottom()
 
+    const generation = store.generation
+    // Article/material Q&A retains its own assistant and references.
+    const kind = this.data.contentId ? '' : learningIntent(text)
+    if (kind) {
+      const index = this.streamIndex
+      const current = () => !this.aborted && generation === store.generation && this.data.messages[index]?.id === aiId
+      try {
+        const result = await answerLearning(text, kind)
+        if (!current()) return
+        this.patchMessage(index, { content: result.reply, actions: result.actions,
+          followups: result.followups || [], answerKind: kind })
+        this.finalizeStream()
+      } catch (_) {
+        if (!current()) return
+        this.patchMessage(index, { content: kind === 'tasks' ? '学习任务暂时无法读取，请稍后重试。' : '学习计划暂时无法整理，请稍后重试。',
+          failed: true, answerKind: kind, followups: kind === 'tasks' ? TASK_FOLLOWUPS : [] })
+        this.finalizeStream()
+      }
+      return
+    }
     try {
       await this.startStream()
     } catch (err) {
       // 用户点「停止生成」时 abort 也会让请求 fail —— 这种情况绝不能走兜底，
       // 否则刚停掉的答案会被非流式接口重新拉一遍、整段糊上来
-      if (this.aborted) return
+      if (this.aborted || generation !== store.generation) return
       // 基础库不支持分块、或流式请求失败：回退非流式接口
       await this.fallbackNonStream()
     }
@@ -131,13 +169,13 @@ Page({
   // ── 流式请求：POST /ai/chat/stream（NDJSON 分块） ──────────────────────
   startStream() {
     return new Promise((resolve, reject) => {
-      const token = wx.getStorageSync('accessToken')
-      const task = wx.request({
+      const token = credentials.getAccess()
+      const task = authorized({
         url: `${config.apiBase}/ai/chat/stream`,
         method: 'POST',
         data: {
           content_id: this.data.contentId ? Number(this.data.contentId) : undefined,
-          messages: this.historyForRequest(),
+          messages: this.historyForRequest(), hidden_recommendations: require('../../services/recommendations').hiddenIds(), report_id: this._reportId,
           // source 让统计页能分开看"助教页"和"底部助手"的用量
           source: 'tutor',
         },
@@ -193,6 +231,9 @@ Page({
       if (payload.type === 'delta' && payload.text) {
         this.pendingText += payload.text
         this.scheduleReveal()
+      } else if (payload.type === 'action' && require('../../utils/ai-pages').isAllowed(payload.path)) {
+        const item = this.data.messages[this.streamIndex]
+        this.patchMessage(this.streamIndex, { actions: (item.actions || []).concat(payload) })
       } else if (payload.type === 'sources' && Array.isArray(payload.items)) {
         // 参考资料来源：[{content_id, title, heading, text, score}]，后端在 done 之前发。
         // 它不参与打字机（不是正文），直接挂到消息上；items 非数组就是脏数据，忽略即可，
@@ -304,11 +345,13 @@ Page({
     try {
       const res = await api.chatWithAgent({
         content_id: this.data.contentId ? Number(this.data.contentId) : undefined,
-        messages: this.historyForRequest(),
+        messages: this.historyForRequest(), hidden_recommendations: require('../../services/recommendations').hiddenIds(), report_id: this._reportId,
         // source 让统计页能分开看"助教页"和"底部助手"的用量
         source: 'tutor',
       })
       const reply = (res && res.reply) || ''
+      if (this.aborted || this._owner !== store.generation) return
+      if (res) this.patchMessage(idx, { sources: res.sources || [], actions: res.actions || [] })
       this.pendingText = reply
       if (reply) {
         this.scheduleReveal() // 兜底路径同样走打字机，手感一致
@@ -441,7 +484,19 @@ Page({
     this.setData(data)
   },
 
+  onRegenerate(e) {
+    const text = this.lastQuestionBefore(Number(e.currentTarget.dataset.index))
+    if (text && !this.data.sending) this.send(text)
+  },
+
+  onActionTap(e) {
+    const {path, params} = e.currentTarget.dataset
+    require('../../utils/ai-pages').goto(path, params)
+  },
+  onReadHistory() { this._readingHistory = true },
+  onFollowLatest() { this._readingHistory = false },
   scrollToBottom() {
+    if (this._readingHistory) return
     const list = this.data.messages
     const last = list[list.length - 1]
     if (last) this.setData({ scrollIntoView: `msg-${last.id}` })
@@ -471,7 +526,7 @@ Page({
   onSourceTap(e) {
     const contentId = Number(e.currentTarget.dataset.contentId)
     if (!contentId) return
-    wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${contentId}` })
+    wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${contentId}&quote=` + encodeURIComponent(String(e.currentTarget.dataset.quote || '').slice(0,100)) })
   },
 
   onNewTopic() {

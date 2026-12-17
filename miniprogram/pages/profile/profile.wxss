@@ -98,11 +98,12 @@
   pointer-events: none;
 }
 
-/* Menu Icons — flat, dark grey, no background */
+/* 单色菜单图标压暗，卡通图标保留原色 */
 .menu-icon {
   width: 44rpx; height: 44rpx; margin-right: 24rpx; flex-shrink: 0;
   filter: brightness(0.4);
 }
+.menu-icon.color-icon { filter: none; }
 
 .menu-content {
   flex: 1;

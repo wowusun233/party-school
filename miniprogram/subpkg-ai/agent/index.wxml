@@ -3,11 +3,12 @@
 
   <!-- 作用域提示：让学员知道它知道什么 -->
   <view class="scope-bar">
+    <image src="/images/icons/ai-tutor.png" mode="aspectFit" style="width:64rpx;height:64rpx;flex-shrink:0;margin-right:14rpx" />
     <text class="scope-text" wx:if="{{scope}}">正在基于《{{scope}}》回答</text>
     <text class="scope-text" wx:else>通用问答</text>
   </view>
 
-  <scroll-view class="chat-scroll" scroll-y scroll-into-view="{{scrollIntoView}}" scroll-with-animation>
+  <scroll-view class="chat-scroll" scroll-y bindtouchmove="onReadHistory" bindscrolltolower="onFollowLatest" scroll-into-view="{{scrollIntoView}}" scroll-with-animation>
     <!-- 空态：直接给三个可点的问题（不再解释能力范围，顶部作用域提示已说明） -->
     <view class="empty-guide" wx:if="{{messages.length === 0}}">
       <view class="quick-ask" wx:for="{{quickAsks}}" wx:key="*this" data-text="{{item}}" bindtap="onPickSuggestion">
@@ -38,7 +39,7 @@
             wx:for-index="si"
             wx:key="heading"
             class="agent-source-item"
-            data-content-id="{{src.content_id}}"
+            data-content-id="{{src.content_id}}" data-quote="{{src.text}}"
             bindtap="onSourceTap"
           >
             <text class="agent-source-heading">{{src.heading || src.title}}</text>
@@ -49,7 +50,9 @@
 
       <!-- AI 消息的操作区（生成中不显示） -->
       <block wx:if="{{item.role === 'assistant' && !item.streaming && !item.failed}}">
+        <view wx:for="{{item.actions}}" wx:for-item="act" wx:key="label" class="quick-ask" data-path="{{act.path}}" data-params="{{act.params}}" bindtap="onActionTap">{{act.label}} ›</view>
         <view class="msg-tools">
+          <text bindtap="onRegenerate" data-index="{{index}}">重新回答</text>
           <!-- 复制：纯 CSS 的双层方框图标 -->
           <view class="copy-icon" data-content="{{item.content}}" bindtap="onCopy">
             <view class="copy-back"></view>

@@ -12,8 +12,8 @@
       hover-class="care-tap-hover"
     >
       <view class="item-name">{{item.test_title || (item.test_id ? '考试 #' + item.test_id : '自主练习')}}</view>
-      <view class="big-num">{{item.total_score || 0}}<text class="big-unit">分</text></view>
-      <view class="{{item.isPassed ? 'big-pass' : 'big-fail'}}">{{item.isPassed ? '已通过' : '未通过'}}</view>
+      <view class="big-num">{{item.scoreText}}</view>
+      <view class="{{item.isPassed ? 'big-pass' : 'big-fail'}}">{{item.passText}}</view>
       <view class="big-date">{{item.timeText}}</view>
     </view>
 
@@ -28,7 +28,7 @@
   <view class="stats-card">
     <view class="stat-item">
       <text class="stat-num">{{stats.total}}</text>
-      <text class="stat-label">考试次数</text>
+      <text class="stat-label">正式考试</text>
     </view>
     <view class="stat-divider"></view>
     <view class="stat-item">
@@ -38,7 +38,7 @@
     <view class="stat-divider"></view>
     <view class="stat-item">
       <text class="stat-num">{{stats.avgScore}}</text>
-      <text class="stat-label">平均分</text>
+      <text class="stat-label">百分制均分</text>
     </view>
   </view>
 
@@ -62,10 +62,10 @@
       </view>
       <view class="result-body">
         <view class="result-score-wrap">
-          <text class="result-score {{item.isPassed ? 'passed' : 'failed'}}">{{item.total_score || 0}}</text>
-          <text class="result-max">/ {{item.max_score || 0}}分</text>
+          <text class="result-score {{item.isPassed ? 'passed' : 'failed'}}">{{item.total_score == null ? '暂无成绩' : item.total_score}}</text>
+          <text class="result-max" wx:if="{{item.max_score > 0 && item.total_score != null}}">/ {{item.max_score || 0}}分</text>
         </view>
-        <view class="tag tag-status {{item.isPassed ? 'tag-done' : 'tag-failed'}}">{{item.isPassed ? '通过' : '未通过'}}</view>
+        <view class="tag tag-status {{item.isPassed ? 'tag-done' : 'tag-failed'}}">{{item.passText}}</view>
       </view>
       <view class="result-footer">
         <text class="result-time">{{item.timeText}}</text>

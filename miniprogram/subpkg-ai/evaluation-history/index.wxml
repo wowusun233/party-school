@@ -38,7 +38,7 @@
             <text class="score-unit">分</text>
           </view>
 
-          <text class="card-summary" wx:if="{{item.summary || item.overall_assessment}}">{{item.summary || item.overall_assessment}}</text>
+          <text class="card-summary" wx:if="{{item.comments || item.summary || item.overall_assessment}}">{{item.comments || item.summary || item.overall_assessment}}</text>
           <text class="card-summary" wx:else>查看详细评估报告</text>
 
           <view class="card-arrow"></view>

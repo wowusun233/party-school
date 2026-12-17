@@ -1,4 +1,4 @@
-<view class="container tab-content-safe {{careRootClass}} {{careMode ? 'care-home has-speak-bar' : ''}}">
+<view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} {{careMode ? 'care-home has-speak-bar' : ''}}">
   <!-- ═══════════ 关怀模式首页(v3) ═══════════
        不渲染 nav-bar:它既没返回键也不需要标题,红色渐变因此能顶到屏幕最上沿。 -->
   <block wx:if="{{careMode}}">
@@ -48,33 +48,27 @@
           bindtap="onCareGridTap"
           hover-class="care-tap-hover"
         >
-          <image class="care-tile-icon" src="{{item.icon}}" mode="aspectFit" />
+          <image class="care-tile-icon {{item.colorIcon ? 'color-icon' : ''}}" src="{{item.icon}}" mode="aspectFit" />
           <text class="care-tile-text">{{item.text}}</text>
         </view>
       </view>
     </view>
 
+    <block wx:if="{{isLoggedIn}}"><include src="../../components/recommendation-list.wxml" /></block>
+
     <!-- 底部两个按钮并排:左「AI助手」(新) 右「语音播报」(现有,传 compact 只占右半边)。
          ⚠️ 尺寸必须与 care-speak-bar 逐字对齐(左 12px / 底 4px+安全区 / 高 56px) —— 不等高会非常明显。
-         ⚠️ 图标用**机器人脸**(和面板里那个同一套画法) ——
-            别用 care/speak.png(那是「语音播报」的喇叭,两个按钮会长得一模一样),
-            也别用 icons/ic_ai.png(那是个芯片,和面板的机器人脸不统一)。
-            页面自己画这些 class 没问题:组件样式隔离挡的是"组件的样式往外漏",
-            页面定义自己的 class 不受影响。 -->
+         入口和面板共用关怀版图标。 -->
     <view class="care-ai-entry" bindtap="onOpenCareAi" hover-class="care-tap-hover">
       <view class="cae-robot">
-        <view class="cae-an"></view>
-        <view class="cae-fa">
-          <view class="cae-ey"><view class="cae-e"></view><view class="cae-e"></view></view>
-          <view class="cae-mo"></view>
-        </view>
+        <image src="/images/icons/ai-care.png" mode="aspectFit" style="width:100%;height:100%;display:block" aria-label="关怀版 AI 助手" />
       </view>
       <text class="care-ai-entry-text">AI助手</text>
     </view>
     <care-speak-bar parts="{{speakParts}}" compact="{{true}}" />
 
     <!-- 关怀版 AI 助手面板(打字版)。点上面的「AI助手」由本页 onOpenCareAi 打开 -->
-    <care-ai-sheet id="careAiSheet" />
+    <care-ai-sheet id="careAiSheet" inline-entry="{{true}}" />
 
     <!-- ── 关怀设置弹窗:点宫格「关怀设置」就地弹出,不再跳标准设置页 ── -->
     <view class="care-mask" wx:if="{{settingsOpen}}" bindtap="onCancelSettings"></view>
@@ -122,7 +116,7 @@
     </view>
   </block>
 
-  <!-- ═══════════ 标准模式首页（原内容，布局一行未改） ═══════════ -->
+  <!-- ═══════════ 标准模式首页 ═══════════ -->
   <block wx:else>
   <nav-bar title="数智党校" show-back="{{false}}" />
   <!-- Welcome Card (logged in) -->
@@ -152,33 +146,6 @@
     </view>
   </view>
 
-  <!-- 学习排行榜（本周前三 + 我的排名）-->
-  <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
-    <view class="rank-head">
-      <text class="rank-title">学习排行榜</text>
-      <text class="rank-more">本周 ›</text>
-    </view>
-    <view wx:if="{{topRankers.length > 0}}">
-      <view class="rank-item {{item.rank === 1 ? 'first' : ''}}" wx:for="{{topRankers}}" wx:key="user_id">
-        <view class="ri-avatar">
-          <image src="{{item.avatarSrc}}" mode="aspectFill" />
-          <text class="ri-rank {{item.medal ? 'has-medal' : 'r' + item.rank}}">{{item.medal || item.rank}}</text>
-        </view>
-        <view class="ri-info">
-          <text class="ri-name">{{item.real_name}}</text>
-          <text class="ri-sub">{{item.study_minutes}} 分钟 · {{item.completed_count}} 篇</text>
-        </view>
-        <text class="ri-pts">{{item.points}}</text>
-      </view>
-    </view>
-    <view class="rank-empty" wx:else>本周还没有人上榜，你可以是第一个</view>
-    <view class="rank-mine">
-      <text class="rm-label">我的排名</text>
-      <text class="rm-rank">{{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
-      <text class="rm-pts">{{myPoints}} 经验值 ›</text>
-    </view>
-  </view>
-
   <!-- Login prompt (not logged in) -->
   <view class="card welcome-card" wx:elif="{{!isLoggedIn}}">
     <view class="welcome-header">
@@ -200,27 +167,19 @@
     </view>
   </view>
 
-  <!-- 内容分块：任务 / 推荐 / 全部 / 文章 / 视频 -->
   <view class="feed" wx:if="{{isLoggedIn}}">
     <scroll-view class="feed-tabs" scroll-x show-scrollbar="{{false}}">
       <view class="feed-tab {{feedTab === 'tasks' ? 'active' : ''}}" data-tab="tasks" bindtap="onFeedTab">
-        学习任务<text class="ft-count" wx:if="{{tasks.length > 0}}">{{tasks.length}}</text>
+        学习计划<text class="ft-count" wx:if="{{tasks.length > 0}}">{{tasks.length}}</text>
       </view>
       <view class="feed-tab {{feedTab === 'recs' ? 'active' : ''}}" data-tab="recs" bindtap="onFeedTab">AI 推荐</view>
-      <view class="feed-tab {{feedTab === 'article' ? 'active' : ''}}" data-tab="article" bindtap="onFeedTab">文章</view>
-      <view class="feed-tab {{feedTab === 'video' ? 'active' : ''}}" data-tab="video" bindtap="onFeedTab">视频</view>
     </scroll-view>
-
-    <!-- 二级分类（只对内容类标签显示，横向滚动，避免把页面撑长） -->
-    <scroll-view class="subchips" scroll-x show-scrollbar="{{false}}" wx:if="{{feedTab === 'article' || feedTab === 'video'}}">
-      <view class="chip {{pubCat === '' ? 'on' : ''}}" data-c="" bindtap="onPubCat">全部</view>
-      <view class="chip {{pubCat === item ? 'on' : ''}}" wx:for="{{pubCats}}" wx:key="*this" data-c="{{item}}" bindtap="onPubCat">{{item}}</view>
-    </scroll-view>
-
     <!-- 任务 -->
     <view class="feed-panel" wx:if="{{feedTab === 'tasks'}}">
-      <block wx:if="{{tasks.length > 0}}">
-        <view class="feed-item" wx:for="{{tasks}}" wx:key="id" wx:for-item="task"
+      <view class="feed-empty" wx:if="{{loading}}">正在加载学习计划…</view>
+      <view class="feed-empty" wx:elif="{{planError}}" bindtap="loadData">学习计划加载失败，点击重试</view>
+      <block wx:elif="{{tasks.length > 0}}">
+        <view class="feed-item" wx:for="{{tasks}}" wx:if="{{index === 0 || planExpanded}}" wx:key="id" wx:for-item="task"
               bindtap="onTaskTap" data-id="{{task.id}}" hover-class="feed-item-hover" hover-stay-time="80">
           <view class="fi-head">
             <text class="fi-title">{{task.title}}</text>
@@ -228,7 +187,7 @@
           </view>
           <view class="fi-meta">
             <text>{{task.org_name || '组织任务'}}</text>
-            <text wx:if="{{task.end_date}}"> · 截止 {{task.end_date}}</text>
+            <text> · {{task.state.label}} {{task.end_date ? '· 截止 ' + task.end_date : ''}} {{task.time}}</text>
             <text> · {{task.my_completed_count || 0}}/{{task.content_count || 0}} 项</text>
           </view>
           <view class="fi-progress">
@@ -236,44 +195,66 @@
               <view class="fi-fill {{task.my_progress_percent >= 100 ? 'done' : ''}}" style="width: {{task.my_progress_percent || 0}}%"></view>
             </view>
             <text class="fi-pct {{task.my_progress_percent >= 100 ? 'done' : ''}}">{{task.my_progress_percent || 0}}%</text>
+            <text class="home-go">{{task.action}} ›</text>
           </view>
         </view>
       </block>
       <view class="feed-empty" wx:else>
-        <text>暂无学习任务</text>
+        <text>暂无待完成的学习任务</text>
         <text class="fe-sub">组织分配的任务会显示在这里</text>
       </view>
-      <view class="feed-more" wx:if="{{tasks.length > 0}}" bindtap="onMoreTasks">查看全部任务 ›</view>
+      <view class="feed-more" wx:if="{{tasks.length > 1 && !planError}}" bindtap="onShowPlan">{{planExpanded ? '收起计划' : '展开其余 ' + (tasks.length - 1) + ' 项计划'}}</view>
+      <view class="feed-more" wx:else bindtap="onMoreTasks">查看全部任务 ›</view>
     </view>
 
     <!-- AI 推荐 -->
     <view class="feed-panel" wx:elif="{{feedTab === 'recs'}}">
-      <block wx:if="{{recommendations.length > 0}}">
-        <view class="feed-item" wx:for="{{recommendations}}" wx:key="id" wx:for-item="rec"
-              bindtap="onRecTap" data-id="{{rec.content_id || rec.id}}" hover-class="feed-item-hover" hover-stay-time="80">
-          <view class="fi-head">
-            <text class="fi-title">{{rec.title || rec.content_title}}</text>
-            <view class="fi-thumb" wx:if="{{rec.coverUrl}}">
-              <image src="{{rec.coverUrl}}" mode="aspectFill" />
-              <view class="play-mini" wx:if="{{rec.content_type === 'video'}}">▶</view>
-            </view>
-          </view>
-          <text class="fi-reason" wx:if="{{rec.reason}}">{{rec.reason}}</text>
-          <view class="fi-meta">
-            <text class="pub-kind {{rec.content_type === 'video' ? 'video' : ''}}">{{rec.content_type === 'video' ? '视频' : '文章'}}</text>
-            <text wx:if="{{rec.match_score}}"> · 匹配度 {{rec.match_score}}%</text>
-          </view>
-        </view>
-      </block>
-      <view class="feed-empty" wx:else>
-        <text>暂无推荐内容</text>
-        <text class="fe-sub">完成更多学习后 AI 会为你推荐</text>
-      </view>
-      <view class="feed-more" wx:if="{{recommendations.length > 0}}" bindtap="onMoreRecs">查看更多推荐 ›</view>
+      <include src="../../components/recommendation-list.wxml" />
     </view>
 
-    <!-- 全部 / 文章 / 视频 -->
-    <view class="feed-panel" wx:else>
+  </view>
+
+  <!-- 学习排行榜（本周前三 + 我的排名）-->
+  <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
+    <view class="rank-head">
+      <text class="rank-title">学习排行榜</text>
+      <text class="rank-more">本周 ›</text>
+    </view>
+    <view wx:if="{{topRankers.length > 0}}">
+      <view class="rank-item {{item.rank === 1 ? 'first' : ''}}" wx:for="{{topRankers}}" wx:key="user_id">
+        <view class="ri-avatar">
+          <image src="{{item.avatarSrc}}" mode="aspectFill" />
+          <text class="ri-rank r{{item.rank}}">{{item.rank}}</text>
+        </view>
+        <view class="ri-info">
+          <text class="ri-name">{{item.real_name}}</text>
+          <text class="ri-sub">{{item.study_minutes}} 分钟 · {{item.completed_count}} 篇</text>
+        </view>
+        <text class="ri-pts">{{item.points}}</text>
+      </view>
+    </view>
+    <view class="rank-empty" wx:else>本周还没有人上榜，你可以是第一个</view>
+    <view class="rank-mine">
+      <text class="rm-label">我的排名</text>
+      <text class="rm-rank">{{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
+      <text class="rm-pts">{{myPoints}} 经验值 ›</text>
+    </view>
+  </view>
+
+  <view class="feed">
+    <scroll-view class="feed-tabs" scroll-x show-scrollbar="{{false}}">
+      <view class="feed-tab {{publicTab === 'article' ? 'active' : ''}}" data-tab="article" bindtap="onPublicTab">文章</view>
+      <view class="feed-tab {{publicTab === 'video' ? 'active' : ''}}" data-tab="video" bindtap="onPublicTab">视频</view>
+    </scroll-view>
+
+    <!-- 二级分类（只对内容类标签显示，横向滚动，避免把页面撑长） -->
+    <scroll-view class="subchips" scroll-x show-scrollbar="{{false}}" wx:if="{{pubCats.length > 0}}">
+      <view class="chip {{pubCat === '' ? 'on' : ''}}" data-c="" bindtap="onPubCat">全部</view>
+      <view class="chip {{pubCat === item ? 'on' : ''}}" wx:for="{{pubCats}}" wx:key="*this" data-c="{{item}}" bindtap="onPubCat">{{item}}</view>
+    </scroll-view>
+
+    <view class="feed-panel">
+      <view wx:if="{{pubError}}" class="feed-more" bindtap="loadPublicContents">内容加载失败，点击重试</view>
       <block wx:if="{{pubList.length > 0}}">
         <view class="feed-item" wx:for="{{pubList}}" wx:key="id" data-id="{{item.id}}" bindtap="onPubTap"
               hover-class="feed-item-hover" hover-stay-time="80">
@@ -302,14 +283,14 @@
       <view class="feed-empty" wx:elif="{{pubLoading}}">
         <text>加载中…</text>
       </view>
-      <view class="feed-empty" wx:else>
-        <text>暂无内容</text>
+      <view class="feed-empty" wx:elif="{{!pubError}}">
+        <text>{{pubHasMore ? '当前页暂无匹配内容' : '暂无内容'}}</text>
         <text class="fe-sub">换个分类看看</text>
       </view>
 
-      <view class="feed-more" bindtap="onLoadMore" wx:if="{{pubList.length > 0}}">
+      <view class="feed-more" bindtap="onLoadMore" wx:if="{{pubHidden || pubHasMore}}">
         <text wx:if="{{pubMoreLoading}}">加载中…</text>
-        <text wx:elif="{{pubHasMore}}">点击更多 ›</text>
+        <text wx:elif="{{pubHidden || pubHasMore}}">查看更多{{publicTab === 'article' ? '文章' : '视频'}} ›</text>
         <text wx:else>没有更多了</text>
       </view>
     </view>
@@ -324,5 +305,5 @@
     <text class="beian-text" bindtap="onCopyBeian">工信部备案查询</text>
   </view>
 
-  <ai-float id="aiFloat" />
+  <ai-float id="aiFloat" inline-entry="{{isLoggedIn && feedTab === 'recs'}}" />
 </view>

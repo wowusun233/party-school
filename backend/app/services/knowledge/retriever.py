@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -29,6 +30,7 @@ class RetrievalResult:
     chunks: list[ContentChunk] = field(default_factory=list)
     sources: list[dict] = field(default_factory=list)
     degraded: bool = True  # 默认 True：调用方必须显式处理降级
+    failed: bool = False
 
 
 def rank_hits(scores, threshold: float, top_k: int) -> list[int]:
@@ -66,64 +68,86 @@ def dedupe_by_text(chunks: list[ContentChunk]) -> list[ContentChunk]:
 
 
 def merge_adjacent(chunks: list[ContentChunk]) -> list[ContentChunk]:
-    """把同一篇里 chunk_index 连续的块拼成一整块（避免重叠内容送两遍）。
-
-    返回的是**新建的轻量对象**（复用 ContentChunk 类但未入库），
-    这样调用方拿到的 text 已经是拼好的。
-    """
-    if not chunks:
-        return []
-
-    ordered = sorted(chunks, key=lambda c: (c.content_id, c.chunk_index))
-    merged: list[ContentChunk] = []
-    for chunk in ordered:
-        last = merged[-1] if merged else None
-        if (
-            last is not None
-            and last.content_id == chunk.content_id
-            and chunk.chunk_index == last.chunk_index + 1
-        ):
-            merged[-1] = ContentChunk(
-                id=last.id,
-                content_id=last.content_id,
-                chunk_index=last.chunk_index,
-                text=last.text + chunk.text,
-                heading_path=last.heading_path,
-                char_start=last.char_start,
-                char_end=chunk.char_end,
-                content_hash=last.content_hash,
-            )
+    """同章节内按原文顺序拼接，组间保留最佳命中的相关性顺序。"""
+    ordered = sorted(enumerate(chunks), key=lambda pair: (pair[1].content_id, pair[1].chunk_index))
+    merged: list[tuple[int, ContentChunk]] = []
+    previous = None
+    for rank, chunk in ordered:
+        if (previous is not None and previous.content_id == chunk.content_id
+                and previous.heading_path == chunk.heading_path
+                and previous.chunk_index + 1 == chunk.chunk_index):
+            best_rank, last = merged[-1]
+            # 切块时会保留上一块末尾。仅在位置和文本都一致时去掉重叠。
+            overlap = previous.char_end - chunk.char_start
+            if 0 < overlap <= len(chunk.text) and last.text.endswith(chunk.text[:overlap]):
+                last.text += chunk.text[overlap:]
+            else:
+                last.text += chunk.text
+            last.char_end = chunk.char_end
+            merged[-1] = (min(rank, best_rank), last)
         else:
-            merged.append(
-                ContentChunk(
-                    id=chunk.id,
-                    content_id=chunk.content_id,
-                    chunk_index=chunk.chunk_index,
-                    text=chunk.text,
-                    heading_path=chunk.heading_path,
-                    char_start=chunk.char_start,
-                    char_end=chunk.char_end,
-                    content_hash=chunk.content_hash,
-                )
-            )
-    return merged
+            merged.append((rank, ContentChunk(
+                id=chunk.id, content_id=chunk.content_id, chunk_index=chunk.chunk_index,
+                text=chunk.text, heading_path=chunk.heading_path, char_start=chunk.char_start,
+                char_end=chunk.char_end, content_hash=chunk.content_hash,
+            )))
+        previous = chunk
+    return [chunk for _, chunk in sorted(merged, key=lambda pair: pair[0])]
 
 
-def build_sources(chunks: list[ContentChunk]) -> list[dict]:
-    """组装给前端的引用列表。同篇同章节只留一条（否则卡片会重复）。"""
-    seen: set[tuple[int, str]] = set()
-    sources: list[dict] = []
+def _sections(chunks: list[ContentChunk]) -> list[list[ContentChunk]]:
+    """两端共用同一编号规则，同一章节的非连续命中共享一张卡片。"""
+    groups: dict[tuple[int, str], list[ContentChunk]] = {}
     for chunk in chunks:
-        key = (chunk.content_id, chunk.heading_path)
-        if key in seen:
-            continue
-        seen.add(key)
+        groups.setdefault((chunk.content_id, chunk.heading_path), []).append(chunk)
+    return list(groups.values())
+
+
+def _query_terms(question: str) -> set[str]:
+    """提取短语用于轻量重排，避免通用问法影响排序。"""
+    words = re.findall(r"[\w]+", question[:256].lower())
+    return {
+        word[i:i + size]
+        for word in words for size in (2, 3, 4) for i in range(len(word) - size + 1)
+        if word[i:i + size] not in {"什么", "是什么", "是什", "怎么", "如何", "哪些", "为什么"}
+    }
+
+
+def _matches(text: str, terms: set[str]) -> int:
+    text = text.lower()
+    return sum(len(term) - 1 for term in terms if term in text)
+
+
+def _preview(group: list[ContentChunk], terms: set[str]) -> str:
+    """从命中原文中截取贴近提问的连续文字，不拼接不相邻的句子。"""
+    if not terms:
+        return group[0].text[:SOURCE_TEXT_LIMIT]
+    best, best_score = group[0].text[:SOURCE_TEXT_LIMIT], 0
+    for chunk in group:
+        text = chunk.text
+        starts = {0, max(0, len(text) - SOURCE_TEXT_LIMIT)}
+        starts.update(m.end() for m in re.finditer(r"[。！？；\n]", text))
+        starts.update(range(0, len(text), SOURCE_TEXT_LIMIT // 2))
+        for start in sorted(starts):
+            fragment = text[start:start + SOURCE_TEXT_LIMIT].strip()
+            score = _matches(fragment, terms)
+            if score > best_score:
+                best, best_score = fragment, score
+    return best
+
+
+def build_sources(chunks: list[ContentChunk], question: str = "") -> list[dict]:
+    """组装给前端的引用列表。"""
+    terms = _query_terms(question)
+    sources: list[dict] = []
+    for group in _sections(chunks):
+        chunk = group[0]
         sources.append(
             {
                 "content_id": chunk.content_id,
                 "title": (chunk.heading_path.split(" / ")[0] if chunk.heading_path else ""),
                 "heading": chunk.heading_path,
-                "text": chunk.text[:SOURCE_TEXT_LIMIT],
+                "text": _preview(group, terms),
                 "score": 0.0,  # 由 retrieve() 回填
             }
         )
@@ -131,13 +155,12 @@ def build_sources(chunks: list[ContentChunk]) -> list[dict]:
 
 
 def format_chunks_for_prompt(chunks: list[ContentChunk]) -> str:
-    """拼成 prompt 里的【相关原文片段】。**纯函数**。"""
-    if not chunks:
-        return ""
+    """同章节内不相邻的片段分行列出，共用一个出处编号。"""
     lines: list[str] = []
-    for i, chunk in enumerate(chunks, 1):
-        heading = f"（{chunk.heading_path}）" if chunk.heading_path else ""
-        lines.append(f"[{i}]{heading}{chunk.text}")
+    for i, group in enumerate(_sections(chunks), 1):
+        heading = f"（{group[0].heading_path}）" if group[0].heading_path else ""
+        body = "\n[…]\n".join(chunk.text for chunk in group)
+        lines.append(f"[{i}]{heading}{body}")
     return "\n".join(lines)
 
 
@@ -168,10 +191,10 @@ async def retrieve(
         return RetrievalResult()
 
     try:
-        chunks, matrix = await store.load_all(db, content_id)
+        chunks, matrix = await store.load_all(db, content_id, public_only=content_id is None)
     except Exception as exc:  # noqa: BLE001 —— 检索失败绝不能影响对话
         logger.warning("[rag] 读索引失败: %s", exc)
-        return RetrievalResult()
+        return RetrievalResult(failed=True)
 
     if not chunks or matrix.size == 0:
         return RetrievalResult()
@@ -181,20 +204,28 @@ async def retrieve(
         scores = matrix @ query  # 已 L2 归一化 → 内积即余弦
     except Exception as exc:  # noqa: BLE001
         logger.warning("[rag] 编码查询失败: %s", exc)
-        return RetrievalResult()
+        return RetrievalResult(failed=True)
 
-    hit_indexes = rank_hits(scores, settings.RAG_SCORE_THRESHOLD, settings.RAG_TOP_K)
+    # 只在向量分数达标的候选中重排，给重复资料留出补位空间。
+    top_k = settings.RAG_TOP_K
+    hit_indexes = rank_hits(scores, settings.RAG_SCORE_THRESHOLD, top_k * 3)
     if not hit_indexes:
         # 检索正常但一条都不够相关 → 同样降级回截断路径
         return RetrievalResult()
 
-    # 按块文本去重：不同篇正文可能完全相同（本项目里宪法有两篇一字不差）。
-    # hit_indexes 已按分数降序，所以先出现的分数更高，保留它即可。
-    selected = dedupe_by_text([chunks[i] for i in hit_indexes])
-    selected = merge_adjacent(selected)
+    terms = _query_terms(question)
+    if terms:
+        weight = sum(len(term) - 1 for term in terms)
+        # 问题短语只用于微调相近的候选，向量相似度仍是主排序依据。
+        hit_indexes.sort(
+            key=lambda i: float(scores[i]) + 0.08 * _matches(chunks[i].text, terms) / weight,
+            reverse=True,
+        )
+    selected = dedupe_by_text([chunks[i] for i in hit_indexes])[:top_k]
     selected = _cap_total_chars(selected, settings.RAG_MAX_CONTEXT_CHARS)
+    selected = merge_adjacent(selected)
 
-    sources = build_sources(selected)
+    sources = build_sources(selected, question)
     # 回填分数：按 content_id + heading 找到对应块的最高分
     score_by_key: dict[tuple[int, str], float] = {}
     for idx in hit_indexes:

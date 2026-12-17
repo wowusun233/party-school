@@ -52,7 +52,8 @@ Page({
       return
     }
     // Result format now matches test result API format
-    const earnedScore = result.total_score || 0
+    if (result.total_score == null || !(result.max_score > 0)) return this.setData({ loading: false, missingScore: true, result: null })
+    const earnedScore = result.total_score
     const maxScore = result.max_score || 100
     const scorePercent = maxScore > 0 ? Math.round(earnedScore / maxScore * 100) : 0
 
@@ -89,17 +90,10 @@ Page({
     this.setData({ loading: true })
     try {
       const res = await api.getTestResult(this.data.testId, this.data.attemptId)
-      console.log('[test-result] API response:', res)
       const result = res.data || res
-
-      // Backend returns: total_score (earned), max_score, is_passed, answers, start_time, submit_time
-      console.log('[test-result] answers:', result.answers?.length, 'items')
-      if (result.answers) {
-        result.answers.forEach(a => {
-          console.log(`  q${a.question_id}: answered=${a.user_answer} correct=${a.is_correct} score=${a.score_awarded}`)
-        })
-      }
-      const earnedScore = result.total_score || 0
+      if (result.test_type === 'practice') this.setData({isPractice:true})
+      if (result.total_score == null || !(result.max_score > 0)) return this.setData({ loading: false, missingScore: true, result: null })
+      const earnedScore = result.total_score
       const maxScore = result.max_score || 100
       const scorePercent = maxScore > 0 ? Math.round(earnedScore / maxScore * 100) : 0
       const passed = result.is_passed || false

@@ -43,7 +43,7 @@ from app.models.test_result import (
     ResultStatusEnum,
 )
 from app.models.review_item import (
-    ReviewItem,
+    ReviewItem, ReviewEvent,
     ReviewSourceTypeEnum,
     ReviewOriginEnum,
     ReviewStatusEnum,
@@ -115,7 +115,7 @@ __all__ = [
     "AiEvalWeightConfig",
     "DEFAULT_WEIGHTS",
     # Review
-    "ReviewItem",
+    "ReviewItem", "ReviewEvent",
     "ReviewSourceTypeEnum",
     "ReviewOriginEnum",
     "ReviewStatusEnum",
@@ -150,5 +150,5 @@ ALL_TABLE_NAMES = [
     "ai_nl_query_logs",
     "ai_evaluation_logs",
     "ai_recommendation_logs",
-    "review_items",
+    "review_items", "review_events",
 ]

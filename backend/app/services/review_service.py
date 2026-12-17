@@ -21,10 +21,10 @@ from typing import Any, Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
 from app.models.learning_content import LearningContent
 from app.models.learning_record import LearningRecord, RecordStatusEnum
-from app.models.question import Question, QuestionStatusEnum
+from app.models.question import Question, QuestionCategory, QuestionStatusEnum
 from app.models.review_item import (
     ReviewItem,
     ReviewOriginEnum,
@@ -137,6 +137,7 @@ async def sync_from_records(db: AsyncSession, user_id: int) -> dict[str, int]:
             select(
                 TestAnswer.question_id,
                 func.min(TestResult.submit_time).label("first_at"),
+                func.max(TestResult.submit_time).label("latest_at"),
                 func.count().label("wrong_count"),
             )
             .join(TestResult, TestResult.id == TestAnswer.result_id)
@@ -149,15 +150,21 @@ async def sync_from_records(db: AsyncSession, user_id: int) -> dict[str, int]:
             .group_by(TestAnswer.question_id)
         )
     ).all()
-    for question_id, first_at, wrong_count in rows:
+    for question_id, first_at, latest_at, wrong_count in rows:
         if first_at is None:
             continue
         key = (ReviewSourceTypeEnum.question, question_id)
         if key in have:
-            # 已入列的只刷新高频错题计数，不动调度状态
             item = have[key]
-            if item.wrong_count != int(wrong_count):
-                item.wrong_count = int(wrong_count)
+            total = int(wrong_count) + (item.review_errors or 0)
+            if item.wrong_count != total:
+                item.wrong_count = total
+            if latest_at > (item.last_at or item.first_at):
+                item.step = item.correct_streak = 0
+                item.status = ReviewStatusEnum.pending
+                item.last_at = latest_at
+                item.due_at = latest_at + timedelta(days=INTERVALS[0])
+                item.last_answer = item.last_question_id = None
             continue
         db.add(
             ReviewItem(
@@ -167,14 +174,14 @@ async def sync_from_records(db: AsyncSession, user_id: int) -> dict[str, int]:
                 origin=ReviewOriginEnum.wrong_answer,
                 step=0,
                 first_at=first_at,
-                last_at=first_at,
-                due_at=first_at + timedelta(days=INTERVALS[0]),
+                last_at=latest_at,
+                due_at=latest_at + timedelta(days=INTERVALS[0]),
                 wrong_count=int(wrong_count),
             )
         )
         created["question"] += 1
 
-    if created["content"] or created["question"]:
+    if created["content"] or created["question"] or db.dirty:
         await db.commit()
     return created
 
@@ -190,67 +197,36 @@ def _bigrams(text: str) -> set:
     return {t[i : i + 2] for i in range(len(t) - 1)}
 
 
-async def _pick_quiz_question(
-    db: AsyncSession, user_id: int, item: ReviewItem
-) -> tuple[Optional[Question], bool]:
-    """挑微测验题目：同题型 + 同分类 + 词面相似度达标的另一道题。
-
-    为什么不能只用分类：本题库的分类树只有 5 个节点（"党建基础"一个就 126 题），
-    仅按 category_id 抽等于随机抽，会出现「判断题抽出多选题、内容毫不相关」。
-    所以这里做了三道约束：
-      ① 题型必须一致（判断题只配判断题）
-      ② 排除题干完全相同的重复题（题库里确实存在）
-      ③ 与题干共享的 2 字词组数 >= max(4, 题干词组数 * 30%)，达标者里随机取一道
-    都不满足时返回原题（is_variant=False），前端会显示「原题重做」而不是「同源变式题」。
-    真正的知识点级同源要等统一知识点体系（P2）。
-    """
-    origin = (
-        await db.execute(select(Question).where(Question.id == item.source_id))
-    ).scalar_one_or_none()
-    if origin is None:
-        return None, False
-
-    answered_correctly = (
-        select(TestAnswer.question_id)
-        .join(TestResult, TestResult.id == TestAnswer.result_id)
-        .where(
-            TestResult.user_id == user_id,
-            TestAnswer.is_correct.is_(True),
-            TestAnswer.question_id.is_not(None),
-        )
-    )
-    stmt = select(Question).where(
-        Question.id != origin.id,
-        Question.status == QuestionStatusEnum.active,
-        Question.question_type == origin.question_type,  # ① 同题型
-        Question.id.not_in(answered_correctly),
-    )
-    if origin.category_id:
-        stmt = stmt.where(Question.category_id == origin.category_id)
-
-    candidates = (await db.execute(stmt)).scalars().all()
-
+def _related(origin: Question, q: Question) -> bool:
+    if (q.id == origin.id or q.status != QuestionStatusEnum.active
+            or q.question_type != origin.question_type or q.category_id != origin.category_id):
+        return False
     base = _bigrams(origin.stem or "")
-    if not base:
-        return origin, False
-    origin_norm = re.sub(r"\s+", "", origin.stem or "")
-    need = max(4, int(len(base) * 0.3 + 0.999))
+    return (re.sub(r"\s+", "", q.stem or "") != re.sub(r"\s+", "", origin.stem or "")
+            and len(base & _bigrams(q.stem or "")) >= max(4, int(len(base) * 0.3 + 0.999)))
 
-    related = []
-    for q in candidates:
-        if re.sub(r"\s+", "", q.stem or "") == origin_norm:
-            continue  # ② 重复题
-        if len(base & _bigrams(q.stem or "")) >= need:  # ③ 词面达标
-            related.append(q)
 
-    if related:
-        return random.choice(related), True
-    return origin, False
+def _question_data(q: Question, variant: bool = False) -> dict:
+    return {
+        "id": q.id, "question_type": _enum_value(q.question_type),
+        "stem": q.stem or "", "options": _normalize_options(q.options),
+        "difficulty": _enum_value(q.difficulty), "is_variant": variant,
+    }
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 读：今天该复习什么
 # ═══════════════════════════════════════════════════════════════════════════════
+
+
+def _source_exists():
+    # source_id 为多态键。删除原文或题目后，角标和清单都应忽略悬空记录。
+    return (
+        ((ReviewItem.source_type == ReviewSourceTypeEnum.content)
+         & select(LearningContent.id).where(LearningContent.id == ReviewItem.source_id).exists())
+        | ((ReviewItem.source_type == ReviewSourceTypeEnum.question)
+           & select(Question.id).where(Question.id == ReviewItem.source_id).exists())
+    )
 
 
 async def get_today(
@@ -261,34 +237,12 @@ async def get_today(
 
     now = _now()
     today_start = _today_start()
-    horizon = now + timedelta(days=horizon_days)
-
-    total_pending = (
-        await db.execute(
-            select(func.count())
-            .select_from(ReviewItem)
-            .where(
-                ReviewItem.user_id == user_id,
-                ReviewItem.status == ReviewStatusEnum.pending,
-            )
-        )
-    ).scalar_one()
-
-    due = (
-        (
-            await db.execute(
-                select(ReviewItem)
-                .where(
-                    ReviewItem.user_id == user_id,
-                    ReviewItem.status == ReviewStatusEnum.pending,
-                    ReviewItem.due_at <= horizon,
-                )
-                .order_by(ReviewItem.due_at)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    horizon = today_start + timedelta(days=horizon_days + 1)
+    tomorrow = today_start + timedelta(days=1)
+    records = (await db.execute(
+        select(ReviewItem).where(ReviewItem.user_id == user_id, _source_exists()).order_by(ReviewItem.due_at)
+    )).scalars().all()
+    due = [it for it in records if it.status == ReviewStatusEnum.mastered or it.due_at < horizon]
 
     # 批量取内容/题目：异步下不能靠关系懒加载（会抛 MissingGreenlet）
     content_ids = [
@@ -322,21 +276,42 @@ async def get_today(
         )
         questions = {q.id: q for q in rows}
 
-    items: list[dict[str, Any]] = []
-    due_today = overdue = upcoming = 0
+    categories = dict((await db.execute(select(QuestionCategory.id, QuestionCategory.name))).all())
+    previous = {}
+    candidates = []
+    if questions:
+        answers = (await db.execute(
+            select(TestAnswer.question_id, TestAnswer.user_answer)
+            .join(TestResult, TestResult.id == TestAnswer.result_id)
+            .where(TestResult.user_id == user_id, TestAnswer.question_id.in_(question_ids),
+                   TestResult.submit_time.is_not(None))
+            .order_by(TestResult.submit_time.desc(), TestAnswer.id.desc())
+        )).all()
+        for qid, answer in answers:
+            previous.setdefault(qid, answer)
+        answered = select(TestAnswer.question_id).join(
+            TestResult, TestResult.id == TestAnswer.result_id
+        ).where(TestResult.user_id == user_id, TestAnswer.is_correct.is_(True),
+                TestAnswer.question_id.is_not(None))
+        if any(it.source_type == ReviewSourceTypeEnum.question and it.due_at <= now
+               and it.status == ReviewStatusEnum.pending for it in due):
+            candidates = (await db.execute(select(Question).where(
+                Question.status == QuestionStatusEnum.active, Question.id.not_in(answered),
+                Question.category_id.in_({q.category_id for q in questions.values() if q.category_id})
+            ))).scalars().all()
 
+    items: list[dict[str, Any]] = []
     for it in due:
-        if it.due_at < today_start:
+        if it.status == ReviewStatusEnum.mastered:
+            group = "mastered"
+        elif it.due_at < today_start:
             group = "overdue"
-            overdue += 1
         elif it.due_at <= now:
             group = "today"
-            due_today += 1
         else:
             group = "upcoming"
-            upcoming += 1
 
-        overdue_days = max(0, (today_start - it.due_at).days)
+        overdue_days = max(0, (today_start - it.due_at).days + 1) if group == "overdue" else 0
 
         if it.source_type == ReviewSourceTypeEnum.content:
             c = contents.get(it.source_id)
@@ -364,9 +339,10 @@ async def get_today(
             origin_q = questions.get(it.source_id)
             if origin_q is None:
                 continue
-            quiz_q, is_variant = await _pick_quiz_question(db, user_id, it)
-            if quiz_q is None:
-                continue
+            related = []
+            if group in ("overdue", "today"):
+                related = [q for q in candidates if _related(origin_q, q)]
+            quiz_q = random.choice(related) if related else origin_q
             items.append(
                 {
                     "id": it.id,
@@ -383,46 +359,43 @@ async def get_today(
                     "group": group,
                     "action": "quiz",
                     "wrong_count": it.wrong_count,
-                    "quiz": {
-                        "id": quiz_q.id,
-                        "question_type": _enum_value(quiz_q.question_type),
-                        "stem": quiz_q.stem or "",
-                        "options": _normalize_options(quiz_q.options),
-                        "difficulty": _enum_value(quiz_q.difficulty),
-                        "is_variant": is_variant,
-                    },
+                    "category": categories.get(origin_q.category_id, "未分类"),
+                    "correct_streak": it.correct_streak,
+                    "previous_answer": (it.last_answer if it.last_question_id == origin_q.id
+                                        else previous.get(origin_q.id)),
+                    "original": _question_data(origin_q) if related else None,
+                    "quiz": _question_data(quiz_q, bool(related)) if group in ("overdue", "today") else None,
                 }
             )
 
     return {
-        "due_today": due_today,
-        "overdue": overdue,
-        "upcoming": upcoming,
-        "total_pending": int(total_pending),
+        "due_today": sum(i["group"] == "today" for i in items),
+        "overdue": sum(i["group"] == "overdue" for i in items),
+        "upcoming": sum(i["group"] == "upcoming" for i in items),
+        "mastered_count": sum(i["group"] == "mastered" for i in items),
+        "completed_today": sum(bool(i.reviewed_at and i.reviewed_at >= today_start) for i in records),
+        "tomorrow": sum(i.status == ReviewStatusEnum.pending and tomorrow <= i.due_at < tomorrow + timedelta(days=1)
+                        for i in records),
+        "total_pending": sum(i.status == ReviewStatusEnum.pending for i in records),
         "items": items,
     }
 
 
-async def get_summary(db: AsyncSession, user_id: int) -> dict[str, int]:
-    """给 tab / 首页角标用的轻量统计。"""
-    await sync_from_records(db, user_id)
+async def get_summary(db: AsyncSession, user_id: int, *, sync: bool = True) -> dict[str, int]:
+    """给 tab / 首页角标用的轻量统计。计划只读已经存在的复习队列。"""
+    if sync:
+        await sync_from_records(db, user_id)
 
     now = _now()
     today_start = _today_start()
-    rows = (
-        (
-            await db.execute(
-                select(ReviewItem.due_at).where(
-                    ReviewItem.user_id == user_id,
-                    ReviewItem.status == ReviewStatusEnum.pending,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    items = (await db.execute(select(ReviewItem.due_at, ReviewItem.status, ReviewItem.reviewed_at)
+                .where(ReviewItem.user_id == user_id, _source_exists()))).all()
+    rows = [i.due_at for i in items if i.status == ReviewStatusEnum.pending]
     return {
         "total_pending": len(rows),
+        "upcoming": sum(d > now for d in rows),
+        "completed_today": sum(bool(i.reviewed_at and today_start <= i.reviewed_at <= now) for i in items),
+        "mastered_count": sum(i.status == ReviewStatusEnum.mastered for i in items),
         "due_today": sum(1 for d in rows if today_start <= d <= now),
         "overdue": sum(1 for d in rows if d < today_start),
     }
@@ -438,22 +411,26 @@ async def _get_item(db: AsyncSession, user_id: int, item_id: int) -> ReviewItem:
         await db.execute(
             select(ReviewItem).where(
                 ReviewItem.id == item_id, ReviewItem.user_id == user_id
-            )
+            ).with_for_update()
         )
     ).scalar_one_or_none()
     if item is None:
         raise NotFoundException("复习项不存在")
+    if item.status != ReviewStatusEnum.pending or item.due_at > _now():
+        raise ConflictException("该项已复习或尚未到期，请刷新列表")
     return item
 
 
 async def _advance(
-    db: AsyncSession, item: ReviewItem, *, reset: bool = False
+    db: AsyncSession, item: ReviewItem, *, reset: bool = False, question_id: int | None = None
 ) -> dict[str, Any]:
     """推进或回退复习节奏。
 
     完成/答对 → step+1，按 INTERVALS[step] 顺延；走完序列即 mastered 出列。
     答错       → step 归零、间隔回到 1 天（这就是「变式错题」的入口）。
     """
+    from app.models.review_item import ReviewEvent
+    due = item.due_at
     now = _now()
     if reset:
         item.step = 0
@@ -473,7 +450,10 @@ async def _advance(
             item.due_at = now + timedelta(days=interval)
             mastered = False
 
-    item.last_at = now
+    db.add(ReviewEvent(user_id=item.user_id, item_id=item.id, source_id=item.source_id,
+                       question_id=question_id, due_at=due, reviewed_at=now,
+                       correct=None if question_id is None else not reset, mastered=mastered))
+    item.reviewed_at = item.last_at = now
     await db.commit()
 
     return {
@@ -487,6 +467,8 @@ async def _advance(
 async def mark_done(db: AsyncSession, user_id: int, item_id: int) -> dict[str, Any]:
     """要点卡片看完了 → 顺延。"""
     item = await _get_item(db, user_id, item_id)
+    if item.source_type != ReviewSourceTypeEnum.content:
+        raise BadRequestException("错题需要提交答案")
     return await _advance(db, item)
 
 
@@ -503,16 +485,26 @@ async def submit_quiz(
     if question is None:
         raise NotFoundException("题目不存在")
 
+    if item.source_type != ReviewSourceTypeEnum.question or not answer.strip():
+        raise BadRequestException("请选择有效的答案")
+    if question.id != item.source_id:
+        origin = await db.get(Question, item.source_id)
+        if not origin or not origin.category_id or not _related(origin, question):
+            raise BadRequestException("题目与复习项不匹配")
+    if question.id == item.source_id:
+        # 变式答案不可覆盖原题的上一次作答。
+        item.last_question_id, item.last_answer = question.id, answer
     is_correct = _compare_answer(
         answer, question.answer, _enum_value(question.question_type), question.options
     )
 
     if is_correct:
         item.correct_streak += 1
-        result = await _advance(db, item)
+        result = await _advance(db, item, question_id=question_id)
     else:
+        item.review_errors = (item.review_errors or 0) + 1
         item.wrong_count += 1
-        result = await _advance(db, item, reset=True)
+        result = await _advance(db, item, reset=True, question_id=question_id)
 
     result.update(
         {

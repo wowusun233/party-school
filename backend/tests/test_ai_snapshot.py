@@ -38,15 +38,14 @@ class TestShape:
 
 
 class TestMissingData:
-    def test_none_becomes_zero_not_null(self):
-        """模型看到 null 容易胡说,数字项一律给 0。"""
+    def test_missing_scores_stay_null(self):
+        """缺失成绩与真实零分必须区分。"""
         raw = dict(FULL)
         for k in ("minutes", "tests", "avg_score", "pending_review", "task_percent", "eval_score"):
             raw[k] = None
         snap = build_snapshot(raw)
         for k in ("minutes", "tests", "avg_score", "pending_review", "task_percent", "eval_score"):
-            assert snap[k] == 0, k
-            assert snap[k] is not None, k
+            assert snap[k] == (None if k in ("avg_score", "eval_score") else 0), k
 
     def test_strings_default_to_empty(self):
         raw = dict(FULL)

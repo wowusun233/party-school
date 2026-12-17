@@ -1,14 +1,15 @@
 """AI feature router — NL query, recommendations, and learning evaluations."""
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Query
+from typing import Literal
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_current_user, get_db
+from app.dependencies import get_panel_admin, get_current_admin, get_current_user, get_db
 from app.schemas.ai import (
     ChatRequest,
     ChatResponse,
-    EvaluationResponse,
+    EvaluationRequest, EvaluationResponse,
     FollowupRequest,
     FollowupResponse,
     NLQueryRequest,
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/ai", tags=["AI功能"])
 @router.get("/nl-query/history")
 async def get_nl_query_history(
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_panel_admin),
 ):
     """Get the current user's NL query history."""
     from sqlalchemy import select as sa_select
@@ -33,7 +34,7 @@ async def get_nl_query_history(
     result = await db.execute(
         sa_select(AiNlQueryLog)
         .where(AiNlQueryLog.user_id == current_user.id)
-        .order_by(AiNlQueryLog.created_at.desc())
+        .order_by(AiNlQueryLog.created_at.desc(), AiNlQueryLog.id.desc())
         .limit(50)
     )
     logs = result.scalars().all()
@@ -41,7 +42,8 @@ async def get_nl_query_history(
         {
             "id": log.id,
             "query_text": log.query_text,
-            "generated_sql": log.generated_sql,
+            "available": bool((log.query_params or {}).get("verified")),
+            "favorite": bool((log.query_params or {}).get("favorite")),
             "is_success": log.is_success,
             "elapsed_ms": log.elapsed_ms,
             "created_at": log.created_at.isoformat() if log.created_at else None,
@@ -54,7 +56,7 @@ async def get_nl_query_history(
 async def delete_nl_query_log(
     log_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(get_panel_admin),
 ):
     """Delete a single NL query history record. Own records only."""
     from sqlalchemy import delete as sa_delete
@@ -73,41 +75,103 @@ async def delete_nl_query_log(
 async def nl_query(
     body: NLQueryRequest,
     db: AsyncSession = Depends(get_db),
-    current_admin=Depends(get_current_admin),
+    current_admin=Depends(get_panel_admin),
 ):
     """Natural-language data query. Admin role required."""
-    result = await ai_service.nl_query(db, current_admin.id, body.query_text)
+    result = await ai_service.nl_query(db, current_admin, body)
     return result
+
+
+@router.get("/nl-query/history/{log_id}")
+async def query_snapshot(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+    from app.services.learning_query import snapshot
+    log = await snapshot(db, user, log_id)
+    return dict(log.response_data, id=log.id)
+
+
+@router.put("/nl-query/history/{log_id}/favorite")
+async def favorite(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+    from app.services.learning_query import snapshot
+    log = await snapshot(db, user, log_id)
+    log.query_params = dict(log.query_params, favorite=not log.query_params.get("favorite"))
+    await db.commit()
+    return {"saved": True}
+
+
+@router.get("/nl-query/history/{log_id}/export")
+async def query_export(log_id: int, format: Literal["xlsx","pdf"], db: AsyncSession = Depends(get_db),
+                       user=Depends(get_panel_admin)):
+    from app.services.learning_query import snapshot
+    from app.services.learning_export import excel, pdf
+    log = await snapshot(db, user, log_id)
+    result = log.response_data
+    if format == "xlsx":
+        return excel(result["data"])
+    return pdf("党校学习统计", [log.query_text, *result["filters"],result["answer_text"], result["analysis"],
+                              result["advice"], result["source"],
+                              *["  ".join(f"{k} {v}" for k,v in r.items() if v is not None) for r in result["data"]]])
+
+
+@router.get("/evaluation/history/{log_id}/pdf")
+async def evaluation_pdf(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+    from app.services.statistics_service import get_evaluation_report
+    from app.services.learning_export import pdf, report_lines
+    from app.core.exceptions import NotFoundException
+    from app.models.ai_log import AiEvaluationLog
+    from sqlalchemy import select
+    owner = await db.scalar(select(AiEvaluationLog.user_id).where(AiEvaluationLog.id == log_id))
+    if user.id != owner and user.role not in ("admin","super_admin","branch_secretary"):
+        raise NotFoundException("报告不存在")
+    if user.role == "branch_secretary" and not user.org_id:
+        raise NotFoundException("请先绑定组织")
+    report = await get_evaluation_report(db, log_id, user.org_id if user.role == "branch_secretary" else None)
+    return pdf("数智党校 · 学习评估报告", report_lines(report))
 
 
 @router.get("/recommendations", response_model=list[RecommendationResponse])
 async def get_recommendations(
+    kind: Literal["all", "weak", "continue", "consolidate", "explore"] = "all",
+    topic: str = Query("", max_length=100),
+    exclude: str = Query("", max_length=1600),
+    hidden: str = Query("", max_length=1600),
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Get personalized learning recommendations. Any authenticated user."""
-    result = await ai_service.get_recommendations(db, current_user.id)
+    omitted = tuple(int(v) for v in exclude.split(",") if v.isdecimal() and len(v) <= 10)[:120]
+    feedback = tuple(int(v) for v in hidden.split(",") if v.isdecimal() and len(v) <= 10)[:120]
+    result = await ai_service.get_recommendations(db, current_user.id, kind=kind,
+                                                  topic=topic.strip(), exclude=omitted, hidden=feedback)
     return result
 
 
 @router.post("/evaluation/me", response_model=EvaluationResponse)
 async def trigger_my_evaluation(
+    body: EvaluationRequest | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Trigger an AI evaluation for the current user. Any authenticated user."""
-    result = await ai_service.generate_evaluation(db, current_user.id)
+    result = await ai_service.generate_evaluation(db, current_user.id, body and body.start_date, body and body.end_date)
     return result
 
 
 @router.post("/evaluation/{user_id}", response_model=EvaluationResponse)
 async def trigger_evaluation(
     user_id: int,
+    body: EvaluationRequest | None = None,
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_current_admin),
 ):
     """Trigger an AI evaluation for a specific user. Admin role required."""
-    result = await ai_service.generate_evaluation(db, user_id)
+    from app.dependencies import get_admin_or_scope_org
+    from app.models.user import User
+    from app.core.exceptions import NotFoundException
+    scope = await get_admin_or_scope_org(_admin)
+    target = await db.get(User, user_id)
+    if not target or (scope is not None and target.org_id != scope):
+        raise NotFoundException("学员不存在或无权访问")
+    result = await ai_service.generate_evaluation(db, user_id, body and body.start_date, body and body.end_date)
     return result
 
 
@@ -211,7 +275,8 @@ async def chat(
         #  current_user 必须传 —— 助手分支要拿它读学员数据。
         #    早先这里漏了，导致老基础库走非流式兜底时**永远报「登录状态异常」**。
         user=current_user,
-        source=body.source,
+        source=body.source, hidden=tuple(body.hidden_recommendations),
+        recommendation_ids=tuple(body.recommendation_ids), report_id=body.report_id,
     )
 
 
@@ -235,7 +300,8 @@ async def chat_stream(
 
     async def event_stream():
         async for line in ai_service.chat_stream(
-            db, body.content_id, messages, current_user, body.source
+            db, body.content_id, messages, current_user, body.source,
+            hidden=tuple(body.hidden_recommendations), recommendation_ids=tuple(body.recommendation_ids), report_id=body.report_id
         ):
             if await request.is_disconnected():
                 break
@@ -251,5 +317,5 @@ async def followups(
     current_user=Depends(get_current_user),
 ):
     """推荐追问：基于材料与刚才的问答生成 3 条问题（前端点开「更多问题」才调用）。"""
-    items = await ai_service.followups(db, body.content_id, body.question, body.answer)
+    items = await ai_service.followups(db, body.content_id, body.question, body.answer, current_user)
     return {"items": items}

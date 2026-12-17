@@ -1,15 +1,14 @@
+const { beijingTime, askTutor, related } = require('../../utils/study-links')
 const api = require('../../services/api')
-const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
 const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../../utils/voice-review')
-// ⚠️ Task 11:voiceTeardown 是 behavior 的方法，页面要覆写(清 voiceCardReading)就得能转调它本身。
-//    这里保持**字面量** require —— tests/definitions.test.js 正是靠扫 `require('...behaviors/...')`
-//    才把 behaviors/voice-quiz.js 纳入「顶层字段白名单」检查(Task 4 记录里的"绕测"是反面教材)。
 const voiceQuiz = require('../../behaviors/voice-quiz')
 
-const GROUP_LABEL = { overdue: '已逾期', today: '今天到期', upcoming: '未来 3 天' }
-const GROUP_ORDER = ['overdue', 'today', 'upcoming']
+const TABS = [
+  { key: 'all', label: '全部复习' }, { key: 'quiz', label: '错题回顾' },
+  { key: 'card', label: '知识卡片' }, { key: 'mastered', label: '已掌握' }
+]
 
 // WXML 的表达式不支持方法调用（写 quiz.selected.indexOf(x) 不会生效），
 // 所以选中态/正确态一律在 JS 里算成布尔字段，模板只做属性读取。
@@ -61,6 +60,9 @@ Page({
   },
 
   data: {
+    tabs: TABS, tab: 'all', topic: '', expanded: false, batch: false,
+    completed: 0, todayTotal: 0, progress: 0, dueQuizzes: 0, masteredCount: 0,
+    future: [], available: 0, summary: null, saving: false,
     loading: true,
     error: '',
     dueToday: 0,
@@ -79,7 +81,7 @@ Page({
     reviewIndex: 0,           // 当前项(暂停续播靠它，不丢进度)
     reviewScript: [],         // buildQueueScript 的产物
     reviewMainText: '开始语音复习',
-    reviewSubText: '免手把今天的队列过一遍：听要点 + 语音答题',
+    reviewSubText: '听完卡片自动记录，答题时按住说话',
     voiceMainText: '语音模式',  // 遮罩内语音行的主文案(与答题页同名)
     // ⚠️ Task 18:「按住说话」按钮的按住态。behavior 的 data 在真机上会与页面 data 合并，
     //    但**不在本页 data 里显式声明就拿不到确定的初值**(behavior 的 data 也可能被
@@ -88,83 +90,139 @@ Page({
     reviewStat: { total: 0, right: 0, wrong: 0, mastered: 0 }
   },
 
-  onLoad() {
+  onLoad(options = {}) {
+    this.setData({ tab: options.tab === 'quiz' ? 'quiz' : 'all', topic: decodeURIComponent(options.topic || '') })
     this.load()
   },
 
   onPullDownRefresh() {
+    if (this.data.reviewVoiceMode || this.data.quiz || this.data.saving) return wx.stopPullDownRefresh()
     this.load(() => wx.stopPullDownRefresh())
   },
 
-  load(done) {
+  async load(done) {
+    const seq = this._loadSeq = (this._loadSeq || 0) + 1
     this.setData({ loading: true, error: '' })
-    api
-      .getReviewToday(3)
-      .then((res) => {
-        const items = res.items || []
-        this._items = {}
-        items.forEach((it) => {
-          this._items[it.id] = it
-        })
-        const groups = GROUP_ORDER.map((key) => ({
-          key,
-          label: GROUP_LABEL[key],
-          items: items.filter((it) => it.group === key).map((it) => this.decorate(it))
-        })).filter((g) => g.items.length > 0)
-
-        // 关怀模式:给每张卡编一个全局朗读下标(0 留给总览卡),高亮按卡走而不是按分组
-        let si = 1
-        groups.forEach((g) => {
-          g.items.forEach((it) => {
-            it._si = si++
-          })
-        })
-
-        this.setData({
-          loading: false,
-          dueToday: res.due_today || 0,
-          overdue: res.overdue || 0,
-          upcoming: res.upcoming || 0,
-          totalPending: res.total_pending || 0,
-          groups,
-          // 按模块朗读:0 总览卡 → 1..N 每张卡一块(与 it._si 对应),最多 20 张
-          speakParts: (() => {
-            const total = (res.due_today || 0) + (res.overdue || 0)
-            const head = total
-              ? '今天有' + (res.due_today || 0) + '项需要复习' +
-                ((res.overdue || 0) > 0 ? '，另有' + res.overdue + '项可以补上' : '') + '。'
-              : '今天没有需要复习的内容，休息一下吧。'
-            const out = [{ text: head }]
-            for (let gi = 0; gi < groups.length; gi++) {
-              const g = groups[gi]
-              for (let ii = 0; ii < g.items.length; ii++) {
-                if (out.length >= 21) break
-                out.push({ text: (g.items[ii].title || '') + '。' })
-              }
-              if (out.length >= 21) break
-            }
-            return out
-          })(),
-          speakText: speak.reviewText({
-            dueToday: res.due_today || 0,
-            overdue: res.overdue || 0,
-            firstTitle: (groups[0] && groups[0].items[0] && groups[0].items[0].title) || ''
-          })
-        })
+    try {
+      const res = await api.getReviewToday(3)
+      if (seq !== this._loadSeq) return
+      this._items = {}
+      this._all = (res.items || []).map(it => {
+        this._items[it.id] = it
+        const dots = [0, 1, 2].map(n => ({ id: n, cls: n < it.step ? 'done' : n === it.step ? 'now' : 'todo' }))
+        return { ...it, dots, dueText: beijingTime(it.due_at).slice(5),
+          stepText: it.group === 'mastered' ? '已掌握' : '第 ' + (it.step + 1) + ' 次复习' }
       })
-      .catch((e) => {
-        this.setData({ loading: false, error: (e && e.message) || '加载失败' })
+      const due = this._all.filter(it => it.group === 'today' || it.group === 'overdue')
+      const completed = res.completed_today || 0
+      const todayTotal = due.length + completed
+      this.setData({
+        loading: false, completed, todayTotal, tomorrow: res.tomorrow || 0,
+        progress: todayTotal ? Math.round(completed / todayTotal * 100) : 0,
+        dueQuizzes: due.filter(it => it.action === 'quiz').length,
+        dueToday: res.due_today || 0, overdue: res.overdue || 0, masteredCount: res.mastered_count || 0,
+        reviewScript: [], reviewIndex: 0, reviewPaused: false
       })
-      .then(() => {
-        if (done) done()
-      })
+      this.syncReviewRow()
+      this.filterItems()
+      if (this._session && !this.data.available) this.endSession()
+      if (this.data.batch && this.data.available) this.startNext()
+    } catch (e) {
+      this.setData({ loading: false, error: e.message || '加载失败' })
+    } finally {
+      if (typeof done === 'function') done()
+    }
   },
 
-  // 补上 1/3/7 节奏点：走完的实心、当前的强调、未到的灰
-  decorate(it) {
-    const dots = [0, 1, 2].map((n) => ({ id: n, cls: n < it.step ? 'done' : n === it.step ? 'now' : 'todo' }))
-    const stepText = '第 ' + (it.step + 1) + ' 次复习'
-    return Object.assign({}, it, { dots, stepText })
+  filterItems() {
+    const { tab, topic, completed, todayTotal } = this.data
+    const matches = it => (!topic || it.category === topic) &&
+      (tab === 'all' || tab === 'mastered' || it.action === tab)
+    const scoped = this._all.filter(matches)
+    const due = scoped.filter(it => it.group === 'today' || it.group === 'overdue')
+    const groups = []
+    if (tab === 'mastered') {
+      groups.push({ key: 'mastered', label: '已掌握', items: scoped.filter(i => i.group === 'mastered').reverse() })
+    } else if (tab === 'quiz') {
+      groups.push({ key: 'quiz', label: '按答错次数排序', items: due.sort((a, b) => b.wrong_count - a.wrong_count) })
+    } else {
+      groups.push({ key: 'overdue', label: '待补复习', items: due.filter(i => i.group === 'overdue') })
+      groups.push({ key: 'today', label: '今天到期', items: due.filter(i => i.group === 'today') })
+    }
+    const parts = [{ text: '今天已复习' + completed + '项，还有' + (todayTotal - completed) + '项到期。' }]
+    groups.forEach(g => g.items.forEach(it => {
+      it._si = parts.length
+      parts.push({ text: it.title + '。' + it.stepText })
+    }))
+    this.setData({ groups: groups.filter(g => g.items.length), speakParts: parts.slice(0, 21),
+      future: tab === 'mastered' ? [] : scoped.filter(i => i.group === 'upcoming'),
+      available: tab === 'mastered' ? 0 : due.length })
+  },
+
+  onTab(e) {
+    if (this.data.reviewVoiceMode || this.data.saving || this.data.loading) return
+    if (this._session) this.endSession()
+    this.setData({ tab: e.currentTarget.dataset.tab || 'all', topic: '', expanded: false,
+      reviewPaused: false, reviewScript: [], reviewIndex: 0, batch: false })
+    this.filterItems()
+    this.syncReviewRow()
+  },
+
+  onExpand() { this.setData({ expanded: !this.data.expanded }) },
+
+  beginSession() {
+    if (this._session) return
+    this._session = { start: Date.now(), right: 0, wrong: 0, cards: 0, mastered: [], weak: [] }
+    this.setData({ summary: null })
+  },
+
+  recordResult(id, r, card) {
+    this.beginSession()
+    const s = this._session
+    const item = this._items[id]
+    if (card) s.cards++
+    else if (r.is_correct) s.right++
+    else { s.wrong++; s.weak.push(item.category || item.title) }
+    if (r.mastered) s.mastered.push(item.title)
+  },
+
+  endSession() {
+    const s = this._session
+    this._session = null
+    if (!s) return
+    const count = s.right + s.wrong
+    if (!count && !s.cards) { this.setData({ batch: false, summary: null }); return }
+    const elapsed = Math.max(1, Math.round((Date.now() - s.start) / 1000))
+    this.setData({ batch: false, summary: {
+      time: Math.floor(elapsed / 60) + ' 分 ' + elapsed % 60 + ' 秒',
+      total: count + s.cards, accuracy: count ? Math.round(100 * s.right / count) + '%' : '',
+      mastered: s.mastered.join('、'), weak: Array.from(new Set(s.weak)).join('、')
+    } })
+  },
+
+  onStart() {
+    if (!this.data.available || this.data.reviewVoiceMode || this.data.saving) return
+    this.beginSession()
+    this.setData({ batch: true })
+    this.startNext()
+  },
+
+  startNext() {
+    const first = this.data.groups[0].items[0]
+    if (first.action === 'quiz') this.onOpenQuiz({ currentTarget: { dataset: { id: first.id, original: true } } })
+    else wx.nextTick(() => wx.pageScrollTo({ selector: '#review-' + first.id, offsetTop: -120, duration: 200 }))
+  },
+
+  onStopBatch() { this.endSession() },
+
+  onRelated(e) { related(e.currentTarget.dataset.topic || this.data.topic) },
+
+  onExplain() {
+    const q = this.data.quiz
+    if (!q || !q.submitted) return
+    askTutor('请结合题目和我的答案讲解考点、可能的误区和记忆方法，引用可核实的资料。题目：' +
+      q.question.stem + '。' + q.options.map(o => o.key + ' ' + o.text).join('；') +
+      '。我选了' + q.selected.join('、') + '，正确答案是' + q.correctAnswer + '。' + q.analysis)
   },
 
   onGoContent(e) {
@@ -172,25 +230,29 @@ Page({
     wx.navigateTo({ url: '/subpkg-learning/content-detail/index?content_id=' + id })
   },
 
-  onFinishCard(e) {
+  async onFinishCard(e) {
+    if (this.data.saving || this.data.reviewVoiceMode) return
     const id = Number(e.currentTarget.dataset.id)
-    api
-      .finishReviewCard(id)
-      .then((r) => {
-        wx.showToast({
-          title: r.mastered ? '已掌握，不再提醒' : '下次 ' + r.next_interval_days + ' 天后复习',
-          icon: 'none'
-        })
-        this.load()
-      })
-      .catch(() => wx.showToast({ title: '操作失败', icon: 'none' }))
+    this.beginSession()
+    this.setData({ saving: true })
+    try {
+      const r = await api.finishReviewCard(id)
+      this.recordResult(id, r, true)
+      wx.showToast({ title: r.mastered ? '已掌握' : r.next_interval_days + ' 天后再复习', icon: 'none' })
+      this.setData({ saving: false })
+      await this.load()
+    } catch (e) {
+      if (e.statusCode === 409) await this.load()
+    } finally { this.setData({ saving: false }) }
   },
 
   onOpenQuiz(e) {
     const id = Number(e.currentTarget.dataset.id)
     const it = this._items && this._items[id]
     if (!it || !it.quiz) return
-    const q = it.quiz
+    if (this.data.saving || this.data.quiz || (this.data.reviewVoiceMode && !e.voice)) return
+    this.beginSession()
+    const q = e.currentTarget.dataset.original && it.original ? it.original : it.quiz
     this.setData({
       quiz: {
         itemId: id,
@@ -204,14 +266,15 @@ Page({
         analysis: '',
         nextDays: 0,
         mastered: false,
-        isVariant: !!it.quiz.is_variant
+        category: it.category || '', previous: !q.is_variant ? it.previous_answer || '' : '',
+        isVariant: !!q.is_variant
       }
     })
   },
 
   onPickOption(e) {
     const q = this.data.quiz
-    if (!q || q.submitted) return
+    if (!q || q.submitted || q.submitting) return
     const key = String(e.currentTarget.dataset.key)
     let selected
     if (q.question.question_type === 'multi_choice') {
@@ -235,6 +298,7 @@ Page({
     //    于是出现「明明判分结果都出来了，却提示提交失败」的假失败（真机实测）。
     if (typeof done !== 'function') done = null
     const q = this.data.quiz
+    if (q && !q.selected.length && !done) wx.showToast({ title: '请先选择答案', icon: 'none' })
     if (!q || q.submitted || q.submitting || q.selected.length === 0) {
       if (done) done(null)
       return
@@ -260,20 +324,30 @@ Page({
           'quiz.nextDays': r.next_interval_days || 0,
           'quiz.mastered': !!r.mastered
         })
+        this.recordResult(q.itemId, r, false)
         if (done) done(r)
         else wx.showToast({ title: '提交成功', icon: 'none' })
       })
-      .catch(() => {
+      .catch((err) => {
         this.setData({ 'quiz.submitting': false })
+        if (err.statusCode === 409 && !done) {
+          this.setData({ quiz: null })
+          this.load()
+          return
+        }
         wx.showToast({ title: '提交失败', icon: 'none' })
         if (done) done(null)
       })
   },
 
-  onCloseQuiz() {
-    const submitted = this.data.quiz && this.data.quiz.submitted
-    this.setData({ quiz: null })
-    if (submitted) this.load()
+  onCloseQuiz(e) {
+    const q = this.data.quiz
+    if (!q || q.submitting) return
+    if (this.data.reviewVoiceMode) this.pauseReviewVoice()
+    const proceed = e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.next
+    this.setData({ quiz: null, batch: !!(this.data.batch && proceed && q.submitted) })
+    if (q.submitted) this.load()
+    else if (!this.data.reviewPaused && this._session) this.endSession()
   },
 
   // ══ 语音复习(队列流水线)══════════════════════════════════════════════════
@@ -306,7 +380,7 @@ Page({
     if (this.data.reviewVoiceMode) {
       patch.reviewMainText = '语音复习中 · 第 ' + pos + '/' + total + ' 项'
       patch.reviewSubText = this.data.voiceHint || ({
-        reading: '读完自动开始听 5 秒', listening: '说 A / B / C / D', recognizing: '正在识别…',
+        reading: '听完后按住说答案', listening: '说 A / B / C / D', recognizing: '正在识别…',
         fixing: '3 秒内可以改', waiting: '说「再说一遍」或「下一题」', revealed: '复习完成'
       }[this.data.voicePhase] || '')
     } else if (this.data.reviewPaused && total) {
@@ -314,7 +388,7 @@ Page({
       patch.reviewSubText = '点一下从这一项接着走'
     } else {
       patch.reviewMainText = '开始语音复习'
-      patch.reviewSubText = '免手把今天的队列过一遍：听要点 + 语音答题'
+      patch.reviewSubText = '听完卡片自动记录，答题时按住说话'
     }
     // 遮罩内那一行(与答题页同名)：阶段 → 主文案
     patch.voiceMainText = {
@@ -326,7 +400,13 @@ Page({
 
   /** 入口行：未开始 → 开始；进行中 → 退出；暂停过 → 从当前项接着走 */
   onToggleReviewVoice() {
-    if (this.data.reviewVoiceMode) { this.pauseReviewVoice(); return }
+    if (this.data.reviewVoiceMode) {
+      this.pauseReviewVoice()
+      if (this._session && (this._session.cards || this._session.right || this._session.wrong)) this.load()
+      return
+    }
+    if (!this.data.available || this.data.saving) return
+    this.beginSession()
     let script = this.data.reviewScript || []
     if (!script.length) script = buildQueueScript(this.data.groups, this.quizById())
     if (!script.length) {
@@ -342,10 +422,10 @@ Page({
       reviewPaused: false,
       reviewScript: script,
       reviewIndex: from,
-      reviewStat: { total: script.length, right: 0, wrong: 0, mastered: 0 },
+      reviewStat: this.data.reviewPaused ? this.data.reviewStat : { total: script.length, right: 0, wrong: 0, mastered: 0 },
       voiceMode: true,
       voicePhase: 'reading',
-      voiceHint: '读完自动开始听 5 秒',
+      voiceHint: '听完后按住说答案',
       voicePick: [],
       voiceRetryCount: 0,
       // Task 15:新一轮语音复习从"什么都没听到"起(上一轮的「听到：X」不能留着)
@@ -362,20 +442,9 @@ Page({
   pauseReviewVoice() {
     if (!this.data.reviewVoiceMode) return
     this.voiceTeardown()
+    this._cardSeq = (this._cardSeq || 0) + 1
     this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true, voiceCardReading: false })
     this.syncReviewRow()
-  },
-
-  /**
-   * 覆写 behavior 的收尾：停播放 / 丢录音 / 关屏幕常亮**照旧**，额外把
-   * 「正在念卡片正文」标记清掉(Task 11:胶囊是 `reviewVoiceMode && voiceCardReading`，
-   * 标记不清就会挂到下一项/下一轮上)。
-   * ⚠️ Page 的 methods 覆盖 behavior 的同名方法、没有 super，所以只能转调它自己的实现
-   * (顶层 `voiceQuiz` 拿到的就是 Behavior 定义对象，方法在 `.methods` 里)。
-   */
-  voiceTeardown(alsoSetData = true) {
-    voiceQuiz.methods.voiceTeardown.call(this, alsoSetData)
-    this.setData({ voiceCardReading: false })
   },
 
   /** 读当前项：卡片 = 取正文分块朗读(见 reviewReadCard)；微测验 = 题干 + 选项(读完进 5 秒录音窗) */
@@ -389,7 +458,7 @@ Page({
     }
     this.setData({
       voicePhase: 'reading',
-      voiceHint: item.type === 'quiz' ? '读完自动开始听 5 秒' : '听完自动进入下一项',
+      voiceHint: item.type === 'quiz' ? '听完后按住说答案' : '听完自动进入下一项',
       voicePick: []
     })
     this.syncReviewRow()
@@ -452,12 +521,28 @@ Page({
     tts.play(cardIntroText(item.title), {
       onEnd: () => {
         tts.playChunks(tts.splitForTTS(text, 500), {
-          onEnd: () => this.reviewGoNext(),
+          onEnd: () => this.completeSpokenCard(item, seq),
           onError: () => this.reviewGoNext()
         })
       },
       onError: () => this.reviewGoNext()
     })
+  },
+
+  async completeSpokenCard(item, seq) {
+    if (seq !== this._cardSeq || !this.data.reviewVoiceMode || item !== this.reviewItem() || this.data.saving) return
+    this.setData({ saving: true, voiceCardReading: false })
+    try {
+      const result = await api.finishReviewCard(item.id)
+      this.recordResult(item.id, result, true)
+      if (result.mastered) this.setData({ 'reviewStat.mastered': this.data.reviewStat.mastered + 1 })
+    } catch (e) {
+      wx.showToast({ title: '卡片未记录，请刷新确认', icon: 'none' })
+    } finally {
+      this.setData({ saving: false })
+      if (this.data.reviewVoiceMode && item === this.reviewItem()) this.reviewGoNext()
+      else this.load()
+    }
   },
 
   /** 微测验的朗读稿：题干 + 「A。选项文案」（题干常自带句号，拼接前先去尾，免得念出「。。」） */
@@ -475,7 +560,7 @@ Page({
   /** 打开微测验弹层(复用 onOpenQuiz)；同一项已开着就别重置，免得把选择冲掉 */
   openQuizForItem(item) {
     if (this.data.quiz && this.data.quiz.itemId === item.id) return
-    this.onOpenQuiz({ currentTarget: { dataset: { id: item.id } } })
+    this.onOpenQuiz({ voice: true, currentTarget: { dataset: { id: item.id } } })
   },
 
   /** 队列往前走一项：微测验先交卷(把**最终**选择交上去、念一句对错)，再往下走 */
@@ -491,7 +576,7 @@ Page({
     if (!this.data.reviewVoiceMode) return
     const next = this.data.reviewIndex + 1
     if (next >= (this.data.reviewScript || []).length) { this.finishReviewVoice(); return }
-    if (this.data.quiz) this.onCloseQuiz()   // 复用既有收层逻辑(已交卷会顺手刷新队列)
+    if (this.data.quiz) this.setData({ quiz: null })
     this.setData({ reviewIndex: next, voicePick: [], voiceRetryCount: 0, voiceHeard: '' })
     this.reviewPlayCurrent()
   },
@@ -532,13 +617,18 @@ Page({
 
   /** 队列走完：念总结，然后退出语音 */
   finishReviewVoice() {
+    this.setData({ quiz: null })
     const s = Object.assign(
       { total: (this.data.reviewScript || []).length, right: 0, wrong: 0, mastered: 0 },
       this.data.reviewStat || {}
     )
     this.setData({ voicePhase: 'revealed', voiceHint: '' })
     this.syncReviewRow()
-    tts.play(summarize(s), {
+    const session = this._session
+    s.total = session ? session.cards + session.right + session.wrong : 0
+    if (session) { s.right = session.right; s.wrong = session.wrong; s.mastered = session.mastered.length }
+    const line = summarize(s).replace('今天复习完成', '本轮结束')
+    tts.play(line, {
       onEnd: () => this.stopReviewVoice(),
       onError: () => this.stopReviewVoice()
     })
@@ -546,13 +636,15 @@ Page({
 
   stopReviewVoice() {
     this.voiceTeardown()
-    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: false })
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: false, voiceCardReading: false, quiz: null, reviewScript: [] })
+    this.endSession()
+    this.load()
     this.syncReviewRow()
   },
 
   /** 遮罩里的「下一项」：手动兜底(不等状态机)，跳过当前项 */
   onReviewNext() {
-    if (!this.data.reviewVoiceMode) return
+    if (!this.data.reviewVoiceMode || (this.data.quiz && this.data.quiz.submitting)) return
     clearTimeout(this._win)     // 别让 5 秒窗的回调追到下一项身上
     this.abortRecording()
     tts.stopAll()
@@ -591,7 +683,7 @@ Page({
   voiceOpenSource() {
     const item = this.reviewItem()
     this.voiceTeardown()
-    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true })
+    this.setData({ reviewVoiceMode: false, voiceMode: false, reviewPaused: true, voiceCardReading: false })
     this.syncReviewRow()
     if (!item || !item.source_id) {
       wx.showToast({ title: '这一项没有原文', icon: 'none' })
@@ -640,7 +732,7 @@ Page({
   /** 语音答题：只把选择落到既有微测验状态上(提交仍走 onSubmitQuiz，判分一行没改) */
   voiceCommit(indexes) {
     const q = this.data.quiz
-    if (!q || q.submitted) return
+    if (!q || q.submitted || q.submitting) return
     const opts = q.options || []
     const keys = (indexes || []).map((i) => (opts[i] || {}).key).filter(Boolean)
     if (!keys.length) return

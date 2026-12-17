@@ -1,4 +1,4 @@
-<view class="container tab-content-safe {{careRootClass}} has-speak-bar">
+<view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="我的" show-back="{{careMode}}" />
 
   <!-- 关怀模式入口:对齐移动/微信的惯例,放在「我的」而不是首页 -->
@@ -33,7 +33,7 @@
         <view class="care-stat-label">完成考试</view>
       </view>
       <view class="care-stat">
-        <view class="care-stat-num">{{careStats.avgScore}}</view>
+        <view class="care-stat-num">{{careStats.avgScore == null ? '—' : careStats.avgScore}}</view>
         <view class="care-stat-label">平均分</view>
       </view>
     </view>
@@ -69,7 +69,7 @@
         </view>
         <view class="hs-divider"></view>
         <view class="hero-stat">
-          <text class="hs-n">{{userInfo.avg_score || 0}}</text>
+          <text class="hs-n">{{userInfo.completed_tests > 0 && userInfo.avg_score != null ? userInfo.avg_score : '—'}}</text>
           <text class="hs-l">平均分</text>
         </view>
       </view>
@@ -94,7 +94,7 @@
   <!-- Menu List -->
   <view class="menu-section {{userInfo ? '' : 'menu-dimmed'}}">
     <view class="card menu-card" wx:for="{{menuList}}" wx:key="title" data-item="{{item}}" bindtap="onMenuTap">
-      <image class="menu-icon" src="{{item.icon}}" mode="aspectFit" />
+      <image class="menu-icon {{item.colorIcon ? 'color-icon' : ''}}" src="{{item.icon}}" mode="aspectFit" />
       <view class="menu-content">
         <text class="menu-title">{{item.title}}</text>
         <text class="menu-desc">{{item.desc}}</text>

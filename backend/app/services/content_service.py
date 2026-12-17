@@ -409,3 +409,13 @@ async def get_contents_for_me(
         "page_size": params.page_size,
         "total_pages": max((total + params.page_size - 1) // params.page_size, 1),
     }
+
+
+async def with_progress(db, contents, uid, task_id=None):
+    from app.models.learning_record import LearningRecord as Record
+    from app.services.record_service import progress_facts
+    rows = await db.scalars(select(Record).where(Record.user_id == uid, Record.task_id == task_id,
+                           Record.content_id.in_([c.id for c in contents])).order_by(Record.id))
+    by_content = {r.content_id:r for r in rows}
+    for c in contents:
+        c.study = progress_facts(c, by_content.get(c.id))

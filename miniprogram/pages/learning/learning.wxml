@@ -1,4 +1,4 @@
-<view class="container tab-content-safe {{careRootClass}} has-speak-bar">
+<view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="学习中心" show-back="{{careMode}}" />
 
   <!-- ═══════════ 关怀模式:一屏两件事(删掉搜索框与分段 tab,只在这里不渲染) ═══════════ -->
@@ -15,8 +15,8 @@
       <view class="care-bar">
         <view class="care-bar-fill" style="width: {{careTask.my_progress_percent || 0}}%"></view>
       </view>
-      <view class="big-deadline" wx:if="{{careTask.end_date}}">{{careTask.end_date}} 截止</view>
-      <view class="big-btn" bindtap="onTaskTap" data-id="{{careTask.id}}">继续学习</view>
+      <view class="big-deadline" wx:if="{{careTask.end_date}}">{{careTask.state.label}} · {{careTask.end_date}} 截止</view>
+      <view class="big-btn" bindtap="onTaskTap" data-id="{{careTask.id}}">{{careTask.action}}</view>
     </view>
 
     <view class="big-card" wx:else>
@@ -30,8 +30,8 @@
   <view class="review-entry" bindtap="onGoReview">
     <view class="review-entry-main">
       <text class="review-entry-title">今日复习</text>
-      <text class="review-entry-sub" wx:if="{{reviewCount > 0}}">{{reviewCount}} 项到了该复习的时间</text>
-      <text class="review-entry-sub" wx:else>今天没有到期的复习，保持节奏</text>
+      <text class="review-entry-sub" wx:if="{{reviewCount > 0}}">{{reviewCount}} 项待复习 · 错题回顾与知识卡片</text>
+      <text class="review-entry-sub" wx:else>查看错题回顾与复习安排</text>
     </view>
     <text class="review-entry-badge" wx:if="{{reviewCount > 0}}">{{reviewCount}}</text>
     <text class="review-entry-arrow">›</text>
@@ -93,8 +93,8 @@
             </view>
           </view>
           <!-- Deadline warning -->
-          <view class="task-deadline-row" wx:if="{{item.end_date}}">
-            <text class="deadline-text">截止日期：{{item.end_date}}</text>
+          <view class="task-deadline-row">
+            <text class="deadline-text">{{item.state.label}} {{item.end_date ? '· 截止 ' + item.end_date : ''}} {{item.time}}</text>
           </view>
         </view>
         <view class="task-arrow-wrap">
@@ -129,7 +129,7 @@
           <text class="content-desc" wx:if="{{item.summary || item.description}}">{{item.summary || item.description}}</text>
           <view class="content-meta">
             <text class="tag tag-stamp content-type-tag {{item.content_type === 'video' ? 'tag-red' : 'tag-blue'}}">{{item.content_type === 'video' ? '视频' : '文章'}}</text>
-            <text class="content-extra" wx:if="{{item.video_duration > 0}}">时长 {{item._durationText}}</text>
+            <text class="content-extra" wx:if="{{item._durationText}}">{{item._durationText}}</text>
           </view>
         </view>
       </view>

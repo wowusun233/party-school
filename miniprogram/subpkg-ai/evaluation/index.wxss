@@ -1,4 +1,4 @@
-.container { padding: 24rpx; padding-bottom: 60rpx; background: #F1F6FD; min-height: 100vh; }
+.container { padding: 24rpx; padding-bottom: 60rpx; background: #FCF8ED; min-height: 100vh; }
 
 .loading-wrap { text-align: center; padding: 200rpx 0; color: #9A948A; font-size: 30rpx; }
 
@@ -49,7 +49,7 @@
 .radar-card { padding-bottom: 10rpx; }
 .radar-wrap { display: flex; justify-content: center; padding: 10rpx 0; }
 .radar-canvas { width: 500rpx; height: 500rpx; }
-.eval-basis { margin-top: 10rpx; padding: 16rpx 20rpx; background: #F1F6FD; border-radius: 12rpx; }
+.eval-basis { margin-top: 10rpx; padding: 16rpx 20rpx; background: #FCF8ED; border-radius: 12rpx; }
 .basis-title { font-size: 26rpx; font-weight: 600; color: #9A6111; display: block; margin-bottom: 6rpx; }
 .basis-text { font-size: 24rpx; color: #7A550F; line-height: 1.6; }
 
@@ -72,7 +72,7 @@
 
 /* Comments */
 .comment-box {
-  background: linear-gradient(135deg, #1677FF, #F4F9FE);
+  background: #FCF8ED;
   border-left: 6rpx solid #D94234;
   border-radius: 0 12rpx 12rpx 0;
   padding: 24rpx;
@@ -128,30 +128,28 @@
 .empty-title { font-size: 34rpx; font-weight: 600; color: #24211C; margin-bottom: 12rpx; }
 .empty-desc { font-size: 28rpx; color: #9A948A; line-height: 1.6; margin-bottom: 40rpx; padding: 0 40rpx; }
 
-/* ── 关怀模式评估页 ────────────────────────────── */
-.care-level {
-  display: inline-block;
-  font-size: 38rpx;
-  color: #8A5410;
-  background: #F6E8C9;
-  border-radius: 12rpx;
-  padding: 6rpx 32rpx;
-  margin-top: 20rpx;
-}
-/* ⚠️ canvas 必须写成 500rpx × 500rpx(与原 .radar-canvas 一致)。
-   绘制代码把画布定为 300×300 逻辑像素,宽高比一旦不是 1:1 图形会被拉变形 ——
-   所以不能用 width:100%。 */
-.care-radar { width: 500rpx; height: 500rpx; display: block; margin: 16rpx auto 0; }
-.care-sug {
-  font-size: 36rpx;
-  line-height: 1.9;
-  margin-top: 16rpx;
-  padding-left: 28rpx;
-  position: relative;
-}
-.care-sug::before {
-  content: '·';
-  position: absolute;
-  left: 6rpx;
-  color: #A32A29;
-}
+.hero-card { padding: 0 28rpx; gap: 28rpx; }
+.hero-content { flex-shrink: 0; padding: 32rpx 0; }
+.hero-date { font-size: 21rpx; color: #746856; margin-top: 8rpx; }
+.comparison { color: #864E12; font-size: 26rpx; }
+.report-brief { position: relative; flex: 1; min-width: 0; }
+.headline { font-size: 29rpx; line-height: 1.7; color: #382E23; }
+.report-link { color: #A32A29; font-size: 28rpx; padding: 18rpx 0; font-weight: 600; }
+.trend-canvas { display: block; width: 100%; height: 245rpx; margin-top: 18rpx; }
+.legend { font-size: 24rpx; text-align: center; color: #665B4D; }
+.weak-row { display: flex; align-items: center; justify-content: space-between; gap: 18rpx; flex-wrap: wrap; border-top: 1rpx solid #EEE6D6; margin-top: 16rpx; }
+.weak-name { font-size: 28rpx; flex: 1; color: #483F32; }
+.weak-name text { display: block; color: #89632C; font-size: 24rpx; }
+.care .hero-card { flex-direction: column; gap: 0; text-align: center; }
+.care .weak-name { flex-basis: 100%; }
+.care .headline, .care .report-link, .care .weak-name, .care .basis-text, .care .basis-title, .care .comparison, .care .suggest-text { font-size: calc(32rpx * var(--care-scale, 1)); line-height: 1.65; }
+.care .ring-score { font-size: 66rpx; }
+.care .report-link { padding: 22rpx 0; }
+
+.score-facts {font-size:30rpx;line-height:1.85;color:#514635;overflow-wrap:anywhere}
+.score-facts picker,.fact-row {padding:14rpx 0;font-weight:600;color:#883c24}
+.fact-block {padding:18rpx 0;border-bottom:1rpx solid #e5dac8}
+.care-mode .score-facts,.care-large .score-facts {font-size:38rpx}
+
+.chart-staging { position: fixed; left: -200vw; top: 0; pointer-events: none; }
+.trend-canvas.chart-staging { width: 648rpx; }

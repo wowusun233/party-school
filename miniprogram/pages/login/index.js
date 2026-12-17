@@ -1,3 +1,4 @@
+const credentials = require('../../services/session-credentials')
 const api = require('../../services/api')
 const userStore = require('../../stores/userStore')
 const careModeUtil = require('../../utils/care-mode')
@@ -131,7 +132,11 @@ Page({
       const res = await api.login({ username: username.trim(), password })
       this._saveLogin(res)
     } catch (e) {
-      wx.showToast({ title: e.message || '用户名或密码错误', icon: 'none' })
+      const status = e && e.statusCode
+      const title = status === 401 ? '用户名或密码错误'
+        : status ? (e.message || '登录失败，请稍后重试')
+        : '登录请求失败，请检查网络'
+      wx.showToast({ title, icon: 'none', duration: 2600 })
     } finally {
       this.setData({ loginLoading: false })
     }
@@ -226,15 +231,19 @@ Page({
   },
 
   _saveLogin(res) {
-    wx.setStorageSync('accessToken', res.access_token)
-    if (res.refresh_token) wx.setStorageSync('refreshToken', res.refresh_token)
+    const pending = getApp().globalData.pendingQuestion
+    userStore.clearUser()
+    if (pending && res.user && pending.owner === res.user.id) {
+      Object.assign(getApp().globalData.aiFloat, { open: true, restoredDraft: pending.text })
+    }
+    credentials.save(res.access_token, res.refresh_token)
     getApp().globalData.isLoggedIn = true
     if (res.user) userStore.setUser(res.user)
     this.setData({ bindMode: false, bindToken: '', bindPassword: '' })
     wx.showToast({ title: '登录成功', icon: 'success' })
     setTimeout(() => {
-      wx.navigateBack({ fail: () => wx.switchTab({ url: '/pages/index/index' }) })
-    }, 800)
+      wx.reLaunch({ url: '/pages/index/index' })
+    }, 450)
   },
 
   // ---- 首次微信登录：绑定已有账号 ----

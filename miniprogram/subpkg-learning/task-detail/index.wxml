@@ -38,7 +38,7 @@
           <text class="meta-text">{{task.org_name || '未指定'}}</text>
         </view>
         <view class="hero-meta-item">
-          <text class="meta-text">{{task.start_date || ''}} ~ {{task.end_date || ''}}</text>
+          <text class="meta-text">{{task.state.label}} · {{task.start_date || ''}} ~ {{task.end_date || ''}}</text>
         </view>
         <view class="hero-meta-item">
           <text class="meta-text">{{task.content_count || contentItems.length}} 项内容</text>
@@ -86,9 +86,10 @@
               <view class="check-item-bar">
                 <view class="check-item-fill" style="width: {{item.progress || 0}}%;"></view>
               </view>
-              <text class="check-item-pct">{{item.progress || 0}}%</text>
+              <text class="check-item-pct">{{item.progress == null ? '—' : item.progress+'%'}}</text>
             </view>
             <text class="check-item-done" wx:else>已完成{{item.duration > 0 ? ' · 学习' + item.duration + '秒' : ''}} · 可复习</text>
+            <view wx:if="{{!item.completed}}">{{item.time}}</view>
           </view>
           <!-- Arrow：完成与未完成统一用同一个箭头，右列宽度一致，「文章」标签才能跨行对齐 -->
           <view class="check-arrow-wrap">
@@ -106,8 +107,8 @@
 
     <!-- Bottom actions -->
     <view class="bottom-actions" wx:if="{{progressPercent < 100}}">
-      <button class="continue-btn" bindtap="onContinueLearning">
-        继续学习
+      <button class="continue-btn" disabled="{{!task.state.can_study}}" bindtap="onContinueLearning">
+        {{task.action}}
       </button>
     </view>
     <view class="bottom-actions" wx:else>

@@ -3,7 +3,7 @@ import {
   Input,
   Button,
   Table,
-  Spin,
+  Spin, Segmented, Statistic, Modal, Descriptions,
   Empty,
   message,
   theme,
@@ -20,36 +20,15 @@ import {
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import ReactECharts from 'echarts-for-react'
-import { aiAPI } from '../../services/ai'
+import { aiAPI, download, type QueryHistory, type QuerySelection, type QueryResult } from '../../services/ai'
 
 const { TextArea } = Input
 
-interface HistoryItem {
-  id: number
-  query_text: string
-  response_text: string
-  created_at: string
-}
-
-interface QueryResult {
-  answer: string
-  data?: any[]
-  generated_sql?: string
-  chart_config?: {
-    type: 'bar' | 'pie' | 'line' | 'gauge'
-    categories?: string[]
-    values?: number[]
-    data?: { name: string; value: number }[]
-    value?: number
-    name?: string
-    max?: number
-  }
-  columns?: { title: string; dataIndex: string; key: string }[]
-  suggested_questions?: string[]
-}
-
 const EXAMPLE_QUERIES = [
-  { text: '三支部学习完成率' },
+  { text: '本月各支部学习完成率' },
+  { text: '近30天自主练习正确率' },
+  { text: '本月逾期未完成的必修任务' },
+  { text: '近90天各支部六维画像' },
   { text: '各支部通过率对比' },
   { text: '本月活跃学员排名' },
   { text: '各支部学习时长统计' },
@@ -75,7 +54,7 @@ const buildChartOption = (config: any, queryData?: any[]) => {
 
   // Determine x/y fields: use config if available, otherwise auto-detect from first row
   let xField = config.x_field
-  let yField = config.y_field
+  let yField = config.key || config.y_field
   const sample = rows[0]
   const cols = Object.keys(sample)
 
@@ -88,12 +67,29 @@ const buildChartOption = (config: any, queryData?: any[]) => {
   }
 
   const categories = rows.map((r: any) => String(r[xField] ?? ''))
-  const values = rows.map((r: any) => Number(r[yField]) || 0)
+  const values = rows.map((r: any) => r[yField] == null ? null : Number(r[yField]))
 
   // Limit to top 20 for readability
   const sliced = categories.length > 20 ? categories.slice(0, 20) : categories
   const slicedValues = values.length > 20 ? values.slice(0, 20) : values
 
+  if (config.type === 'radar') {
+    const fields = ['学习投入度','知识掌握度','任务完成度','考试表现力','学习持续性','综合素养']
+    const available = fields.filter(k => typeof sample[k] === 'number')
+    if (!available.length) return null
+    if (available.length === fields.length) {
+      return { tooltip: {}, radar: { indicator: fields.map(name => ({ name, max: 100 })) },
+        series: [{ type: 'radar', data: [{ name: categories[0], value: fields.map(k => sample[k]) }] }] }
+    }
+    return buildChartOption({ type: 'bar', key: '得分', title: '有数据的维度' },
+      available.map(k => ({ 维度: k, 得分: sample[k] })))
+  }
+  if (!slicedValues.some(Number.isFinite)) return null
+  if (rows.some(r => typeof r['对照期'] === 'number')) {
+    return { tooltip: { trigger: 'axis' }, legend: {}, grid: { containLabel: true },
+      xAxis: { type: 'category', data: sliced }, yAxis: { type: 'value' },
+      series: [yField, '对照期'].map(name => ({ name, type: 'bar', data: rows.slice(0,20).map(r => r[name]) })) }
+  }
   switch (config.type) {
     case 'bar':
       return {
@@ -108,7 +104,8 @@ const buildChartOption = (config: any, queryData?: any[]) => {
           label: { show: true, position: 'top' },
         }],
       }
-    case 'horizontal_bar':
+    case 'horizontal':
+    case 'horizontal_bar': {
       const hLabels = categories.length > 20 ? categories.slice(0, 20) : categories
       const hValues = values.length > 20 ? values.slice(0, 20) : values
       return {
@@ -116,9 +113,9 @@ const buildChartOption = (config: any, queryData?: any[]) => {
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: '{b}: {c}' },
         grid: { left: 100, right: 40, top: 40, bottom: 30 },
         xAxis: { type: 'value' },
-        yAxis: { type: 'category', data: hLabels.reverse(), axisLabel: { fontSize: 12 }, inverse: true },
+        yAxis: { type: 'category', data: hLabels, axisLabel: { fontSize: 12 }, inverse: true },
         series: [{
-          type: 'bar', data: hValues.reverse(),
+          type: 'bar', data: hValues,
           itemStyle: {
             color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: C.primary }, { offset: 1, color: C.primaryMid }] },
             borderRadius: [0, 4, 4, 0],
@@ -126,13 +123,15 @@ const buildChartOption = (config: any, queryData?: any[]) => {
           label: { show: true, position: 'right' },
         }],
       }
-    case 'pie':
-      const pieData = rows.slice(0, 20).map((r: any) => ({ name: String(r[xField] ?? ''), value: Number(r[yField]) || 0 }))
+    }
+    case 'pie': {
+      const pieData = rows.slice(0, 20).map((r: any) => ({ name: String(r[xField] ?? ''), value: r[yField] == null ? null : Number(r[yField]) }))
       return {
         title: { text: config.title || '', left: 'center' },
         tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
         series: [{ type: 'pie', radius: ['40%', '70%'], data: pieData, label: { show: true, formatter: '{b}: {d}%' } }],
       }
+    }
     case 'line':
       return {
         title: { text: config.title || '', left: 'center' },
@@ -219,19 +218,49 @@ export default function AIQuery() {
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<QueryResult | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
-  const [history, setHistory] = useState<HistoryItem[]>([])
+  const [history, setHistory] = useState<QueryHistory[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const inputRef = useRef<any>(null)
-  const lastQueryRef = useRef<string>('')      // track last query for dedup
+  const [parent, setParent] = useState<number>()
+  const [question, setQuestion] = useState('')
+  const [selection, setSelection] = useState<QuerySelection>({})
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const busy = useRef(false)
+  const [search, setSearch] = useState('')
+  const [view, setView] = useState('全部')
+  const [detail, setDetail] = useState<QueryResult['data'][number]>()
+  const container = useRef<HTMLDivElement>(null)
+  const chart = useRef<ReactECharts>(null)
+  const [historySearch, setHistorySearch] = useState('')
+
+  const showDetail = (index: number) => {
+    if (result?.data[index]) setDetail(result.data[index])
+  }
+
+  const exportImage = () => {
+    const instance = chart.current?.getEchartsInstance()
+    if (!instance) return
+    const link = document.createElement('a')
+    link.href = instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#fff' })
+    link.download = `学习统计-${result?.id}.png`
+    link.click()
+  }
+
+  const reset = () => {
+    setParent(undefined)
+    setResult(null)
+    setQueryText('')
+    setQuestion('')
+    setSuggestions([])
+    setSelection({})
+  }
 
   // ==================== Load History ====================
 
   const loadHistory = async () => {
     setHistoryLoading(true)
     try {
-      const responseData = await aiAPI.getHistory()
-      const list = Array.isArray(responseData) ? responseData : (responseData?.items || [])
-      setHistory(list)
+      setHistory(await aiAPI.getHistory())
     } catch {
       // Silently fail - history is not critical
     } finally {
@@ -245,53 +274,29 @@ export default function AIQuery() {
 
   // ==================== Submit Query ====================
 
-  const handleSubmit = async (textOverride?: string) => {
-    const override = typeof textOverride === 'string' ? textOverride : ''
-    const text = (override || queryText).trim()
-    if (!text) {
-      message.warning('请输入您的问题')
-      return
-    }
-
-    // Dedup: skip if same query as last one
-    if (text === lastQueryRef.current) {
-      message.info('您刚查询过此问题，请稍后再试')
-      return
-    }
-    lastQueryRef.current = text
-
-    setQueryText(text)
+  const handleSubmit = async (text = queryText, choice: QuerySelection = {}, replay?: number, snapshot?: number) => {
+    if (busy.current) return
+    if (!text.trim()) return message.warning('请输入您的问题')
+    busy.current = true
     setLoading(true)
-    setResult(null)
-
     try {
-      const responseData = await aiAPI.query({ question: text })
-
-      if (responseData) {
-        const data = responseData
-        setResult({
-          answer: data.answer_text || data.answer || data.response_text || '',
-          data: data.data || data.table_data || [],
-          chart_config: data.chart_config || undefined,
-          columns: data.columns || undefined,
-          generated_sql: data.generated_sql || '',
-        })
-        setSuggestions(
-          Array.from(
-            new Set(
-              ((data.suggested_questions as string[]) || [])
-                .map((s) => s.trim())
-                .filter(Boolean)
-            )
-          )
-        )
-      }
-
-      loadHistory()
-    } catch (err: any) {
-      message.error('查询失败: ' + (err?.message || '未知错误'))
-      setSuggestions([])
+      const data = snapshot ? await aiAPI.snapshot(snapshot) : await aiAPI.nlQuery({
+        query_text: text.trim(), parent_id: replay ? undefined : parent, replay_id: replay, ...choice,
+      })
+      setView('全部')
+      setSearch('')
+      setDetail(undefined)
+      setResult(data)
+      setQuestion(text)
+      setSelection(choice)
+      if (data.id) setParent(data.id)
+      setSuggestions(data.suggested_questions || [])
+      setQueryText('')
+      if (!snapshot) loadHistory()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '查询失败，请稍后重试')
     } finally {
+      busy.current = false
       setLoading(false)
     }
   }
@@ -313,8 +318,12 @@ export default function AIQuery() {
 
   // ==================== Click History ====================
 
-  const handleHistoryClick = (item: HistoryItem) => {
-    handleSubmit(item.query_text)
+  const handleHistoryClick = (item: QueryHistory) => {
+    if (loading) return
+    if (item.available) return handleSubmit(item.query_text, {}, undefined, item.id)
+    reset()
+    handleExampleClick(item.query_text)
+    message.info('旧记录没有快照，请核对问题后重新查询')
   }
 
   // ==================== Delete History ====================
@@ -324,6 +333,7 @@ export default function AIQuery() {
     if (!id) return
     try {
       await aiAPI.deleteConversation(id)
+      if (parent === id) reset()
       message.success('已删除')
       loadHistory()
     } catch {
@@ -334,7 +344,7 @@ export default function AIQuery() {
   // ==================== Handle Enter ====================
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleSubmit()
     }
@@ -342,21 +352,22 @@ export default function AIQuery() {
 
   // ==================== Table columns from result ====================
 
-  const resultTableColumns: ColumnsType<any> = result?.columns
-    ? result.columns.map((col) => ({
-        title: col.title,
-        dataIndex: col.dataIndex,
-        key: col.key,
-        ellipsis: true,
-      }))
-    : result?.data && result.data.length > 0
-      ? Object.keys(result.data[0]).map((key) => ({
-          title: key,
-          dataIndex: key,
-          key: key,
-          ellipsis: true,
-        }))
-      : []
+  const resultTableColumns: ColumnsType<QueryResult['data'][number]> =
+    Array.from(new Set(result?.data.flatMap(row => Object.keys(row)))).map(key => ({
+      title: key, dataIndex: key, key, width: key === '评分依据' ? 360 : 135,
+      sorter: (a,b) => {
+        const x = a[key], y = b[key]
+        return typeof x === 'number' && typeof y === 'number' ? x - y :
+          String(x ?? '').localeCompare(String(y ?? ''), 'zh-CN', {numeric:true})
+      },
+      ...(key === '组织' || key === '必修' || key === '数据量' ? {
+        filters: Array.from(new Set(result?.data.map(row => String(row[key] ?? '暂无数据'))))
+          .map(value => ({text:value, value})),
+        onFilter: (value: React.Key | boolean, row: QueryResult['data'][number]) =>
+          String(row[key] ?? '暂无数据') === value,
+      } : {}),
+      render: value => value ?? '暂无数据',
+    }))
 
   // ==================== Chart option ====================
 
@@ -380,8 +391,12 @@ export default function AIQuery() {
             <HistoryOutlined style={{ fontSize: 13 }} />
             查询历史
           </h3>
-          <p>最近 50 条记录</p>
+          <Button type="link" onClick={() => setFavoritesOnly(!favoritesOnly)}>
+            {favoritesOnly ? '查看全部' : '只看收藏'} · 最近 50 条
+          </Button>
         </div>
+        <Input allowClear placeholder="搜索最近的问题" value={historySearch}
+          onChange={e => setHistorySearch(e.target.value)} />
         <div className="ai-history-body">
           {historyLoading ? (
             <Spin style={{ display: 'block', textAlign: 'center', padding: 24 }} />
@@ -392,17 +407,17 @@ export default function AIQuery() {
               style={{ marginTop: 32 }}
             />
           ) : (
-            history.map((item) => (
+            history.filter(item => (!favoritesOnly || item.favorite) && item.query_text.includes(historySearch.trim())).map((item) => (
               <div
                 key={item.id}
                 className="ai-history-item"
                 onClick={() => handleHistoryClick(item)}
               >
                 <div className="ai-history-item-main">
-                  <b title={item.query_text}>{item.query_text}</b>
+                  <b title={item.query_text}>{item.favorite ? '★ ' : ''}{item.query_text}</b>
                   <span>
                     {item.created_at
-                      ? new Date(item.created_at + 'Z').toLocaleString('zh-CN')
+                      ? new Date(item.created_at + 'Z').toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
                       : ''}
                   </span>
                 </div>
@@ -450,10 +465,12 @@ export default function AIQuery() {
             >
               {loading ? '分析中…' : '开始查询'}
             </Button>
-            <span className="hint">Enter 发送 · Shift+Enter 换行</span>
+            <span className="hint">{parent ? '沿用上次查询条件' : 'Enter 发送 · Shift+Enter 换行'}</span>
+            {parent && <Button disabled={loading} onClick={reset}>新查询</Button>}
           </div>
         </section>
 
+        {!result && (
         <section className="ai-suggest">
           <div className="ai-suggest-label">
             <BulbOutlined />
@@ -476,46 +493,72 @@ export default function AIQuery() {
           </div>
         </section>
 
+        )}
         {loading && (
           <div className="ai-empty">
             <Spin size="large" />
             <b style={{ marginTop: 20 }}>AI 正在分析…</b>
-            <span>正在理解问题并生成查询语句</span>
+            <span>正在核对查询条件和学习记录</span>
           </div>
         )}
 
         {!loading && result && (
-          <div className="ai-result">
-            {result.answer && (
+          <div className="ai-result" ref={container} style={{overflow:'auto', background:token.colorBgLayout}}>
+            <Modal title="记录明细" getContainer={false} open={!!detail} footer={null} onCancel={()=>setDetail(undefined)}>
+              <Descriptions column={1} bordered items={Object.entries(detail || {}).map(([key,value]) =>
+                ({ key, label:key, children:value ?? '暂无数据' }))} />
+            </Modal>
+            {result.answer_text && (
               <section className="ai-answer">
                 <div className="ai-block-head" style={{ marginBottom: 14 }}>
                   <FileTextOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
                   分析结果
                 </div>
-                <p>{renderFormattedText(result.answer)}</p>
-
-                {/* 查不到数据时，用户需要知道 AI 到底查了什么才判断得了是
-                    问题问得不好、还是库里真没数据，故把生成的 SQL 折叠展示。 */}
-                {result.data?.length === 0 && result.generated_sql && (
-                  <details className="ai-sql">
-                    <summary>查看生成的 SQL（本次未查到数据）</summary>
-                    <pre>{result.generated_sql}</pre>
-                  </details>
-                )}
+                <b>{question}</b>
+                <p>{result.filters?.join(' · ')}</p>
+                {renderFormattedText(result.answer_text)}
+                <div style={{display:'flex', gap:28, flexWrap:'wrap'}}>
+                  {Object.entries(result.stats || {}).map(([key,value]) =>
+                    <Statistic key={key} title={key} value={value} />)}
+                </div>
+                <div style={{display:'flex', flexWrap:'wrap', gap:8, marginTop:12}}>
+                  {result.choices?.map(({label, ...ids}) => <Button key={label}
+                    onClick={() => handleSubmit(question, {...selection, ...ids})}>{label}</Button>)}
+                  {result.id && <>
+                    {chartOption && <Segmented options={['全部','图表','表格']} value={view} onChange={setView} />}
+                    <Button onClick={async () => {
+                      try {
+                        if (document.fullscreenElement) await document.exitFullscreen()
+                        else await container.current?.requestFullscreen()
+                      } catch { message.warning('当前浏览器不支持全屏') }
+                    }}>切换全屏</Button>
+                    <Button onClick={() => handleSubmit(question, {}, result.id)}>按原条件重查</Button>
+                    <Button onClick={() => aiAPI.favorite(result.id!).then(loadHistory).catch(() => message.error('收藏更新失败'))}>
+                      {history.find(h => h.id === result.id)?.favorite ? '取消收藏' : '收藏'}
+                    </Button>
+                    {['xlsx','pdf'].map(format => <Button key={format} onClick={() =>
+                      download(`/ai/nl-query/history/${result.id}/export?format=${format}`, `学习统计-${result.id}.${format}`)
+                        .catch(() => message.error('导出失败'))}>导出 {format.toUpperCase()}</Button>)}
+                  </>}
+                </div>
               </section>
             )}
 
-            {chartOption && (
+            {chartOption && view !== '表格' && (
               <section className="ai-answer" style={{ padding: '20px 20px 12px' }}>
                 <div className="ai-block-head" style={{ marginBottom: 4 }}>
                   <BarChartOutlined style={{ fontSize: 13, color: 'var(--c-primary)' }} />
-                  数据图表
+                  数据图表 · {result.chart_config?.key} {result.data.length > 20 && "（前20条）"}
                 </div>
-                <ReactECharts option={chartOption} style={{ height: 380 }} notMerge />
+                <Button size="small" onClick={exportImage}>保存图表 PNG</Button>
+                <ReactECharts ref={chart} option={{...chartOption, tooltip:{...chartOption.tooltip, renderMode:'richText'}}}
+                  onEvents={{click: ({dataIndex}: {dataIndex:number}) =>
+                    showDetail(result.chart_config?.type === 'radar' ? 0 : dataIndex)}}
+                  style={{ height: result.chart_config?.type === 'horizontal' ? Math.max(380, Math.min(result.data.length,20)*32) : 380 }} notMerge />
               </section>
             )}
 
-            {result.data && result.data.length > 0 && (
+            {view !== '图表' && result.data && result.data.length > 0 && (
               <div className="table-card">
                 <div
                   className="ai-block-head"
@@ -533,23 +576,54 @@ export default function AIQuery() {
                     共 {result.data.length} 条
                   </span>
                 </div>
-                <Table
+                <Input.Search allowClear placeholder="搜索表格，点击行查看明细" value={search}
+                  style={{maxWidth:360, margin:'0 20px 12px'}} onChange={e => setSearch(e.target.value)} />
+                <Table key={result.id}
+                  onRow={row => ({style:{cursor:'pointer'}, onClick:()=>setDetail(row)})}
                   rowKey={(_record, idx) => String(idx)}
                   columns={resultTableColumns}
-                  dataSource={result.data}
+                  dataSource={result.data.filter(row => Object.values(row).some(v =>
+                    String(v ?? '').toLowerCase().includes(search.trim().toLowerCase())))}
                   pagination={
                     result.data.length > 10
                       ? {
-                          pageSize: 10,
+                          defaultPageSize: 10,
                           showSizeChanger: true,
                           showTotal: (t) => `共 ${t} 条`,
                         }
                       : false
                   }
-                  scroll={{ x: resultTableColumns.length > 5 ? 800 : undefined }}
+                  scroll={{ x: 'max-content' }}
                 />
               </div>
             )}
+            {result.analysis && <section className="ai-answer"><b>数据分析</b><p>{result.analysis}</p>
+              {result.advice && <><b>培训建议</b><p>{result.advice}</p></>}</section>}
+            {!!suggestions.length && (
+        <section className="ai-suggest">
+          <div className="ai-suggest-label">
+            <BulbOutlined />
+            {suggestions.length > 0 ? '继续追问' : '试试这些问题'}
+          </div>
+          <div className="ai-suggest-list">
+            {displayQueries.map((q) => {
+              const label = typeof q === 'string' ? q : q.text
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className="ai-chip"
+                  onClick={() => handleExampleClick(q)}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+            )}
+            {result.source && <section className="ai-answer"><b>统计口径</b><p>{result.source}</p></section>}
           </div>
         )}
 

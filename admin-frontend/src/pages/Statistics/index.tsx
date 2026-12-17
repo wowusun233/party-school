@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import {
   Card,
   Row,
@@ -35,51 +35,21 @@ import AiStats from './AiStats'
 import EvaluationRanking from './EvaluationRanking'
 import PageHeader from '../../components/PageHeader'
 import StatCard from '../../components/StatCard'
+import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
+import { useMetricResource } from '../../hooks/useMetricResource'
+import type { LearningStats, ExamStats } from '../../services/statistics'
 
 // ---- Types ----
-interface DashboardOverview {
-  total_users?: number
-  total_contents?: number
-  completion_rate?: number
-  avg_study_hours?: number
-  active_users?: number
-  total_exams?: number
-  avg_score?: number
-  pass_rate?: number
-}
+interface OrgOption { value: number; label: string }
+type OrgList = { id: number; name: string }[]
+type OrgListResponse = OrgList | { items?: OrgList }
 
-interface OrgOption {
-  value: number
-  label: string
-}
-
-interface LearningStats {
-  completion_by_org?: { org_name: string; rate: number }[]
-  daily_active?: { date: string; count: number }[]
-  duration_by_org?: { org_name: string; hours: number }[]
-  top_contents?: { title: string; view_count: number }[]
-}
-
-interface ExamStats {
-  score_distribution?: { range: string; count: number }[]
-  pass_rate_by_org?: { org_name: string; rate: number }[]
-  avg_score_trend?: { month: string; score: number }[]
-  /** ★ 按「考试」分组（Test）—— 页面的主角。
-   *   expected / pass_rate 可能是 null：前者=没指派对象，后者=练习不适用通过率。 */
-  test_stats?: {
-    test_id: number
-    title: string
-    test_type: string
-    status: string
-    paper_title: string
-    created_at: string | null
-    expected: number | null
-    participants: number
-    avg_score: number | null
-    pass_rate: number | null
-  }[]
-  /** 按「试卷」分组（ExamPaper）—— 次级视角，一份试卷可能被多场考试复用 */
-  paper_stats?: { name: string; avg_score: number; pass_rate: number; participants: number }[]
+function durationLabel(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return [h ? h + ' 小时' : '', m ? m + ' 分钟' : '', s % 60 || !s ? (s % 60) + ' 秒' : '']
+    .filter(Boolean).join(' ')
 }
 
 const { useToken } = theme
@@ -91,116 +61,43 @@ export default function Statistics() {
   const { token } = useToken()
 
   // ---- State ----
-  const [loading, setLoading] = useState(false)
-  const [overview, setOverview] = useState<DashboardOverview>({})
   const [orgs, setOrgs] = useState<OrgOption[]>([])
   const [selectedOrgId, setSelectedOrgId] = useState<number | undefined>(undefined)
-
-  // Tab data
-  const [learningStats, setLearningStats] = useState<LearningStats>({})
-  const [examStats, setExamStats] = useState<ExamStats>({})
-  const [learningLoading, setLearningLoading] = useState(false)
-  const [examLoading, setExamLoading] = useState(false)
   const [activeTab, setActiveTab] = useState('learning')
+  const overviewState = useMetricResource(statisticsAPI.getOverview, selectedOrgId)
+  const learning = useMetricResource(statisticsAPI.getLearning, selectedOrgId, activeTab === 'learning')
+  const exam = useMetricResource(statisticsAPI.getExams, selectedOrgId, activeTab === 'exam')
+  const overview = overviewState.data
+  const learningStats: Partial<LearningStats> = learning.data ?? {}
+  const examStats: Partial<ExamStats> = exam.data ?? {}
+  const scoped = !isAdmin || selectedOrgId != null
+  const heatUnit = scoped ? '学习人数' : '浏览量'
+  const hasCompletion = overview?.completion_rate != null && overview.learning_record_count !== 0
+  const averageSeconds = overview?.avg_study_seconds
+    ?? (overview?.avg_study_hours == null ? null : overview.avg_study_hours * 3600)
+  const averageDuration = averageSeconds != null && overview?.learning_record_count !== 0
+    ? durationLabel(averageSeconds) : '—'
 
   // ---- Fetch data ----
   const fetchOrgs = useCallback(async () => {
     try {
       // 后端 PaginationParams 上限 le=200，超过会 422（原为 9999）
-      const res = await orgAPI.getList({ pageSize: 200 })
-      const list = res?.items || res || []
-      setOrgs(list.map((o: any) => ({ value: o.id, label: o.name })))
+      const res = await orgAPI.getList({ pageSize: 200 }) as unknown as OrgListResponse
+      const list = Array.isArray(res) ? res : res?.items ?? []
+      setOrgs(list.map(o => ({ value: o.id, label: o.name })))
     } catch {
       // ignore
     }
   }, [])
 
-  const fetchOverview = useCallback(async () => {
-    try {
-      const params: any = {}
-      if (selectedOrgId) params.org_id = selectedOrgId
-      const res = await statisticsAPI.getDashboard(params)
-      setOverview(res)
-    } catch {
-      // ignore
-    }
-  }, [selectedOrgId])
-
-  const fetchLearningStats = useCallback(async () => {
-    setLearningLoading(true)
-    try {
-      const params: any = {}
-      if (selectedOrgId) params.org_id = selectedOrgId
-      const res = await statisticsAPI.getLearningStats(params)
-      setLearningStats(res)
-    } catch (e: any) {
-      message.error(e?.response?.data?.message || '获取学习统计失败')
-    } finally {
-      setLearningLoading(false)
-    }
-  }, [selectedOrgId])
-
-  const fetchExamStats = useCallback(async () => {
-    setExamLoading(true)
-    try {
-      const params: any = {}
-      if (selectedOrgId) params.org_id = selectedOrgId
-      const res = await statisticsAPI.getExamStats(params)
-      setExamStats(res)
-    } catch (e: any) {
-      message.error(e?.response?.data?.message || '获取考试统计失败')
-    } finally {
-      setExamLoading(false)
-    }
-  }, [selectedOrgId])
-
   useEffect(() => {
-    fetchOrgs()
-  }, [fetchOrgs])
-
-  // Auto-refresh every 30s
-  const [refreshKey, setRefreshKey] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => setRefreshKey(k => k + 1), 30000)
-    return () => clearInterval(timer)
-  }, [])
-
-  useEffect(() => {
-    setLoading(true)
-    fetchOverview().finally(() => setLoading(false))
-  }, [fetchOverview, refreshKey])
-
-  useEffect(() => {
-    if (activeTab === 'learning') {
-      fetchLearningStats()
-    } else if (activeTab === 'exam') {
-      fetchExamStats()
-    }
-  }, [activeTab, fetchLearningStats, fetchExamStats, refreshKey])
-
-  // Org change triggers refetch via the effect above, since
-  // fetchLearningStats / fetchExamStats are useCallback with [selectedOrgId] deps.
+    if (isAdmin) void fetchOrgs()
+  }, [isAdmin, fetchOrgs])
 
   // ---- Export ----
   const handleExport = async () => {
     try {
-      const token = useAuthStore.getState().accessToken || ''
-      const params = new URLSearchParams()
-      if (selectedOrgId) params.append('org_id', String(selectedOrgId))
-      const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1'
-      const url = `${apiBase}/statistics/export?${params.toString()}`
-
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({ detail: '导出失败' }))
-        message.error(err.detail || '导出失败')
-        return
-      }
-
-      const blob = await response.blob()
+      const blob = await statisticsAPI.exportReport(selectedOrgId == null ? undefined : { org_id: selectedOrgId })
       const downloadUrl = window.URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = downloadUrl
@@ -252,7 +149,7 @@ export default function Statistics() {
         data: list.map((d) => d.date),
         axisLabel: { rotate: 45 },
       },
-      yAxis: { type: 'value', name: '活跃人数' },
+      yAxis: { type: 'value', name: '活跃人数', minInterval: 1 },
       series: [
         {
           name: '活跃学员',
@@ -269,15 +166,15 @@ export default function Statistics() {
   }
 
   const buildStudyDurationOption = () => {
-    const list = learningStats.duration_by_org || []
+    const list = (learningStats.duration_by_org || []).filter(d => (d.seconds ?? d.hours * 3600) > 0)
     return {
-      tooltip: { trigger: 'item', formatter: '{b}: {c} 小时 ({d}%)' },
+      tooltip: { trigger: 'item', valueFormatter: (seconds: number) => durationLabel(seconds) },
       series: [
         {
           name: '学习时长',
           type: 'pie',
           radius: ['40%', '70%'],
-          data: list.map((d) => ({ name: d.org_name, value: d.hours })),
+          data: list.map((d) => ({ name: d.org_name, value: d.seconds ?? d.hours * 3600 })),
           label: { formatter: '{b}: {d}%' },
           emphasis: {
             itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0, 0, 0, 0.5)' },
@@ -287,11 +184,12 @@ export default function Statistics() {
     }
   }
 
+  const heatRows = (learningStats.top_contents || []).filter(d => scoped ? d.learner_count != null : d.view_count != null)
   const buildContentRankingOption = () => {
-    const list = learningStats.top_contents || []
+    const list = heatRows
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      xAxis: { type: 'value', name: '浏览量' },
+      xAxis: { type: 'value', name: heatUnit, minInterval: 1 },
       yAxis: {
         type: 'category',
         data: list.map((d) => d.title).reverse(),
@@ -302,9 +200,9 @@ export default function Statistics() {
       },
       series: [
         {
-          name: '浏览量',
+          name: heatUnit,
           type: 'bar',
-          data: list.map((d) => d.view_count).reverse(),
+          data: list.map((d) => scoped ? d.learner_count : d.view_count).reverse(),
           itemStyle: { color: token.colorWarning },
           label: { show: true, position: 'right' },
         },
@@ -366,7 +264,7 @@ export default function Statistics() {
   }
 
   const buildScoreTrendOption = () => {
-    const list = examStats.avg_score_trend || []
+    const list = examStats.score_trend || []
     return {
       tooltip: { trigger: 'axis' },
       xAxis: {
@@ -516,60 +414,41 @@ export default function Statistics() {
       label: '学习统计',
       children: (
         <Row gutter={[16, 16]}>
+          {learning.failed && <Col span={24}><MetricFailure title="学习统计加载失败" retry={learning.retry} /></Col>}
           {isAdmin && (
           <Col xs={24} lg={12}>
-            <Card title="完成率对比">
-              {learningLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildCompletionBarOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+            <Card title="学习记录完成率对比">
+              <MetricPanel loading={learning.loading} failed={learning.failed}
+                hasRows={!!learningStats.completion_by_org?.length} empty="暂无支部学习记录" height={350}>
+                <ReactECharts option={buildCompletionBarOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
           )}
           <Col xs={24} lg={12}>
             <Card title="活跃学员趋势（近30天）">
-              {learningLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildDailyActiveOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+              <MetricPanel loading={learning.loading} failed={learning.failed}
+                hasRows={!!learningStats.daily_active?.length} empty="近 30 天暂无有效学习记录" height={350}>
+                <ReactECharts option={buildDailyActiveOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
           {isAdmin && (
           <Col xs={24} lg={12}>
             <Card title="学习时长分布">
-              {learningLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildStudyDurationOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+              <MetricPanel loading={learning.loading} failed={learning.failed}
+                hasRows={!!learningStats.duration_by_org?.some(d => (d.seconds ?? d.hours * 3600) > 0)} empty="暂无有效学习时长" height={350}>
+                <ReactECharts option={buildStudyDurationOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
           )}
           <Col xs={24} lg={12}>
-            <Card title="内容热度排名（Top 10）">
-              {learningLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildContentRankingOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+            <Card title={'内容热度排名（' + heatUnit + ' Top 10）'}>
+              <MetricPanel loading={learning.loading} failed={learning.failed}
+                hasRows={heatRows.length > 0} empty="当前范围暂无内容热度数据" height={350}>
+                <ReactECharts option={buildContentRankingOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
         </Row>
@@ -605,13 +484,14 @@ export default function Statistics() {
       label: '考试统计',
       children: (
         <Row gutter={[16, 16]}>
+          {exam.failed && <Col span={24}><MetricFailure title="考试统计加载失败" retry={exam.retry} /></Col>}
           {/* ★ 考试列表 —— 页面叫「考试统计」，主角就该是**考试**。
               原来这一页只有「试卷统计」（按 ExamPaper 分组），而试卷≠考试：
               同一份试卷会被多场考试复用，按试卷分组会把几场考试的成绩混在一起。
               后端新增 test_stats（按 Test 分组）后，这里放第一屏。 */}
           <Col xs={24}>
             <Card title="考试列表">
-              {examLoading ? (
+              {exam.loading ? (
                 <Skeleton active paragraph={{ rows: 6 }} />
               ) : (
                 <Table
@@ -619,6 +499,7 @@ export default function Statistics() {
                   size="small"
                   pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
                   dataSource={examStats.test_stats || []}
+                  locale={{ emptyText: exam.failed ? '考试列表加载失败' : '暂无考试' }}
                   columns={testColumns}
                 />
               )}
@@ -629,32 +510,30 @@ export default function Statistics() {
               同时也把下面两个 12 栅格的兄弟配平（各支部通过率 + 试卷统计）。 */}
           <Col xs={24} lg={24}>
             <Card title="成绩分布">
-              {examLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildScoreDistOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+              <MetricPanel loading={exam.loading} failed={exam.failed}
+                hasRows={!!examStats.score_distribution?.length} empty="暂无有效正式考试成绩" height={350}>
+                <ReactECharts option={buildScoreDistOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
           {isAdmin && (
           <Col xs={24} lg={12}>
             <Card title="各支部通过率">
-              {examLoading ? (
-                <Skeleton active paragraph={{ rows: 8 }} />
-              ) : (
-                <ReactECharts
-                  option={buildPassRateBarOption()}
-                  style={{ height: 350 }}
-                  notMerge
-                />
-              )}
+              <MetricPanel loading={exam.loading} failed={exam.failed}
+                hasRows={!!examStats.pass_rate_by_org?.length} empty="暂无可用于统计通过率的成绩" height={350}>
+                <ReactECharts option={buildPassRateBarOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
             </Card>
           </Col>
           )}
+          <Col xs={24} lg={12}>
+            <Card title="平均分趋势">
+              <MetricPanel loading={exam.loading} failed={exam.failed}
+                hasRows={!!examStats.score_trend?.length} empty="暂无有效正式考试成绩" height={350}>
+                <ReactECharts option={buildScoreTrendOption()} style={{ height: 350 }} notMerge />
+              </MetricPanel>
+            </Card>
+          </Col>
           {/* 试卷统计：**半宽**，与「各支部通过率」并排。
                曾经为了修"只有半块"把它改成 lg={24} 铺满 —— 那是改反了：
                 表格只有 3 个数字列，拉满整行后三列被扯到两头、中间一大片空白，更难看。
@@ -663,13 +542,14 @@ export default function Statistics() {
                 因为报表型的表格本来就不该铺满宽屏。 */}
           <Col xs={24} lg={12}>
             <Card title="试卷统计">
-              {examLoading ? (
+              {exam.loading ? (
                 <Skeleton active paragraph={{ rows: 8 }} />
               ) : (
                 <Table
                   rowKey="name"
                   columns={paperColumns}
                   dataSource={examStats.paper_stats || []}
+                  locale={{ emptyText: exam.failed ? '试卷数据加载失败' : '暂无试卷统计' }}
                   pagination={false}
                   size="small"
                   scroll={{ y: 280 }}
@@ -690,7 +570,7 @@ export default function Statistics() {
               <Card className="stat-card-blue">
                 <Statistic
                   title="学员总数"
-                  value={overview.total_users ?? 0}
+                  value={overview?.total_users ?? '—'}
                   prefix={<UserOutlined style={{ color: token.colorPrimary }} />}
                 />
               </Card>
@@ -699,7 +579,7 @@ export default function Statistics() {
               <Card className="stat-card-green">
                 <Statistic
                   title="学习内容数"
-                  value={overview.total_contents ?? 0}
+                  value={overview?.total_contents ?? '—'}
                   prefix={<BookOutlined style={{ color: token.colorSuccess }} />}
                 />
               </Card>
@@ -707,9 +587,9 @@ export default function Statistics() {
             <Col xs={24} sm={12} md={6}>
               <Card className="stat-card-gold">
                 <Statistic
-                  title="完成率"
-                  value={overview.completion_rate ?? 0}
-                  suffix="%"
+                  title="学习记录完成率"
+                  value={hasCompletion ? overview!.completion_rate : '—'}
+                  suffix={hasCompletion ? '%' : undefined}
                   precision={1}
                   prefix={<CheckCircleOutlined style={{ color: token.colorWarning }} />}
                 />
@@ -719,9 +599,7 @@ export default function Statistics() {
               <Card className="stat-card-cyan">
                 <Statistic
                   title="平均学习时长"
-                  value={overview.avg_study_hours ?? 0}
-                  suffix="小时"
-                  precision={1}
+                  value={averageDuration}
                   prefix={<ClockCircleOutlined style={{ color: token.cyan }} />}
                 />
               </Card>
@@ -730,7 +608,7 @@ export default function Statistics() {
               <Card className="stat-card-purple">
                 <Statistic
                   title="活跃用户"
-                  value={overview.active_users ?? 0}
+                  value={overview?.active_users ?? '—'}
                   prefix={<UserOutlined style={{ color: token.colorPrimary }} />}
                 />
               </Card>
@@ -739,7 +617,7 @@ export default function Statistics() {
               <Card className="stat-card-orange">
                 <Statistic
                   title="考试次数"
-                  value={overview.total_exams ?? 0}
+                  value={overview?.total_exams ?? '—'}
                   prefix={<FormOutlined style={{ color: token.orange }} />}
                 />
               </Card>
@@ -748,8 +626,8 @@ export default function Statistics() {
               <Card className="stat-card-cyan">
                 <Statistic
                   title="平均成绩"
-                  value={overview.avg_score ?? 0}
-                  suffix="分"
+                  value={overview?.avg_score ?? (overview ? '暂无考试数据' : '—')}
+                  suffix={overview?.avg_score == null ? '' : '分'}
                   precision={1}
                   prefix={<BarChartOutlined style={{ color: token.cyan }} />}
                 />
@@ -759,8 +637,8 @@ export default function Statistics() {
               <Card className="stat-card-green">
                 <Statistic
                   title="通过率"
-                  value={overview.pass_rate ?? 0}
-                  suffix="%"
+                  value={overview?.pass_rate ?? '—'}
+                  suffix={overview?.pass_rate == null ? '' : '%'}
                   precision={1}
                   prefix={<CheckCircleOutlined style={{ color: token.colorSuccess }} />}
                 />
@@ -803,9 +681,10 @@ export default function Statistics() {
         </div>
       )}
 
+      {overviewState.failed && <MetricFailure title="统计概览加载失败" retry={overviewState.retry} />}
       {/* Top stat cards */}
       <div className="stat-grid">
-        {loading
+        {overviewState.loading
           ? Array.from({ length: 4 }).map((_, i) => (
               <div className="stat-card" key={i}>
                 <Skeleton active paragraph={{ rows: 2 }} title={false} />
@@ -816,30 +695,29 @@ export default function Statistics() {
                 key: 'users',
                 label: '学员总数',
                 hint: '在册党员人数',
-                value: overview.total_users ?? 0,
+                value: overview?.total_users ?? '—',
                 accent: 'blue' as const,
               },
               {
                 key: 'contents',
                 label: '学习内容',
                 hint: '已发布内容数',
-                value: overview.total_contents ?? 0,
+                value: overview?.total_contents ?? '—',
                 accent: 'sky' as const,
               },
               {
                 key: 'rate',
                 label: '完成率',
-                hint: '学习任务完成比例',
-                value: (overview.completion_rate ?? 0).toFixed(1),
-                suffix: '%',
+                hint: overview?.learning_record_count === 0 ? '暂无学习记录' : '已完成的学习记录占比',
+                value: hasCompletion ? overview!.completion_rate.toFixed(1) : '—',
+                suffix: hasCompletion ? '%' : undefined,
                 accent: 'green' as const,
               },
               {
                 key: 'hours',
                 label: '平均学习时长',
                 hint: '人均累计时长',
-                value: (overview.avg_study_hours ?? 0).toFixed(1),
-                suffix: '小时',
+                value: averageDuration,
                 accent: 'gold' as const,
               },
             ].map((c) => (

@@ -61,5 +61,5 @@ class OrgStatisticsResponse(BaseModel):
     total_members: int
     active_members: int
     completion_rate: float
-    avg_test_score: float
-    pass_rate: float
+    avg_test_score: float | None
+    pass_rate: float | None = None

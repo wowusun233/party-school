@@ -83,8 +83,12 @@ class TestResult(Base):
         return ""
 
     @property
-    def score(self) -> float:
-        return self.total_score or 0.0
+    def score(self) -> float | None:
+        return self.total_score
+
+    @property
+    def test_type(self):
+        return self.test.test_type if self.test else None
 
     def __repr__(self) -> str:
         return (

@@ -1,28 +1,68 @@
 import request from './request'
 
+type Scope = { org_id?: number }
+
+export interface OverviewStats {
+  total_users: number
+  active_users: number
+  total_contents: number
+  completion_rate: number
+  learning_record_count?: number
+  avg_study_hours: number
+  avg_study_seconds?: number
+  total_exams: number
+  avg_score: number | null
+  pass_rate: number | null
+}
+
+export interface LearningStats {
+  completion_by_org: { org_name: string; rate: number }[]
+  daily_active: { date: string; count: number }[]
+  duration_by_org: { org_name: string; hours: number; seconds?: number }[]
+  top_contents: { title: string; view_count?: number; learner_count?: number }[]
+}
+
+export interface ExamStats {
+  score_distribution: { range: string; count: number }[]
+  pass_rate_by_org: { org_name: string; rate: number }[]
+  score_trend: { month: string; score: number }[]
+  test_stats: { test_id: number; title: string; test_type: string; status: string; paper_title: string
+    created_at: string | null; expected: number | null; participants: number; avg_score: number | null; pass_rate: number | null }[]
+  paper_stats: { name: string; avg_score: number | null; pass_rate: number | null; participants: number }[]
+}
+
+export interface ResourceStats {
+  content_total: number
+  content_by_type: Record<string, number>
+  content_public: number
+  question_total: number
+  question_by_type: Record<string, number>
+  paper_total: number
+  task_total: number
+  org_total: number
+  member_total: number
+  top_categories: { name: string; count: number }[]
+}
+
+const getOverview = (params?: Scope, signal?: AbortSignal) =>
+  request.get<unknown, OverviewStats>('/statistics/overview', { params, signal })
+const getLearning = (params?: Scope, signal?: AbortSignal) =>
+  request.get<unknown, LearningStats>('/statistics/learning', { params, signal })
+const getExams = (params?: Scope, signal?: AbortSignal) =>
+  request.get<unknown, ExamStats>('/statistics/exams', { params, signal })
+
 export const statisticsAPI = {
-  getOverview: (params?: { org_id?: number }) =>
-    request.get('/statistics/overview', { params }),
-
-  getLearning: (params?: { org_id?: number }) =>
-    request.get('/statistics/learning', { params }),
-
-  getExams: (params?: { org_id?: number }) =>
-    request.get('/statistics/exams', { params }),
+  getOverview,
+  getLearning,
+  getExams,
 
   // Backward-compatible aliases
-  getDashboard: (params?: { org_id?: number }) =>
-    request.get('/statistics/overview', { params }),
+  getDashboard: getOverview,
+  getLearningStats: getLearning,
+  getExamStats: getExams,
 
-  getLearningStats: (params?: { org_id?: number }) =>
-    request.get('/statistics/learning', { params }),
-
-  getExamStats: (params?: { org_id?: number }) =>
-    request.get('/statistics/exams', { params }),
-
-  // Deprecated — no equivalent in current backend spec; kept for existing page compatibility
-  exportReport: (params?: any) =>
-    request.get('/statistics/export', { params, responseType: 'blob' }),
+  exportReport: (params?: Scope) =>
+    request.get<unknown, Blob>('/statistics/export', { params, responseType: 'blob' }),
 
   /* ── 新增五项（2026-09）────────────────────────────────────────────────
       这五个接口后端都做了 branch_secretary 自动限定：支部书记登录时
@@ -30,8 +70,8 @@ export const statisticsAPI = {
         所以前端不需要（也不应该）自己判断角色去改参数 —— 权限在后端兜住。 */
 
   /** 资源与题库概览（纯 count） */
-  getResources: (params?: { org_id?: number }) =>
-    request.get('/statistics/resources', { params }),
+  getResources: (params?: Scope, signal?: AbortSignal) =>
+    request.get<unknown, ResourceStats>('/statistics/resources', { params, signal }),
 
   /** 学员学习情况明细。完成率分母 = 所在支部学习任务里的内容数 */
   getStudents: (params?: { org_id?: number; page?: number; size?: number }) =>
@@ -48,6 +88,7 @@ export const statisticsAPI = {
   /** 党员综合评价排名（按报告综合分的平均，已排除管理员） */
   getRanking: (params?: {
     org_id?: number
+    latest?: boolean
     period_start?: string
     page?: number
     size?: number

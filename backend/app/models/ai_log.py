@@ -93,6 +93,7 @@ class AiEvaluationLog(Base):
     )
     comments: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     suggestions: Mapped[Optional[List[Any]]] = mapped_column(JSON, nullable=True)
+    evidence: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     weak_areas: Mapped[Optional[List[Any]]] = mapped_column(JSON, nullable=True)
     # ── 六维能力：**存 AI 的原始打分** ────────────────────────────────────────
     #  这一列存的是**源数据**（AI 在生成报告时按六个维度打的分），不是推导结果。

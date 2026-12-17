@@ -117,7 +117,7 @@
         bindtap="onReplayStem"
         hover-class="replay-stem-hover"
       >
-        <text class="replay-stem-text">🔊 重读题目</text>
+        <text class="replay-stem-text">重读题目</text>
       </view>
 
       <!-- Options -->
@@ -258,16 +258,7 @@
     <view class="ai-mask" bindtap="onCloseSheet"></view>
     <view class="ai-sheet">
       <view class="ai-head">
-        <view class="ai-robot">
-          <view class="ai-robot-antenna"></view>
-          <view class="ai-robot-face">
-            <view class="ai-robot-eyes">
-              <view class="ai-robot-eye"></view>
-              <view class="ai-robot-eye"></view>
-            </view>
-            <view class="ai-robot-mouth"></view>
-          </view>
-        </view>
+        <image class="ai-robot" src="/images/icons/ai-tutor.png" mode="aspectFit" aria-hidden="true" />
         <text class="ai-title">AI 解析</text>
         <text class="ai-close" bindtap="onCloseSheet">✕</text>
       </view>

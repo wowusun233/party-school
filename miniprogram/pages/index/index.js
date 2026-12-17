@@ -1,3 +1,6 @@
+const credentials = require('../../services/session-credentials')
+const feed = require('../../services/recommendation-view')
+const { loadPlan } = require('../../services/plan')
 const api = require('../../services/api')
 const userStore = require('../../stores/userStore')
 const { formatTime, formatDate } = require('../../utils/util')
@@ -46,33 +49,46 @@ function resolveMedia(path) {
 }
 
 Page({
+  ...feed.methods,
+  onHide() { this._recVisible = false; this.stopRecommendations() },
+  onUnload() { this._recVisible = false; this.stopRecommendations() },
 
-  // 内容分块切换（学习任务 / AI 推荐 / 公开课）
   onFeedTab(e) {
-    const tab = e.currentTarget.dataset.tab
-    if (!tab || tab === this.data.feedTab) return
-    this.setData({ feedTab: tab })
-    if ((tab === 'article' || tab === 'video') && !this.data.pubLoaded) {
-      this.loadPublicContents()
-    }
+    this.setData({ feedTab: e.currentTarget.dataset.tab })
+    if (this.data.feedTab === 'recs' && this.data.isLoggedIn) this.loadRecommendations()
+  },
+
+  onPublicTab(e) {
+    this.setData({ publicTab: e.currentTarget.dataset.tab, pubCat: '', pubExpanded: false })
+    this.applyPub()
+  },
+
+  onShowPlan() {
+    this.setData({ planExpanded: !this.data.planExpanded })
   },
 
   // 公开内容：首屏加载
   async loadPublicContents() {
-    this.setData({ pubLoading: true })
+    if (this.data.pubLoading || this.data.pubMoreLoading) return
+    this.setData({ pubLoading: true, pubError: false })
     try {
       const res = await api.getPublicContents({ page: 1, page_size: 20 })
       const { list, hasMore } = this.normalizePublic(res)
-      this.setData({ pubAll: list, pubPage: 1, pubHasMore: hasMore, pubLoading: false, pubLoaded: true })
+      this.setData({ pubCat: '', pubExpanded: false, pubAll: list, pubPage: 1, pubHasMore: hasMore, pubLoading: false, pubLoaded: true })
       this.applyPub()
     } catch (e) {
-      this.setData({ pubLoading: false, pubLoaded: true })
+      this.setData({ pubLoading: false, pubError: true })
     }
   },
 
   // 点击「点击更多」：原地追加下一页，不跳页面
   async onLoadMore() {
-    if (this.data.pubMoreLoading || !this.data.pubHasMore) return
+    if (this.data.pubLoading || this.data.pubMoreLoading) return
+    if (this.data.pubHidden) {
+      this.setData({ pubExpanded: true })
+      return this.applyPub()
+    }
+    if (!this.data.pubHasMore) return
     this.setData({ pubMoreLoading: true })
     try {
       const next = (this.data.pubPage || 1) + 1
@@ -105,7 +121,7 @@ Page({
 
   // 按「类型 + 二级分类」筛选并刷新列表
   applyPub() {
-    const tab = this.data.feedTab
+    const tab = this.data.publicTab
     const cat = this.data.pubCat
     let list = this.data.pubAll || []
     // 只展示当前类型（文章 / 视频）
@@ -125,17 +141,27 @@ Page({
       const idx = view.findIndex((x) => x.coverUrl)
       if (idx >= 0) view[idx]._big = true
     }
-    this.setData({ pubCats: cats, pubList: view })
+    this.setData({
+      pubCats: cats, pubHidden: !this.data.pubExpanded && view.length > 3,
+      pubList: this.data.pubExpanded ? view : view.slice(0, 3)
+    })
   },
 
   onPubCat(e) {
     const c = e.currentTarget.dataset.c || ''
     if (c === this.data.pubCat) return
-    this.setData({ pubCat: c })
+    this.setData({ pubCat: c, pubExpanded: false })
     this.applyPub()
   },
 
   onPubTap(e) {
+    if (!credentials.getAccess()) {
+      wx.showModal({
+        title: '登录后查看详情', content: '登录后可阅读文章、观看视频并记录学习进度。',
+        confirmText: '去登录', success: res => { if (res.confirm) this.onGoLogin() }
+      })
+      return
+    }
     const id = e.currentTarget.dataset.id
     if (!id) return
     wx.navigateTo({ url: '/subpkg-learning/content-detail/index?content_id=' + id })
@@ -147,20 +173,20 @@ Page({
 
   // 首页排行榜卡：拉本周前三 + 我的排名
   async loadRanking() {
+    const generation = userStore.generation
     try {
       const [lbRes, stRes] = await Promise.allSettled([
         api.getLeaderboard({ period: 'week', scope: 'all', limit: 3 }),
         api.getMyStudyStats()
       ])
+      if (generation !== userStore.generation) return
       const updates = {}
       if (lbRes.status === 'fulfilled') {
         const lb = (lbRes.value && (lbRes.value.data || lbRes.value)) || {}
-        let rankers = (lb.entries || []).map((e) => ({
+        const rankers = (lb.entries || []).map((e) => ({
           ...e,
           avatarSrc: e.avatar_url || defaultAvatar(e.gender)
         }))
-        const MEDALS = ['🥇', '🥈', '🥉']
-        rankers = rankers.map((e) => ({ ...e, medal: MEDALS[e.rank - 1] || '' }))
         updates.topRankers = rankers.slice(0, 3)
         updates.myRank = lb.my_rank || 0
         updates.myPoints = lb.my_points || (stRes.status === 'fulfilled' ? ((stRes.value && (stRes.value.data || stRes.value)) || {}).points : 0) || 0
@@ -190,7 +216,7 @@ Page({
   data: {
     userInfo: null,
     avatarSrc: '/images/avatars/boy.png',
-    feedTab: 'tasks',
+    feedTab: 'tasks', publicTab: 'article', planExpanded: false,
     pubCat: '',
     pubCats: [],
     pubAll: [],
@@ -198,17 +224,17 @@ Page({
     pubLoading: false,
     pubMoreLoading: false,
     pubPage: 1,
-    pubHasMore: true,
+    pubHasMore: false,
     pubLoaded: false,
     topRankers: [],
     myRank: 0,
     myPoints: 0,
     tasks: [],
-    recommendations: [],
+    ...feed.data(true),
     stats: {
       totalLearning: 0,
       completedTests: 0,
-      avgScore: 0
+      avgScore: '—'
     },
     loading: true,
     greeting: '',
@@ -227,7 +253,7 @@ Page({
     careGrid: [
       { key: 'score',    part: 4, icon: '/images/care/score.png',    text: '成绩' },
       { key: 'record',   part: 5, icon: '/images/care/record.png',   text: '记录' },
-      { key: 'eval',     part: 6, icon: '/images/care/eval.png',     text: '评估' },
+      { key: 'eval',     part: 6, icon: '/images/icons/ai-tutor.png', colorIcon: true,     text: '评估' },
       { key: 'me',       part: 7, icon: '/images/care/me.png',       text: '我的' },
       { key: 'settings', part: 8, icon: '/images/care/settings.png', text: '关怀设置' },
       { key: 'call',     part: 9, icon: '/images/care/call.png',     text: '呼叫', sos: true }
@@ -243,7 +269,7 @@ Page({
     let greeting = '早上好'
     if (hour >= 12 && hour < 18) greeting = '下午好'
     else if (hour >= 18) greeting = '晚上好'
-    const token = wx.getStorageSync('accessToken')
+    const token = credentials.getAccess()
     // 关怀版首页不渲染 nav-bar,红色渐变区自己撑状态栏高度
     let statusBarHeight = 20
     try {
@@ -252,7 +278,6 @@ Page({
       // 取不到就用兜底值
     }
     this.setData({ greeting, isLoggedIn: !!token, statusBarHeight })
-    if (token) this.loadData()
   },
 
   /** 关怀版首页:问候信息 + 待复习数 + 播报文案 */
@@ -265,7 +290,9 @@ Page({
       speakText: ''
     }
     // 注意:读 patch 而不是 this.data —— patch 还没 setData 回页面
+    const generation = userStore.generation
     const finish = () => {
+      if (generation !== userStore.generation) return
       // 按模块朗读:顺序与页面从上到下、从左到右一致
       const modules = {
         score: '成绩，查看历次考试成绩。',
@@ -290,6 +317,7 @@ Page({
       this.data.careGrid.forEach((g) => { if (modules[g.key]) texts.push(modules[g.key]) })
       patch.speakParts = texts.filter(Boolean).map((t) => ({ text: t }))
       this.setData(patch)
+      if (token && this._recVisible) this.loadRecommendations()
     }
     if (!token) {
       finish()
@@ -297,6 +325,8 @@ Page({
     }
     api.getProfile()
       .then((p) => {
+        if (generation !== userStore.generation) return
+        userStore.setUser(p)
         patch.careUserName = (p && (p.real_name || p.username)) || ''
         return api.getReviewSummary()
       })
@@ -443,8 +473,15 @@ Page({
   },
 
   onShow() {
+    const global = getApp().globalData
+    if (global.sessionExpired) {
+      global.sessionExpired = false
+      wx.showToast({ title: '登录已过期，请重新登录', icon: 'none' })
+    }
     careModeUtil.applyCare(this)
-    const token = wx.getStorageSync('accessToken')
+    const token = credentials.getAccess()
+    this._recVisible = true
+    this.watchRecommendations()
     this.setData({ isLoggedIn: !!token })
     if (this.data.careMode) {
       // 关怀模式:首页本身就是宫格,不再跳走
@@ -452,6 +489,7 @@ Page({
       return
     }
     careModeUtil.syncTabBar(this, 'index')
+    if (!this.data.pubLoaded) this.loadPublicContents()
     // Always refresh when tab becomes visible and logged in
     if (token) {
       this.loadData()
@@ -465,64 +503,25 @@ Page({
     this.setData({ avatarSrc: defaultAvatar(g), 'userInfo.avatar_url': '' })
   },
 
-  async refreshTasks() {
-    try {
-      const [tasksRes, recsRes, profileRes] = await Promise.allSettled([
-        api.getMyTasks({ page_size: 5 }),
-        api.getRecommendations(),
-        api.getProfile()
-      ])
-      const updates = {}
-      if (tasksRes.status === 'fulfilled') {
-        const taskData = tasksRes.value
-        const tasks = (taskData.items || taskData.data || taskData || []).map(t => ({
-          ...t,
-          start_date: formatTaskDate(t.start_date),
-          end_date: formatTaskDate(t.end_date)
-        }))
-        updates.tasks = tasks
-      }
-      if (recsRes.status === 'fulfilled') {
-        const recData = recsRes.value
-        updates.recommendations = (recData.recommendations || recData.items || recData.data || recData || []).map(r => ({ ...r, coverUrl: resolveUrl(r.cover_image_url || r.cover_url || r.thumbnail || '') || '' }))
-      }
-      if (profileRes.status === 'fulfilled') {
-        const profile = profileRes.value
-        if (profile.avatar_url) profile.avatar_url = resolveUrl(profile.avatar_url) + '?t=' + Date.now()
-        updates.avatarSrc = profile.avatar_url || defaultAvatar(profile.gender)
-        updates.userInfo = profile
-        updates.isLoggedIn = true
-        userStore.setUser(profile)
-        updates.stats = {
-          totalLearning: profile.total_learning_minutes || 0,
-          completedTests: profile.completed_tests || 0,
-          avgScore: profile.avg_score || 0
-        }
-      }
-      this.setData(updates)
-    } catch (e) {
-      // Silent
-    }
-  },
-
   async loadData() {
-    const token = wx.getStorageSync('accessToken')
+    const generation = userStore.generation
+    const token = credentials.getAccess()
     if (!token) {
       this.setData({ loading: false, isLoggedIn: false })
       return
     }
     try {
       wx.showNavigationBarLoading()
-      const [profileRes, tasksRes, recsRes] = await Promise.allSettled([
+      const [profileRes, tasksRes] = await Promise.allSettled([
         api.getProfile(),
-        api.getMyTasks({ page_size: 5 }),
-        api.getRecommendations()
+        loadPlan()
       ])
 
+      if (generation !== userStore.generation) return
       const updates = {}
 
       if (profileRes.status === 'fulfilled') {
-        const p = profileRes.value
+        const p = { ...profileRes.value }
         const realAvatar = cleanAvatarUrl(p.avatar_url)
         p.avatar_url = realAvatar || defaultAvatar(p.gender)
         updates.avatarSrc = p.avatar_url
@@ -533,10 +532,11 @@ Page({
         updates.stats = {
           totalLearning: p.total_learning_minutes || 0,
           completedTests: p.completed_tests || 0,
-          avgScore: p.avg_score || 0
+          avgScore: p.completed_tests > 0 && p.avg_score != null ? p.avg_score : '—'
         }
       }
 
+      updates.planError = tasksRes.status === 'rejected'
       if (tasksRes.status === 'fulfilled') {
         const taskData = tasksRes.value
         const tasks = (taskData.items || taskData.data || taskData || []).map(t => ({
@@ -547,13 +547,9 @@ Page({
         updates.tasks = tasks
       }
 
-      if (recsRes.status === 'fulfilled') {
-        const recData = recsRes.value
-        updates.recommendations = (recData.recommendations || recData.items || recData.data || recData || []).map(r => ({ ...r, coverUrl: resolveUrl(r.cover_image_url || r.cover_url || r.thumbnail || '') || '' }))
-      }
-
       updates.loading = false
       this.setData(updates)
+      if (this._recVisible && this.data.feedTab === 'recs') await this.loadRecommendations()
     } catch (e) {
       this.setData({ loading: false })
     } finally {
@@ -566,13 +562,6 @@ Page({
     wx.navigateTo({ url: `/subpkg-learning/task-detail/index?task_id=${id}` })
   },
 
-  onRecTap(e) {
-    const id = e.currentTarget.dataset.id
-    if (id) {
-      wx.navigateTo({ url: `/subpkg-learning/content-detail/index?content_id=${id}` })
-    }
-  },
-
   onMoreTasks() {
     wx.switchTab({ url: '/pages/learning/learning' })
   },
@@ -582,10 +571,15 @@ Page({
   },
 
   onGoLogin() {
-    wx.switchTab({ url: '/pages/profile/profile' })
+    wx.navigateTo({ url: '/pages/login/index' })
   },
 
   onPullDownRefresh() {
-    this.loadData().finally(() => wx.stopPullDownRefresh())
+    const token = credentials.getAccess()
+    if (this.data.careMode) {
+      this.loadCareHome(token)
+      return wx.stopPullDownRefresh()
+    }
+    Promise.all([this.loadPublicContents(), this.loadData(), token && this.loadRanking()]).finally(() => wx.stopPullDownRefresh())
   }
 })

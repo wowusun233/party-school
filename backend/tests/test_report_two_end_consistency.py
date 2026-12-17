@@ -141,22 +141,22 @@ class TestResolveBehaviour:
 
 
 class TestEvaluationPersistsDimensions:
-    """生成报告时必须把 AI 的原始六维写进 log —— 不写就永远只能靠推导。"""
+    """生成报告时必须把 后端计算的六维写进 log —— 不写就永远只能靠推导。"""
 
     def test_log_creation_passes_dimensions(self):
         src = (ROOT / "app/services/ai_service.py").read_text(encoding="utf-8")
         # 找 AiEvaluationLog( 的构造块
         i = src.index("log = AiEvaluationLog(")
         block = src[i : i + 1200]
-        assert "dimensions=normalized" in block, (
-            "生成评价报告时必须把 AI 的原始六维写进 log.dimensions，"
+        assert "dimensions=dims" in block, (
+            "生成评价报告时必须把 后端计算的六维写进 log.dimensions，"
             "否则两端都只能退回推导，权重功能也无从实现"
         )
 
     def test_normalized_is_built_before_log(self):
         """归一化必须发生在写日志之前 —— 否则存进去的是英文 key。"""
         src = (ROOT / "app/services/ai_service.py").read_text(encoding="utf-8")
-        i_norm = src.index('name_map = {')
+        i_norm = src.index('score, dims, ev = evaluate(metrics, weights)')
         i_log = src.index("log = AiEvaluationLog(")
         assert i_norm < i_log, "归一化必须在 log 构造之前，否则存进去的维度名是英文"
 

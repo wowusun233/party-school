@@ -1,26 +1,17 @@
-/* ── 机器人脸:复制自 subpkg-learning/content-detail/index.wxss 的 .agent-fab* ──
-   组件有样式隔离,不能跨组件引用,必须复制一份。主色 #D94234 / #A82A20 不要改。 */
-.af-robot { position: relative; border-radius: 50%; background: #D94234; flex: 0 0 auto; }
-.af-robot .af-antenna { position: absolute; border-radius: 50%; background: #FFFFFF; }
-.af-robot .af-face { position: absolute; border-radius: 15%; background: #FFFFFF;
-                     display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.af-robot .af-eyes { display: flex; }
-.af-robot .af-eye { border-radius: 50%/40%; background: #A82A20; }
-.af-robot .af-mouth { border-radius: 40%; background: #A82A20; }
+.af-robot { position: relative; border-radius: 50%; flex: 0 0 auto; }
 
 /* 44px 尺寸(面板头部用) */
 .af-robot.s { width: 44px; height: 44px; }
-.af-robot.s .af-antenna { left: 19px; top: 4.5px; width: 6px; height: 6px; }
-.af-robot.s .af-face { left: 8.5px; top: 10.5px; width: 27px; height: 21px; border-radius: 7px; }
-.af-robot.s .af-eyes { gap: 4px; margin-bottom: 2.5px; }
-.af-robot.s .af-eye { width: 4.5px; height: 7.5px; }
-.af-robot.s .af-mouth { width: 8px; height: 2.5px; }
 
 /* ── 面板 ── */
-.af-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(36,33,28,.35); z-index: 40; }
+.af-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(16,27,44,.48); z-index: 40; }
+/* 面板独立指定宋体，避免继承各页面容器的不同字体。 */
+.af-sheet, .af-input, .af-placeholder {
+  font-family: 'Songti SC', STSong, SimSun, '宋体', 'Source Han Serif SC', 'Noto Serif CJK SC', serif;
+}
 .af-sheet {
-  position: fixed; left: 0; right: 0; bottom: 0; height: 76%; z-index: 41;
-  background: #FFFDF5; border-radius: 26px 26px 0 0;
+  position: fixed; left: 0; right: 0; bottom: 0; height: 56%; box-sizing: border-box; z-index: 41;
+  background: #FFFFFF; color: #19263A; border-radius: 26px 26px 0 0;
   display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 -8px 30px rgba(60,50,30,.22);
   padding-bottom: env(safe-area-inset-bottom);
@@ -29,19 +20,19 @@
 /* 子包页没有底部 tabBar,面板要一路贴到屏幕底(留安全区就够)。
    在 tab 页上 tabBar 会自己让位(见 custom-tab-bar 的 aiOpen),所以这里也不用补偿。 */
 .af-head { flex: 0 0 auto; padding: 16px 18px 12px; display: flex; align-items: center; gap: 12px;
-           border-bottom: 1px solid #EFE7D2; }
+           border-bottom: 1px solid #CCD6E3; }
 .af-who { flex: 1; }
 .af-name { font-size: 19px; }
-.af-role { font-size: 12px; color: #9A948A; margin-top: 3px; }
-.af-x { width: 30px; height: 30px; border-radius: 50%; background: #F1ECDD; color: #6B665C;
+.af-role { font-size: 12px; color: #506077; margin-top: 3px; }
+.af-x { width: 30px; height: 30px; border-radius: 50%; background: #F1ECDD; color: #46556B;
         display: flex; align-items: center; justify-content: center; font-size: 15px; }
 /* ⚠️⚠️ min-height 必须写 0 —— flex 子项默认 min-height:auto,不会缩到内容以下。
    对话一长,这个滚动区就把底部的输入框顶出可视区(被 sheet 的 overflow:hidden 裁掉),
    表现就是"输入框不见了"(踩过两次,第一次误判成被 tabBar 盖住)。 */
-.af-body { flex: 1; min-height: 0; padding: 16px 18px; box-sizing: border-box; }
-.af-msg { background: #F4EFE0; border-radius: 12px; padding: 12px 14px; font-size: 15px;
+.af-body { flex: 1; min-height: 0; background: #EBF0F7; padding: 16px 18px; box-sizing: border-box; }
+.af-msg { box-sizing: border-box; background: #FFF0D6; color: #182539; border: 1px solid #E8C58A; box-shadow: 0 2px 5px rgba(25,45,72,.06); border-radius: 12px; padding: 12px 14px; font-size: 15px;
           line-height: 1.75; margin-bottom: 12px; max-width: 88%; word-break: break-all; }
-.af-msg.me { background: #D94234; color: #FFFDF5; margin-left: auto; }
+.af-msg.me { width: fit-content; max-width: 80%; box-sizing: border-box; background: #B52D26; color: #FFF; border-color: #B52D26; margin-left: auto; }
 
 /* ── 跳转按钮 ──
    尺寸是"正好一行"的位置：气泡可用宽度约 280px，宋体 14px 一行放得下 8 个汉字。
@@ -60,44 +51,39 @@
 }
 .af-act-hover { opacity: 0.7; }
 
-/* ── 参考资料(RAG 引用) ─────────────────────────────────────────────
-   默认收起:答案本身才是主角,依据不该抢版面;展开后点条目跳原文。
-   色值全部取本文件既有那套(红 #D94234 / #A32A29、米白 #F4EFE0 / #F1ECDD、
-   次要文字 #6B665C),不引新色系。
-   margin-top 为负值:和 .af-acts 同一做法,让折叠头贴住气泡(气泡自带 margin-bottom 12px)。 */
-.af-sources {
-  margin: -4px 0 8px;
-  max-width: 88%;
-  padding-top: 4px;
-  border-top: 1px solid #EFE7D2;
-}
+/* 参考资料与回答同宽，整行可展开或收起。 */
+.af-sources { margin: -4px 0 12px; max-width: 88%; }
 .af-sources-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 2px 0;
+  min-height: 44px; padding: 0 12px; box-sizing: border-box;
+  background: #F8FBFF; border: 1px solid #B6C9DF; border-radius: 10px;
+  font-size: 14px; color: #263E5A; font-weight: 600;
 }
-.af-sources-title { font-size: 12px; color: #6B665C; }
-.af-sources-arrow { font-size: 11px; color: #6B665C; }
-.af-sources-body { margin-top: 2px; }
+.af-sources-head.is-open, .af-sources-pressed { background: #DEEBFA; border-color: #96B3D5; }
+.af-sources-toggle { display: flex; align-items: center; color: #20538B; }
+.af-sources-arrow {
+  width: 7px; height: 7px; margin: -4px 2px 0 9px;
+  border-right: 2px solid #20538B; border-bottom: 2px solid #20538B;
+  transform: rotate(45deg);
+}
+.is-open .af-sources-arrow { transform: rotate(225deg); margin-top: 4px; }
 .af-source-item {
-  padding: 6px 8px;
-  margin-bottom: 6px;
-  background: #F1ECDD;
-  border-radius: 8px;
+  margin-top: 6px; padding: 10px 12px; background: #F8FBFF;
+  border: 1px solid #C4D4E7; border-radius: 10px; word-break: break-all;
 }
-.af-source-item:last-child { margin-bottom: 0; }
-.af-source-heading { display: block; font-size: 12px; color: #A32A29; font-weight: 600; }
-.af-source-text { display: block; margin-top: 2px; font-size: 12px; color: #6B665C; line-height: 1.5; }
+.af-source-heading { display: block; font-size: 14px; line-height: 1.5; color: #20538B; font-weight: 600; }
+.af-source-text { display: block; margin-top: 5px; font-size: 13px; color: #34465E; line-height: 1.65; }
 .af-chips { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 4px; padding-bottom: 8px; }
-.af-chip { background: #F1ECDD; color: #6B665C; border-radius: 999px; padding: 9px 15px; font-size: 14px; }
-.af-foot { flex: 0 0 auto; padding: 10px 16px 16px; border-top: 1px solid #EFE7D2;
+.af-chip { background: #FFF7E6; border: 1px solid #D6BF92; color: #62430F; border-radius: 999px; padding: 9px 15px; font-size: 14px; }
+.af-foot { flex: 0 0 auto; padding: 10px 16px 16px; border-top: 1px solid #CCD6E3;
            display: flex; align-items: center; gap: 10px; }
-/* ── 底栏两种形态(高度必须一致 38px,切换时底栏不跳) ────────────────────
+/* ── 底栏两种形态(高度必须一致 44px,切换时底栏不跳) ────────────────────
    打字态:输入框 + 话筒切换键 + ↑
    语音态:键盘图标 + 整条「按住 说话」
    话筒键**只是切换键**,点它不录音 —— 与中国移动关怀版/微信聊天的两步式一致。
    图标全部纯 CSS 画(机器脸、↑ 也是这么画的),不引图片资源。 */
 .af-mic {
-  position: relative; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
+  position: relative; flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%;
   background: #F4EFE0; display: flex; align-items: center; justify-content: center;
 }
 .af-mic.disabled { opacity: .45; }
@@ -114,17 +100,17 @@
 
 /* 键盘图标(切回打字)—— 3 个点 + 一条底边,同样纯 CSS */
 .af-kb {
-  position: relative; flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%;
+  position: relative; flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%;
   background: #F4EFE0; display: flex; flex-direction: column;
   align-items: center; justify-content: center;
 }
 .af-kb-row { display: flex; gap: 3px; margin-bottom: 2px; }
-.af-kb-dot { width: 3px; height: 3px; border-radius: 1px; background: #6B665C; }
-.af-kb-bar { width: 16px; height: 2px; border-radius: 1px; background: #6B665C; }
+.af-kb-dot { width: 3px; height: 3px; border-radius: 1px; background: #46556B; }
+.af-kb-bar { width: 16px; height: 2px; border-radius: 1px; background: #46556B; }
 
 /* 整条「按住 说话」:与输入框同高(38px)、同圆角(19px) */
 .af-hold {
-  flex: 1; height: 38px; border-radius: 19px;
+  flex: 1; height: 44px; border-radius: 19px;
   background: linear-gradient(160deg, #C24B41 0%, #D33727 100%);
   color: #FFFDF5; font-size: 15px; letter-spacing: 1px;
   display: flex; align-items: center; justify-content: center;
@@ -149,18 +135,14 @@
 .af-hold.off .af-hm-arc { border-color: #B0A88F; border-top-color: transparent; }
 .af-hold.off .af-hm-stem { background: #B0A88F; }
 
-.af-input { flex: 1; height: 38px; border-radius: 19px; background: #F4EFE0; padding: 0 16px; font-size: 14px; }
-.af-send { width: 34px; height: 34px; border-radius: 50%; background: #D94234; color: #fff;
+.af-placeholder { color: #556479; }
+.af-input { min-width: 0; flex: 1; height: 44px; border-radius: 19px; box-sizing: border-box; background: #F6F8FB; border: 1px solid #8494A9; color: #182539; padding: 0 14px; font-size: 16px; }
+.af-send { flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; background: #D94234; color: #fff;
            display: flex; align-items: center; justify-content: center; font-size: 15px; flex: 0 0 auto; }
 .af-send.off { opacity: .45; }
 
 /* 56px 尺寸(小球用)。照 44px 那档按 56/44 ≈ 1.273 倍等比换算,不要凭感觉调。 */
 .af-robot.s2 { width: 56px; height: 56px; }
-.af-robot.s2 .af-antenna { left: 24px; top: 5px; width: 8px; height: 8px; }
-.af-robot.s2 .af-face { left: 10px; top: 13px; width: 36px; height: 27px; border-radius: 9px; }
-.af-robot.s2 .af-eyes { gap: 5px; margin-bottom: 3px; }
-.af-robot.s2 .af-eye { width: 6px; height: 10px; }
-.af-robot.s2 .af-mouth { width: 10px; height: 3px; }
 
 /* ── 拖拽容器 ──
    ⚠️⚠️ 必须显式写 width/height:movable-area **不设宽高时默认只有 10px × 10px**
@@ -200,4 +182,38 @@
   justify-content: center;
   box-shadow: 0 1px 4px rgba(60,50,30,.25);
 }
-.af-robot.s2 { border: 3px solid #FFFDF5; box-shadow: 0 6px 18px rgba(217,66,52,.4); }
+.af-robot.s2 { box-sizing: border-box; background: linear-gradient(145deg, #FFE9A6, #FFB54D); padding: 3px; box-shadow: 0 4px 14px rgba(20,38,64,.28); }
+
+.af-sheet.af-full { height: auto; border-radius: 16px 16px 0 0; }
+.af-head { gap: 8px; padding: 10px 14px; }
+.af-who { min-width: 0; }
+.af-name { font-size: 17px; font-weight: 600; }
+.af-role { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.af-control {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  color: #A32A29;
+  font-size: 14px;
+}
+.af-welcome { font-size: 14px; color: #46556B; line-height: 1.65; margin-bottom: 14px; }
+.af-greeting { font-size: 21px; font-weight: 600; margin-bottom: 4px; word-break: break-all; }
+.af-chip { padding: 11px 14px; line-height: 22px; }
+.af-plan, .af-error { padding: 14px; border-radius: 14px; background: #FFF; border: 1px solid #C4CFDC; margin-bottom: 12px; }
+.af-plan { background: #FFF9EF; border-color: #DAC7A9; }
+.af-plan-title, .af-task-info { font-size: 13px; line-height: 1.6; color: #46556B; }
+.af-task { margin-top: 10px; border-top: 1px solid #CCD6E3; padding-top: 10px; }
+.af-task-title { font-size: 16px; font-weight: 600; line-height: 1.5; word-break: break-all; }
+.af-task-link { text-align: right; font-weight: 600; font-size: 14px; color: #A32A29; margin-top: 4px; }
+.af-error { background: transparent; border: 1px dashed #A32A29; color: #46556B; font-size: 14px; line-height: 1.6; padding-bottom: 0; }
+.af-msg { white-space: pre-wrap; }
+
+.answer-tools, .answer-stop { display:flex; gap:30rpx; color:#155a9e; font-size:26rpx; }
+.answer-tools text { padding:14rpx 8rpx; }
+.answer-stop { justify-content:center; padding:16rpx; background:#f1f7ff; flex-shrink:0; }
+.af-body { min-height:0; }
+.af-acts { flex-wrap:wrap; padding-bottom:20rpx; }
+.af-msg { white-space:pre-wrap; overflow-wrap:anywhere; }

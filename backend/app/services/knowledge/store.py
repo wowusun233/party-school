@@ -79,7 +79,7 @@ async def replace_chunks(
 
 
 async def load_all(
-    db: AsyncSession, content_id: int | None = None
+    db: AsyncSession, content_id: int | None = None, *, public_only: bool = False
 ) -> tuple[list[ContentChunk], np.ndarray]:
     """读出块与向量矩阵 (N, dim)。没有向量的块会被跳过。"""
     stmt = (
@@ -90,6 +90,10 @@ async def load_all(
     if content_id is not None:
         stmt = stmt.where(ContentChunk.content_id == content_id)
 
+    if public_only:
+        from app.models.learning_content import LearningContent
+        stmt = stmt.join(LearningContent, LearningContent.id == ContentChunk.content_id).where(
+            LearningContent.status == "published", LearningContent.is_public.is_(True))
     rows = (await db.execute(stmt)).all()
     if not rows:
         return [], np.zeros((0, 0), dtype=np.float32)

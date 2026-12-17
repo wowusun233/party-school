@@ -5,15 +5,17 @@
  *    ai-float 是"悬浮球 + 跨页常驻 + 拖拽吸附 + globalData 存会话"，
  *    关怀版是"一屏一件事、面板跟着页面走"，形态完全不同，硬套两边都别扭。
  *
- *  后端完全复用：/ai/chat/stream + 用户数据摘要 + 跳转动作白名单，一行不改。
- *    关怀版和标准版问的是同一个后端，差别只在前端呈现（字号 + 输入方式）。
+ *  与标准版共用个人学习计划/任务和跳转白名单，其余问题仍走 /ai/chat/stream。
+ *  关怀版只调整字号和输入方式，不更改数据口径。
  *
  *  自定义方法一律写在 methods 里 —— 写在定义顶层会被框架丢弃（本项目踩过）。
  */
 const careModeUtil = require('../../utils/care-mode')
+const userStore = require('../../stores/userStore')
 const { streamNdjson } = require('../../utils/stream')
 const { isAllowed, goto } = require('../../utils/ai-pages')
 const tts = require('../../utils/tts')
+const { learningIntent, answerLearning, TASK_FOLLOWUPS } = require('../../services/personal-assistant')
 // 拖拽/吸附的几何计算直接复用标准版那份纯函数（已经过 42 项测试）—— 不重复实现。
 const geoUtil = require('../../utils/ai-float')
 
@@ -28,6 +30,7 @@ const REVEAL_CHARS_FAST = 8
 const REVEAL_BACKLOG = 200
 
 Component({
+  properties: { inlineEntry: { type: Boolean, value: false } },
   // 语音输入的编排(按住/松开/滑出丢弃、上传、回填)来自 behaviors/voice-input.js;
   // 本组件只需要覆写 beforeVoiceStart(录音前先停掉语音播报,免得抢麦克风)。
   behaviors: [require('../../behaviors/voice-input')],
@@ -49,12 +52,15 @@ Component({
     // 快捷问句手动展开开关:没有对话时它们本来就展开;一旦有了对话就收起,
     // 点「常用问题」这颗小胶囊才再展开(见 wxml 的显示条件)
     quickOpen: false,
+    taskContext: false,
+    taskFollowups: TASK_FOLLOWUPS,
   },
 
   lifetimes: {
     attached() {
       this.setData({ careMode: !!careModeUtil.getCareState().careMode })
       this.placeBall()
+      this._accountGeneration = userStore.generation
       this._alive = true
     },
     detached() {
@@ -95,6 +101,13 @@ Component({
      *    组件的 careMode 会停在旧值。首页那个「标准版」按钮正是这种场景（它不切页）。
      */
     refreshCare() {
+      if (this._accountGeneration !== userStore.generation) {
+        this._accountGeneration = userStore.generation
+        if (this._conn && this._conn.abort) this._conn.abort()
+        this.clearReveal()
+        this._pending = ''
+        this.setData({ open: false, messages: [], draft: '', sending: false, basisLine: '', taskContext: false })
+      }
       const care = !!careModeUtil.getCareState().careMode
       // 切回标准模式时顺手把面板关掉，免得它悬在那儿
       //  dismissed 也复位：球被 ✕ 关掉后，离开这页再回来应该重新出现 ——
@@ -152,6 +165,13 @@ Component({
       this.setData({ ballX: pos.x, ballY: pos.y })
     },
 
+    openForRecommendations(context) {
+      this.open()
+      if (this.data.sending) return wx.showToast({ title: '请等当前回答完成', icon: 'none' })
+      this.setData({ voiceMode: false })
+      this.onSend({ recommendation: context })
+    },
+
     open() {
       this.setData({ open: true })
     },
@@ -195,9 +215,22 @@ Component({
       this.onSend()
     },
 
-    onSend() {
-      const text = String(this.data.draft || '').trim()
+    onRetry(e) {
+      const q = this.data.messages[Number(e.currentTarget.dataset.index) - 1]
+      if (!q || q.role !== 'user' || this.data.sending) return
+      if (this.data.draft) return wx.showToast({ title: '请先处理输入框中的内容', icon: 'none' })
+      this.setData({ draft: q.content })
+      this.onSend({ recommendation: q.recommendation })
+    },
+
+    onSend(event = {}) {
+      const rec = event.recommendation
+      const text = String(rec ? rec.question : this.data.draft || '').trim()
       if (!text || this.data.sending) return
+      this._readingHistory = false
+      const turn = this._turn = (this._turn || 0) + 1
+      const generation = userStore.generation
+      const kind = learningIntent(text)
       // basisLine 必须在**发问前**清空，不能放在 finish() 里：
       //   sources 事件先于 done 到达，而 finish() 是在 done 之后（打字机放完）才执行，
       //   在 finish() 里清会把刚拿到的依据立刻擦掉。
@@ -207,21 +240,45 @@ Component({
       this._streamDone = false
 
       const messages = this.data.messages.concat([
-        { role: 'user', content: text },
+        { role: 'user', content: text, recommendation: rec || null },
         { role: 'assistant', content: '' }
       ])
-      this.setData({ messages, sending: true })
+      this.setData({ messages, sending: true, taskContext: kind === 'tasks' })
       this.scrollToBottom()
+
+      if (kind) {
+        const current = () => this._alive && turn === this._turn && generation === userStore.generation
+        return answerLearning(text, kind).then(result => {
+          if (!current()) return
+          this.appendToLast(result.reply)
+          result.actions.forEach(item => this.attachAction(item))
+          this.finish()
+        }).catch(() => {
+          if (current()) this.finish(kind === 'tasks' ? '学习任务暂时无法读取，请稍后重试。' : '学习计划暂时无法整理，请稍后重试。')
+        })
+      }
 
       // 只发有内容的消息（空的那条助手占位不能发出去）
       // source 告诉后端这条对话来自哪个入口 —— 统计页要分渠道看用量（关怀版单独一档）。
-      const payload = {
+      const payload = { hidden_recommendations: require('../../services/recommendations').hiddenIds(),
         messages: messages
           .filter((m) => m.content && String(m.content).trim())
           .map((m) => ({ role: m.role, content: m.content })),
         source: 'care'
       }
 
+      if (rec) {
+        payload.recommendation_ids = rec.ids
+        // 旧服不识别推荐上下文，直接使用当前卡片的可验证记录，避免把编号解释成知识库片段。
+        if (rec.legacy && rec.fallback) {
+          require('../../services/recommendations').legacyAnswer(rec, 'care').then(answer => {
+            if (!answer || !this._alive || turn !== this._turn) return
+            this.appendToLast(answer)
+            this.finish()
+          })
+          return
+        }
+      }
       const conn = streamNdjson({
         url: '/ai/chat/stream',
         data: payload,
@@ -303,18 +360,32 @@ Component({
 
     /** 非流式兜底（老基础库不支持分块 / 流式失败） */
     fallbackChat(payload, streamErr) {
+      const turn = this._turn
+      if (this._fallbackTurn === turn && turn) return
+      this._fallbackTurn = turn
+      const last = this.data.messages[this.data.messages.length - 1]
+      if (this._pending || last && last.content) {
+        clearInterval(this._revealTimer)
+        this._revealTimer = null
+        this._pending = ''
+        return this.finish(streamErr || '网络中断，回答未完成，请重试。')
+      }
       const api = require('../../services/api')
+      const generation = userStore.generation
       api.chatWithAgent(payload)
         .then((res) => {
+          if (turn !== this._turn) return
+          if (generation !== userStore.generation) return
           const reply = (res && res.reply) || ''
           if (reply) {
+            ;(res.actions || []).forEach(a => this.attachAction(a))
             this.appendToLast(reply)
             this.finish()
           } else {
             this.finish((streamErr ? streamErr + ' ' : '') + 'AI 这次没有返回内容，请再问一次。')
           }
         })
-        .catch(() => this.finish(streamErr || 'AI 助手暂时不可用，请稍后再试。'))
+        .catch(() => { if (turn === this._turn && generation === userStore.generation) this.finish(streamErr || 'AI 助手暂时不可用，请稍后再试。') })
     },
 
     /**
@@ -347,7 +418,25 @@ Component({
       goto(path, params)
     },
 
+    onReadHistory() { this._readingHistory = true },
+    onFollowLatest() { this._readingHistory = false },
+    onCopyAnswer(e) {
+      const msg = this.data.messages[Number(e.currentTarget.dataset.index)]
+      if (msg && msg.content) wx.setClipboardData({ data: msg.content })
+    },
+    onStopAnswer() {
+      if (!this.data.sending) return
+      this._turn = (this._turn || 0) + 1
+      if (this._conn && this._conn.abort) this._conn.abort()
+      clearInterval(this._revealTimer)
+      this._revealTimer = null
+      this._pending = ''
+      const last = this.data.messages[this.data.messages.length - 1]
+      this.finish(last && last.content ? '' : '已停止生成')
+    },
+
     scrollToBottom() {
+      if (this._readingHistory) return
       const n = this.data.messages.length
       if (n) this.setData({ scrollTarget: 'cs-msg-' + (n - 1) })
     }

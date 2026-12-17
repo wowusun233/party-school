@@ -25,6 +25,7 @@ function optionKey(o, i) {
 function buildQueueScript(groups, quizById) {
   const out = []
   ;(groups || []).forEach((g) => {
+    if (g.key === 'upcoming' || g.key === 'mastered') return
     (g.items || []).forEach((it) => {
       if (it.action === 'quiz') {
         const q = (quizById && quizById[it.id]) || it

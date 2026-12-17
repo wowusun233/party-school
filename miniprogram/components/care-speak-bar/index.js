@@ -50,20 +50,29 @@ Component({
   observers: {
     // 内容变了(换页 / 数据刷新) → 停掉正在念的旧内容
     'parts, text'() {
-      this.resetPlayback()
-      this.setActive(-1)
-      this.refreshVisible()
+      // 宿主 setData 正在下发属性，此时不能同步回写页面的 speakIndex。
+      if (this._refreshPending) return
+      this._refreshPending = true
+      wx.nextTick(() => {
+        this._refreshPending = false
+        if (this._detached) return
+        if (this._playing || this._paused) this.resetPlayback()
+        if (this.data.index !== -1) this.setActive(-1)
+        this.refreshVisible()
+      })
     }
   },
 
   lifetimes: {
     attached() {
+      this._detached = false
       this._playing = false
       this._paused = false
       this._resumeIndex = 0
       this.refreshVisible()
     },
     detached() {
+      this._detached = true
       tts.stopAll()
     }
   },
@@ -118,7 +127,9 @@ Component({
       try {
         const pages = getCurrentPages()
         const page = pages && pages[pages.length - 1]
-        if (page && typeof page.setData === 'function') page.setData({ speakIndex: i })
+        if (page && page.data && page.data.speakIndex !== i && typeof page.setData === 'function') {
+          page.setData({ speakIndex: i })
+        }
       } catch (e) {
         // 拿不到宿主页面就只靠 triggerEvent
       }

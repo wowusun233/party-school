@@ -6,11 +6,15 @@ from typing import Any, Optional
 from sqlalchemy import String, case, cast, func, literal, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.participation import learners as eligible_member, exam_summary
 from app.core.sql_compat import sql_if
 from app.models.learning_content import LearningContent
 from app.models.learning_record import LearningRecord, RecordStatusEnum
 from app.models.organization import Organization
 from app.models.test_result import TestResult
+from app.services.learning_metrics import scored_result
+from app.models.test import Test
+from app.services.participation import formal_best
 from app.models.user import User, UserRoleEnum, UserStatusEnum
 
 
@@ -24,17 +28,20 @@ async def get_overview(
     """Return high-level overview statistics, optionally scoped to an org."""
     # Total members
     member_query = select(func.count(User.id)).where(
-        User.status == UserStatusEnum.active
+        eligible_member()
     )
     if org_id is not None:
         member_query = member_query.where(User.org_id == org_id)
     total_members = (await db.execute(member_query)).scalar() or 0
 
+    members = select(User.id).where(eligible_member())
+    if org_id is not None:
+        members = members.where(User.org_id == org_id)
     # Active learners (with records in last 30 days)
     thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
     active_query = (
         select(func.count(func.distinct(LearningRecord.user_id)))
-        .where(LearningRecord.updated_at >= thirty_days_ago)
+        .where(LearningRecord.updated_at >= thirty_days_ago, LearningRecord.user_id.in_(members), LearningRecord.duration_seconds > 0)
     )
     if org_id is not None:
         active_query = active_query.where(
@@ -53,6 +60,7 @@ async def get_overview(
             )
         ).label("completed"),
     )
+    comp_query = comp_query.where(LearningRecord.user_id.in_(members))
     if org_id is not None:
         comp_query = comp_query.where(
             LearningRecord.user_id.in_(
@@ -69,9 +77,8 @@ async def get_overview(
     total_contents = (await db.execute(content_query)).scalar() or 0
 
     # Average study hours per user
-    avg_study_query = select(
-        func.coalesce(func.sum(LearningRecord.duration_seconds), 0) / 3600.0
-    )
+    avg_study_query = select(func.coalesce(func.sum(LearningRecord.duration_seconds), 0))
+    avg_study_query = avg_study_query.where(LearningRecord.user_id.in_(members))
     if org_id is not None:
         avg_study_query = avg_study_query.where(
             LearningRecord.user_id.in_(
@@ -79,73 +86,20 @@ async def get_overview(
             )
         )
     total_study_seconds = (await db.execute(avg_study_query)).scalar() or 0
-    total_study_hours = round(float(total_study_seconds), 1)
-    avg_study_hours = round(total_study_hours / total_members, 1) if total_members > 0 else 0.0
+    avg_study_seconds = round(float(total_study_seconds) / total_members) if total_members else 0
+    avg_study_hours = round(float(total_study_seconds) / total_members / 3600, 1) if total_members else 0.0
 
-    # Total exams (test attempts)
-    exam_query = select(func.count(TestResult.id))
-    if org_id is not None:
-        exam_query = exam_query.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    total_exams = (await db.execute(exam_query)).scalar() or 0
-
-    # Average test score — best per user per test
-    best_score_sub = (
-        select(
-            TestResult.user_id,
-            TestResult.test_id,
-            func.max(TestResult.total_score).label("best_score"),
-        )
-        .where(TestResult.total_score.isnot(None))
-        .group_by(TestResult.user_id, TestResult.test_id)
-    )
-    if org_id is not None:
-        best_score_sub = best_score_sub.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    best_sub = best_score_sub.subquery()
-    avg_test_score = round(float(
-        (await db.execute(select(func.avg(best_sub.c.best_score)))).scalar() or 0
-    ), 2)
-
-    # Pass rate — best per user per test (passed if any attempt passed)
-    best_pass_sub = (
-        select(
-            TestResult.user_id,
-            TestResult.test_id,
-            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
-        )
-        .where(TestResult.is_passed.isnot(None))
-        .group_by(TestResult.user_id, TestResult.test_id)
-    )
-    if org_id is not None:
-        best_pass_sub = best_pass_sub.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    pass_sub = best_pass_sub.subquery()
-    pass_row = (await db.execute(
-        select(
-            func.count().label("total"),
-            func.sum(pass_sub.c.passed_flag).label("passed"),
-        )
-    )).one_or_none()
-    total_tests = int(pass_row.total) if pass_row and pass_row.total else 0
-    passed = int(pass_row.passed or 0) if pass_row and pass_row.passed else 0
-    pass_rate = round((passed / total_tests * 100), 2) if total_tests > 0 else 0.0
+    scores = await exam_summary(db, TestResult.user_id.in_(members))
+    total_exams, avg_test_score, pass_rate = scores["completed_tests"], scores["avg_score"], scores["pass_rate"]
 
     return {
         "total_users": total_members,
         "active_users": active_learners,
         "total_contents": total_contents,
         "completion_rate": completion_rate,
+        "learning_record_count": total_rec,
         "avg_study_hours": avg_study_hours,
+        "avg_study_seconds": avg_study_seconds,
         "total_exams": total_exams,
         "avg_score": avg_test_score,
         "pass_rate": pass_rate,
@@ -184,21 +138,19 @@ async def get_learning_stats(
 async def _get_daily_active(db: AsyncSession, org_id: Optional[int]) -> list[dict]:
     """Return daily active learner counts for the last 30 days."""
     thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
-
+    members = select(User.id).where(eligible_member())
+    if org_id is not None:
+        members = members.where(User.org_id == org_id)
     query = (
         select(
             func.date(LearningRecord.updated_at).label("day"),
             func.count(func.distinct(LearningRecord.user_id)).label("count"),
         )
-        .where(LearningRecord.updated_at >= thirty_days_ago)
+        .where(LearningRecord.updated_at >= thirty_days_ago,
+               LearningRecord.user_id.in_(members), LearningRecord.duration_seconds > 0)
+        .group_by(text("day"))
+        .order_by(text("day"))
     )
-    if org_id is not None:
-        query = query.where(
-            LearningRecord.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    query = query.group_by(text("day")).order_by(text("day"))
 
     result = await db.execute(query)
     return [{"date": str(row.day), "count": row.count} for row in result]
@@ -227,6 +179,7 @@ async def _get_completion_by_org(
         )
         .join(User, User.id == LearningRecord.user_id)
         .join(Organization, Organization.id == User.org_id)
+        .where(eligible_member())
     )
     if org_id is not None:
         query = query.where(User.org_id == org_id)
@@ -266,6 +219,7 @@ async def _get_duration_by_org(
         )
         .join(User, User.id == LearningRecord.user_id)
         .join(Organization, Organization.id == User.org_id)
+        .where(eligible_member())
     )
     if org_id is not None:
         query = query.where(User.org_id == org_id)
@@ -279,6 +233,7 @@ async def _get_duration_by_org(
             "org_id": row.org_id,
             "org_name": row.org_name,
             "hours": round(float(row.total_duration or 0) / 3600, 1),
+            "seconds": int(row.total_duration or 0),
         }
         for row in result
     ]
@@ -287,7 +242,19 @@ async def _get_duration_by_org(
 async def _get_content_ranking(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
-    """Return content ranked by view count (same as content management table)."""
+    """Use global views only at global scope; member counts are available by org."""
+    if org_id is not None:
+        learners = func.count(func.distinct(LearningRecord.user_id)).label("learner_count")
+        scoped = (
+            select(LearningContent.id.label("content_id"), LearningContent.title, learners)
+            .join(LearningRecord, LearningRecord.content_id == LearningContent.id)
+            .join(User, User.id == LearningRecord.user_id)
+            .where(eligible_member(), User.org_id == org_id, LearningRecord.duration_seconds > 0)
+            .group_by(LearningContent.id, LearningContent.title)
+            .order_by(learners.desc(), LearningContent.id)
+            .limit(10)
+        )
+        return [dict(row._mapping) for row in await db.execute(scoped)]
     query = (
         select(
             LearningContent.id.label("content_id"),
@@ -345,7 +312,7 @@ async def _get_test_stats(
         select(
             TestAssignment.test_id.label("tid"),
             TestAssignment.assignee_id.label("uid"),
-        ).where(TestAssignment.assignee_type == AssigneeTypeEnum.user)
+        ).where(TestAssignment.assignee_type == AssigneeTypeEnum.user, TestAssignment.assignee_id.in_(select(User.id).where(eligible_member())))
     )
     exp_org_rows = (
         select(
@@ -355,7 +322,7 @@ async def _get_test_stats(
         .join(User, User.org_id == TestAssignment.assignee_id)
         .where(
             TestAssignment.assignee_type == AssigneeTypeEnum.org,
-            User.status == UserStatusEnum.active,
+            eligible_member(),
         )
     )
     if org_id is not None:
@@ -379,10 +346,10 @@ async def _get_test_stats(
         select(
             TestResult.test_id,
             TestResult.user_id,
-            func.max(TestResult.total_score).label("best_score"),
+            func.max(100.0 * TestResult.total_score / TestResult.max_score).label("best_score"),
             func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
-        .where(TestResult.total_score.isnot(None))
+        .where(*scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())))
         .group_by(TestResult.test_id, TestResult.user_id)
     )
     if org_id is not None:
@@ -473,21 +440,11 @@ async def _get_score_distribution(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
     """Return score distribution — one count per user (average of their test scores)."""
-    # Subquery: one row per user with their average score across all test results
-    avg_per_user = (
-        select(
-            TestResult.user_id,
-            func.avg(TestResult.total_score).label("avg_score"),
-        )
-        .where(TestResult.total_score.isnot(None))
-        .group_by(TestResult.user_id)
-    )
+    members = select(User.id).where(eligible_member())
     if org_id is not None:
-        avg_per_user = avg_per_user.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
+        members = members.where(User.org_id == org_id)
+    best = formal_best(TestResult.user_id.in_(members))
+    avg_per_user = select(best.c.user_id, func.avg(best.c.score).label("avg_score")).group_by(best.c.user_id)
     user_sub = avg_per_user.subquery()
 
     query = (
@@ -526,7 +483,8 @@ async def _get_pass_rate_by_org(
             TestResult.test_id,
             func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
-        .where(TestResult.is_passed.isnot(None))
+        .join(Test, Test.id == TestResult.test_id)
+        .where(Test.test_type == "formal_exam", *scored_result(), TestResult.is_passed.isnot(None), TestResult.user_id.in_(select(User.id).where(eligible_member())))
         .group_by(TestResult.user_id, TestResult.test_id)
     ).subquery()
 
@@ -570,10 +528,11 @@ async def _get_score_trend(
     query = (
         select(
             func.date(TestResult.submit_time).label("day"),
-            func.avg(TestResult.total_score).label("avg_score"),
+            func.avg(100.0 * TestResult.total_score / TestResult.max_score).label("avg_score"),
         )
+        .join(Test, Test.id == TestResult.test_id)
         .where(
-            TestResult.total_score.isnot(None),
+            Test.test_type == "formal_exam", *scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())),
             TestResult.submit_time.isnot(None),
         )
     )
@@ -612,11 +571,11 @@ async def _get_paper_stats(
         select(
             Test.paper_id,
             TestResult.user_id,
-            func.max(TestResult.total_score).label("best_score"),
+            func.max(100.0 * TestResult.total_score / TestResult.max_score).label("best_score"),
             func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
         )
         .join(Test, Test.id == TestResult.test_id)
-        .where(TestResult.total_score.isnot(None))
+        .where(Test.test_type == "formal_exam", *scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())))
         .group_by(Test.paper_id, TestResult.user_id)
     )
     if org_id is not None:
@@ -710,11 +669,11 @@ async def export_report(
         ("学员总数", overview.get("total_users", 0)),
         ("活跃用户", overview.get("active_users", 0)),
         ("学习内容数", overview.get("total_contents", 0)),
-        ("完成率", f'{overview.get("completion_rate", 0)}%'),
-        ("平均学习时长", f'{overview.get("avg_study_hours", 0)}小时'),
+        ("完成率", f'{overview["completion_rate"]}%' if overview["learning_record_count"] else "暂无学习记录"),
+        ("平均学习时长", f'{overview["avg_study_seconds"]} 秒' if overview["learning_record_count"] else "暂无学习记录"),
         ("考试总次数", overview.get("total_exams", 0)),
-        ("平均成绩", f'{overview.get("avg_score", 0)}分'),
-        ("通过率", f'{overview.get("pass_rate", 0)}%'),
+        ("平均成绩", f'{overview["avg_score"]}分' if overview.get("avg_score") is not None else "暂无考试数据"),
+        ("通过率", f'{overview["pass_rate"]}%' if overview.get("pass_rate") is not None else "暂无数据"),
     ]
     for i, (label, val) in enumerate(overview_rows, start=3):
         ws1.cell(row=i, column=1, value=label)
@@ -741,7 +700,7 @@ async def export_report(
     # Content ranking
     start = 3 + len(learning.get("completion_by_org", [])) + 2
     ws2.cell(row=start, column=1, value="内容热度排名").font = header_font
-    ch = ["排名", "内容标题", "学习次数"]
+    ch = ["排名", "内容标题", "学习人数" if org_id is not None else "浏览量"]
     start += 1
     for c, h in enumerate(ch, 1):
         ws2.cell(row=start, column=c, value=h)
@@ -749,7 +708,7 @@ async def export_report(
     for i, item in enumerate(learning.get("top_contents", []), start=start + 1):
         ws2.cell(row=i, column=1, value=i - start)
         ws2.cell(row=i, column=2, value=item.get("title", ""))
-        ws2.cell(row=i, column=3, value=item.get("view_count", 0))
+        ws2.cell(row=i, column=3, value=item.get("learner_count", 0) if org_id is not None else item.get("view_count", 0))
         style_body(ws2, i, len(ch))
     ws2.column_dimensions["A"].width = 18
     ws2.column_dimensions["B"].width = 50
@@ -876,7 +835,7 @@ async def get_resource_overview(
         org_q = org_q.where(Organization.id == org_id)
     org_total = (await db.execute(org_q)).scalar() or 0
 
-    member_q = select(func.count(User.id)).where(User.status == UserStatusEnum.active)
+    member_q = select(func.count(User.id)).where(eligible_member())
     if org_id is not None:
         member_q = member_q.where(User.org_id == org_id)
     member_total = (await db.execute(member_q)).scalar() or 0
@@ -975,7 +934,7 @@ async def get_student_learning(
         .select_from(User)
         .outerjoin(Organization, Organization.id == User.org_id)
         .outerjoin(LearningRecord, LearningRecord.user_id == User.id)
-        .where(User.status == UserStatusEnum.active)
+        .where(eligible_member())
         .group_by(User.id, User.real_name, Organization.name, User.org_id)
     )
     if org_id is not None:
@@ -992,7 +951,7 @@ async def get_student_learning(
         )
     ).all()
 
-    total_q = select(func.count(User.id)).where(User.status == UserStatusEnum.active)
+    total_q = select(func.count(User.id)).where(eligible_member())
     if org_id is not None:
         total_q = total_q.where(User.org_id == org_id)
     total = (await db.execute(total_q)).scalar() or 0
@@ -1383,6 +1342,7 @@ async def get_evaluation_ranking(
     db: AsyncSession,
     org_id: Optional[int] = None,
     period_start: Optional[str] = None,
+    latest: bool = False,
     page: int = 1,
     size: int = 20,
 ) -> dict[str, Any]:
@@ -1424,7 +1384,7 @@ async def get_evaluation_ranking(
         .outerjoin(Organization, Organization.id == User.org_id)
         .where(
             AiEvaluationLog.composite_score.isnot(None),
-            User.role.in_(learner_roles),
+            User.role.in_(learner_roles), User.status == "active",
         )
         .group_by(AiEvaluationLog.user_id, User.real_name, Organization.name)
         .order_by(func.avg(AiEvaluationLog.composite_score).desc())
@@ -1434,6 +1394,41 @@ async def get_evaluation_ranking(
     if org_id is not None:
         agg = agg.where(User.org_id == org_id)
 
+    if latest:
+        ranked = select(AiEvaluationLog.id.label("id"), func.row_number().over(
+            partition_by=AiEvaluationLog.user_id,
+            order_by=(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())).label("rn")
+        ).where(AiEvaluationLog.composite_score.isnot(None))
+        if period_start:
+            ranked = ranked.where(AiEvaluationLog.evaluation_period_start == period_start)
+        ranked = ranked.subquery()
+        agg = agg.where(AiEvaluationLog.id.in_(select(ranked.c.id).where(ranked.c.rn == 1)))
+    # 仅同起止日期、同权重及同有效维度的样本可互相排名。历史均值仍供查阅。
+    from app.services.participation import scoring_basis
+    candidates = select(AiEvaluationLog.user_id, AiEvaluationLog.evaluation_period_start,
+                        AiEvaluationLog.evaluation_period_end, AiEvaluationLog.evidence,
+                        AiEvaluationLog.composite_score).join(User, User.id == AiEvaluationLog.user_id).where(
+                            eligible_member(), AiEvaluationLog.composite_score.isnot(None))
+    if org_id is not None:
+        candidates = candidates.where(User.org_id == org_id)
+    if period_start:
+        candidates = candidates.where(AiEvaluationLog.evaluation_period_start == period_start)
+    groups, keys = {}, {}
+    for uid, start, end, evidence, value in await db.execute(candidates.order_by(
+            AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())):
+        if latest and uid in keys:
+            continue
+        basis = scoring_basis(evidence or {})
+        key = (start, end, basis)
+        keys.setdefault(uid, set()).add(key)
+        if start and end and basis[0] and basis[2]:
+            groups.setdefault(key, {}).setdefault(uid, []).append(float(value))
+    ranks = {}
+    for group in groups.values():
+        scores = {u: sum(v)/len(v) for u, v in group.items() if len(keys[u]) == 1}
+        if len(scores) >= 2:
+            for uid, value in scores.items():
+                ranks[uid] = 1 + sum(v > value for v in scores.values())
     rows = (await db.execute(agg.offset(max(0, (page - 1) * size)).limit(size))).all()
 
     # 报告 id 列表单独查一次（SQL 里聚合 id 是方言相关的，不折腾）
@@ -1446,7 +1441,7 @@ async def get_evaluation_ranking(
                 AiEvaluationLog.user_id.in_(user_ids),
                 AiEvaluationLog.composite_score.isnot(None),
             )
-            .order_by(AiEvaluationLog.created_at.desc())
+            .order_by(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())
         )
         if period_start:
             id_q = id_q.where(AiEvaluationLog.evaluation_period_start == period_start)
@@ -1457,17 +1452,17 @@ async def get_evaluation_ranking(
     for i, r in enumerate(rows, start=(page - 1) * size + 1):
         items.append(
             {
-                "rank": i,
+                "rank": ranks.get(r.user_id),
                 "user_id": r.user_id,
                 "real_name": r.real_name or "",
                 "org_name": r.org_name or "",
                 # 综合得分 = 该党员所有报告综合分的平均（与报告页同一份数据）
-                "composite_score": round(float(r.avg_score or 0), 1),
+                "composite_score": round(float(r.avg_score), 1),
                 "report_count": int(r.report_count or 0),
                 # 前端据此渲染「看报告 →」：1 份直接打开，多份先列出来
-                "report_ids": ids_by_user.get(r.user_id, []),
+                "report_ids": ids_by_user.get(r.user_id, [])[:1 if latest else None],
                 "last_evaluated_at": r.last_at.isoformat() if r.last_at else None,
-                "comment": (r.latest_comment or "")[:60],
+                "comment": "查看报告了解评分依据",
             }
         )
 
@@ -1532,7 +1527,7 @@ async def get_evaluation_report(
             AiEvaluationLog.weak_areas,
             #  查这一列，但**不直接用** —— 交给 resolve_dimensions 统一处理
             #    （新记录用存的值，老记录退回推导，与小程序同源）。
-            AiEvaluationLog.dimensions,
+            AiEvaluationLog.evidence, AiEvaluationLog.dimensions,
             AiEvaluationLog.created_at,
             User.real_name.label("real_name"),
             Organization.name.label("org_name"),
@@ -1550,6 +1545,9 @@ async def get_evaluation_report(
     if org_id is not None and row.user_org_id != org_id:
         raise NotFoundException("这份评价报告不存在或已被删除")
 
+    from app.services.learning_metrics import report_dimensions, report_narrative
+    checked, counts = await report_dimensions(db, [row], lambda row: resolve_dimensions(row))
+
     def _d(v):
         if v is None:
             return None
@@ -1562,17 +1560,14 @@ async def get_evaluation_report(
         "org_name": row.org_name or "",
         "period_start": _d(row.evaluation_period_start),
         "period_end": _d(row.evaluation_period_end),
-        "composite_score": float(row.composite_score) if row.composite_score is not None else 0.0,
+        "composite_score": float(row.composite_score) if row.composite_score is not None else None,
         # AI 写的三个维度分（注意：这是 AI 的主观分，不是客观完成率/平均分；
         # 报告页的雷达图用它们，排名页不用）
         "learning_score": float(row.learning_score) if row.learning_score is not None else None,
-        "test_score": float(row.test_score) if row.test_score is not None else None,
-        "exam_score": float(row.exam_score) if row.exam_score is not None else None,
-        "comments": row.comments or "",
-        "suggestions": row.suggestions or [],
-        "weak_areas": row.weak_areas or [],
-        #  走**两端唯一的入口** resolve_dimensions —— 与小程序报告页同源。
-        #    新记录读 AI 的原始打分；老记录（列是 NULL）退回推导。
-        "dimensions": resolve_dimensions(row),
+        "test_score": checked[row.id].get("知识掌握度"),
+        "exam_score": float(row.exam_score) if counts.get(row.id) and row.exam_score is not None else None,
+        **report_narrative(row),
+        "evidence": row.evidence,
+        "dimensions": checked[row.id],
         "created_at": _d(row.created_at),
     }

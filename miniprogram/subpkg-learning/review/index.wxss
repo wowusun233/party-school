@@ -1,55 +1,23 @@
 /* 我的复习 —— 沿用全站视觉：纸底 / 白卡 / 朱红点缀 / 印章标签 */
 
-.summary-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: #FFFFFF;
-  border: 1rpx solid #E3DAC0;
-  border-radius: 8rpx;
-  padding: 28rpx 30rpx;
+.summary-card, .review-summary, .future-panel {
+  padding: 28rpx; background: #fff; border: 1rpx solid #E9DFCC; border-radius: 22rpx; margin-bottom: 22rpx;
 }
-
-.summary-left {
-  display: flex;
-  flex-direction: column;
-}
-
-.summary-num {
-  font-size: 60rpx;
-  color: #D94234;
-  line-height: 1;
-  font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif;
-}
-
-.summary-label {
-  font-size: 24rpx;
-  color: #6B665C;
-  margin-top: 10rpx;
-}
-
-.summary-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-.summary-line {
-  font-size: 24rpx;
-  color: #6B665C;
-  line-height: 1.7;
-}
-
-.summary-line.dim {
-  color: #9A948A;
-}
-
-.tip {
-  font-size: 22rpx;
-  color: #9A948A;
-  line-height: 1.6;
-  margin: 18rpx 4rpx 8rpx;
-}
+.progress-head, .review-stats, .review-tabs { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.progress-head { color: #3C3127; font-weight: 600; font-size: 30rpx; }
+.progress-count { font-size: 36rpx; color: #A32A29; }
+.progress-line { height: 14rpx; border-radius: 12rpx; background: #EFE7D9; margin: 22rpx 0; overflow: hidden; }
+.progress-fill { height: 100%; background: #BD3934; border-radius: 12rpx; }
+.review-stats, .tip { font-size: 25rpx; color: #6C6051; line-height: 1.75; }
+.review-stats text { font-weight: bold; color: #392B1E; }
+.review-summary { background: #FFF7E4; font-size: 28rpx; color: #684A27; line-height: 1.8; }
+.review-tab { font-size: 28rpx; color: #665844; padding: 14rpx 4rpx; border-bottom: 4rpx solid transparent; }
+.review-tab.active { border-color: #A32A29; color: #A32A29; font-weight: bold; }
+.tip { margin: 18rpx 0; }
+.start-review { color: white; background: #AE332F; border-radius: 44rpx; text-align: center; font-size: 31rpx; font-weight: 600; padding: 22rpx; margin-bottom: 18rpx; }
+.review-filter { padding: 18rpx 0; color: #A32A29; font-size: 28rpx; }
+.future-panel { margin-top: 24rpx; }
+.future-item { margin-top: 16rpx; border-top: 1rpx solid #EEE4D4; font-size: 28rpx; line-height: 1.65; }
 
 /* ── 状态 ─────────────────────────────── */
 .state {
@@ -228,7 +196,7 @@
   width: 100%;
   max-height: 82vh;
   overflow-y: auto;
-  background: #F4F9FE;
+  background: #FCF8EF;
   border-radius: 16rpx 16rpx 0 0;
   padding: 30rpx 30rpx 40rpx;
   padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
@@ -403,3 +371,10 @@
   margin-right: 0;
 }
 
+
+.item-foot { flex-wrap: wrap; gap: 12rpx; }
+.item-foot .btn { margin-left: 0; border-radius: 32rpx; }
+.care .review-tab, .care .tip, .care .review-stats, .care .progress-head,
+.care .review-summary, .care .start-review, .care .item-meta, .care .review-filter,
+.care .future-item, .care .item-foot .btn { font-size: calc(30rpx * var(--care-scale, 1)); line-height: 1.65; }
+.care .review-tab { width: 46%; text-align: center; }

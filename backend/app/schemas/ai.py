@@ -1,14 +1,25 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class NLQueryRequest(BaseModel):
-    query_text: str
+    query_text: str = Field(min_length=1, max_length=500)
+    parent_id: int | None = None
+    replay_id: int | None = None
+    user_id: int | None = None
+    org_id: int | None = None
 
 
 class NLQueryResponse(BaseModel):
     model_config = {"from_attributes": True}
+    id: int | None = None
+    choices: list[dict] = []
+    filters: list[str] = []
+    analysis: str = ""
+    advice: str = ""
+    stats: dict = {}
+    source: str = ""
     answer_text: str
     data: list[dict] = []
     chart_config: dict | None = None
@@ -23,25 +34,43 @@ class RecommendationResponse(BaseModel):
     content_type: str
     category_name: str | None = None
     reason: str
+    kind: str = "all"
+    duration_seconds: int = 0
+    reading_minutes: int = 0
+    progress_percent: float | None = None
+    target_seconds: int | None = None
+    studied_seconds: int | None = None
+    required_seconds: int | None = None
+    remaining_seconds: int | None = None
+    read_ratio: float | None = None
+    is_completed: bool = False
+    task_state: dict | None = None
+    remaining_minutes: int = 0
+    evidence: list[str] = Field(default_factory=list)
+    task_id: int | None = None
     cover_image_url: str | None = None
 
 
 class EvaluationRequest(BaseModel):
-    user_id: int
+    user_id: int | None = None
     start_date: date | None = None
     end_date: date | None = None
 
 
 class EvaluationResponse(BaseModel):
     model_config = {"from_attributes": True}
-    composite_score: float
+    id: int | None = None
+    evidence: dict | None = None
+    mode: str = "local"
+    composite_score: float | None
     dimensions: dict
     comments: str
     suggestions: list[str]
     weak_areas: list[str]
     evaluation_date: datetime
-    period_start: date
-    period_end: date
+    exam_count: int | None = None
+    period_start: date | None = None
+    period_end: date | None = None
 
 
 class EvaluationHistoryResponse(BaseModel):
@@ -68,6 +97,9 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    report_id: int | None = Field(default=None, gt=0)
+    recommendation_ids: list[int] = Field(default_factory=list, max_length=3)
+    hidden_recommendations: list[int] = Field(default_factory=list, max_length=120)
     content_id: int | None = None
     messages: list[ChatMessage] = []
 
@@ -82,6 +114,8 @@ class ChatResponse(BaseModel):
     reply: str
     tokens: int = 0
     scope: str = ""
+    actions: list[dict] = []
+    sources: list[dict] = []
 
 
 class FollowupRequest(BaseModel):

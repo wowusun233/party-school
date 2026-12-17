@@ -509,7 +509,9 @@ async def get_attempt_result(
         "attempt_number": test_result.attempt_number,
         "start_time": test_result.start_time,
         "submit_time": test_result.submit_time,
-        "total_score": float(test_result.total_score) if test_result.total_score else 0.0,
+        "total_score": float(test_result.total_score) if test_result.total_score is not None else None,
+        "score": test_result.total_score,
+        "test_type": test_result.test_type,
         "max_score": float(test_result.max_score) if test_result.max_score else 0.0,
         "is_passed": test_result.is_passed,
         "status": test_result.status.value

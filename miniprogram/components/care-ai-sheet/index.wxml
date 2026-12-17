@@ -4,16 +4,12 @@
   <!-- ⚠️ 悬浮球:AI 带你跳页之后,靠它回到对话(用户要求,对齐移动那个"跟过去的小窗")。
        ⚠️ movable-area 必须显式写宽高 —— 不设时默认只有 10px × 10px,
           球的坐标在几百 px 之外,会被整个裁掉、看不见(标准版踩过)。 -->
-  <movable-area class="cs-area" wx:if="{{!open && !dismissed}}">
+  <movable-area class="cs-area" wx:if="{{!open && !dismissed && !inlineEntry}}">
     <movable-view class="cs-ball" direction="all" damping="30"
                   x="{{ballX}}" y="{{ballY}}"
                   bindchange="onBallMove" bindtouchend="onBallEnd">
       <view class="cs-ball-face" bindtap="open">
-        <view class="cs-ball-an"></view>
-        <view class="cs-ball-fa">
-          <view class="cs-ball-ey"><view class="cs-ball-e"></view><view class="cs-ball-e"></view></view>
-          <view class="cs-ball-mo"></view>
-        </view>
+        <image class="cs-ball-icon" src="/images/icons/ai-care.png" mode="aspectFit" aria-label="关怀版 AI 助手" />
       </view>
       <!-- 小 ✕:与标准版一致(它也有)。⚠️ 用 catchtap,否则会同时触发球的 open -->
       <view class="cs-ball-x" catchtap="onDismissBall">✕</view>
@@ -25,11 +21,7 @@
     <view class="cs-sheet">
       <view class="cs-head">
         <view class="cs-robot">
-          <view class="cs-an"></view>
-          <view class="cs-fa">
-            <view class="cs-ey"><view class="cs-e"></view><view class="cs-e"></view></view>
-            <view class="cs-mo"></view>
-          </view>
+          <image src="/images/icons/ai-care.png" mode="aspectFit" style="width:100%;height:100%;display:block" aria-label="关怀版 AI 助手" />
         </view>
         <view class="cs-who">
           <view class="cs-name">AI助手</view>
@@ -38,7 +30,7 @@
         <view class="cs-x" bindtap="onClose">✕</view>
       </view>
 
-      <scroll-view class="cs-body" scroll-y scroll-into-view="{{scrollTarget}}" scroll-with-animation>
+      <scroll-view class="cs-body" scroll-y bindtouchmove="onReadHistory" bindscrolltolower="onFollowLatest" scroll-into-view="{{scrollTarget}}" scroll-with-animation>
         <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="cs-msg-{{idx}}">
           <view class="cs-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
           <!-- 依据：RAG 检索到的出处。关怀模式**不做折叠**（老人不会去点开），
@@ -47,13 +39,18 @@
           <view class="care-basis-line"
                 wx:if="{{basisLine && item.role === 'assistant' && idx === messages.length - 1}}">{{basisLine}}</view>
           <!-- 跳转按钮:后端已 sanitize(最多 2 个、文字最多 8 字),前端仍会再校验路径 -->
+          <view class="answer-tools" wx:if="{{item.role === 'assistant' && !item.error}}">
+            <text wx:if="{{item.content}}" data-index="{{idx}}" bindtap="onCopyAnswer">复制</text>
+            <text wx:if="{{!sending}}" data-index="{{idx}}" bindtap="onRetry">重新回答</text>
+          </view>
           <view class="cs-acts" wx:if="{{item.actions.length > 0}}">
-            <view class="cs-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="path"
+            <view class="cs-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="label"
                   data-path="{{act.path}}" data-params="{{act.params}}"
                   bindtap="onActionTap">{{act.label}} →</view>
           </view>
         </view>
       </scroll-view>
+      <view class="answer-stop" wx:if="{{sending}}" bindtap="onStopAnswer">停止生成</view>
 
       <view class="cs-foot">
         <!-- 常用问句:点一下就发,一个字不用打。
@@ -67,10 +64,15 @@
                 根因是把"打字机里有字"和"语音识别出的待确认文本"当成了同一件事。
              4 个 58px 大按钮 + 语音条会吃掉 420px,把 82% 高的面板里的回答挤到只剩两行(真机实测)。 -->
         <view class="cs-quick" wx:if="{{quickOpen || messages.length === 0}}">
-          <view class="cs-q wide" data-q="今天该干什么" bindtap="onQuick">今天该干什么</view>
-          <view class="cs-q" data-q="我的成绩" bindtap="onQuick">我的成绩</view>
-          <view class="cs-q" data-q="我的评估" bindtap="onQuick">我的评估</view>
-          <view class="cs-q" data-q="我的记录" bindtap="onQuick">我的记录</view>
+          <block wx:if="{{taskContext}}">
+            <view class="cs-q wide" wx:for="{{taskFollowups}}" wx:key="*this" data-q="{{item}}" bindtap="onQuick">{{item}}</view>
+          </block>
+          <block wx:else>
+            <view class="cs-q wide" data-q="今天该干什么" bindtap="onQuick">今天该干什么</view>
+            <view class="cs-q" data-q="我的成绩" bindtap="onQuick">我的成绩</view>
+            <view class="cs-q" data-q="我的评估" bindtap="onQuick">我的评估</view>
+            <view class="cs-q" data-q="我的记录" bindtap="onQuick">我的记录</view>
+          </block>
         </view>
         <!-- 输入区:语音优先(设计文档 §3 —— 老人打字慢,"按住说话"才是主路径),
              右上角一个切换:被拒授权、或不想说话时能切回打字,不让任何一个用户彻底没法用。

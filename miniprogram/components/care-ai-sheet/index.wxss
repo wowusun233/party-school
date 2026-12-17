@@ -1,35 +1,27 @@
-/* 关怀版 AI 助手面板。字号整体放大 —— 关怀版用户视力退化是前提。
-   机器人脸与 ai-float / content-detail 同一份纯 CSS 画法（组件样式隔离，只能各画一份）。 */
-.cs-robot { position: relative; width: 80px; height: 80px; border-radius: 50%; background: #D94234; flex: 0 0 auto; }
-.cs-an { position: absolute; left: 34px; top: 8px; width: 12px; height: 12px; border-radius: 50%; background: #FFFFFF; }
-.cs-fa { position: absolute; left: 15px; top: 19px; width: 50px; height: 38px; border-radius: 12px;
-         background: #FFFFFF; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.cs-ey { display: flex; gap: 7px; margin-bottom: 4px; }
-.cs-e { width: 9px; height: 15px; border-radius: 50%/40%; background: #A82A20; }
-.cs-mo { width: 14px; height: 4px; border-radius: 40%; background: #A82A20; }
+.cs-robot { position: relative; width: 80px; height: 80px; border-radius: 50%; flex: 0 0 auto; }
 
 .cs-mask { position: fixed; left: 0; right: 0; top: 0; bottom: 0; background: rgba(36,33,28,.4); z-index: 42; }
 .cs-sheet {
   position: fixed; left: 0; right: 0; bottom: 0; height: 82%; z-index: 43;
-  background: #FFFDF5; border-radius: 26px 26px 0 0;
+  background: #FFFFFF; color: #19263A; border-radius: 26px 26px 0 0;
   display: flex; flex-direction: column; overflow: hidden;
   box-shadow: 0 -8px 30px rgba(60,50,30,.22);
   padding-bottom: env(safe-area-inset-bottom);
 }
 .cs-head { flex: 0 0 auto; padding: 18px 20px 14px; display: flex; align-items: center; gap: 14px;
-           border-bottom: 1px solid #EFE7D2; }
+           border-bottom: 1px solid #CCD6E3; }
 .cs-who { flex: 1; }
 .cs-name { font-size: 26px; }
-.cs-role { font-size: 15px; color: #9A948A; margin-top: 4px; }
-.cs-x { width: 38px; height: 38px; border-radius: 50%; background: #F1ECDD; color: #6B665C;
+.cs-role { font-size: 15px; color: #506077; margin-top: 4px; }
+.cs-x { width: 38px; height: 38px; border-radius: 50%; background: #F1ECDD; color: #46556B;
         display: flex; align-items: center; justify-content: center; font-size: 19px; }
 
 /* ⚠️ min-height:0 必须写 —— flex 子项默认 min-height:auto,对话一长会把底部输入框顶出可视区,
    被 .cs-sheet 的 overflow:hidden 裁掉,表现就是"输入框不见了"(标准版踩过两次)。 */
-.cs-body { flex: 1; min-height: 0; padding: 18px 20px; box-sizing: border-box; }
-.cs-msg { background: #F4EFE0; border-radius: 14px; padding: 16px 18px; font-size: 20px;
+.cs-body { flex: 1; min-height: 0; background: #EBF0F7; padding: 18px 20px; box-sizing: border-box; }
+.cs-msg { box-sizing: border-box; background: #FFF0D6; color: #182539; border: 1px solid #E8C58A; box-shadow: 0 2px 5px rgba(25,45,72,.06); border-radius: 14px; padding: 16px 18px; font-size: 20px;
           line-height: 1.8; margin-bottom: 14px; max-width: 92%; word-break: break-all; }
-.cs-msg.me { background: #D94234; color: #FFFDF5; margin-left: auto; }
+.cs-msg.me { background: #B52D26; color: #FFF; border-color: #B52D26; margin-left: auto; }
 .cs-acts { display: flex; gap: 10px; flex-wrap: wrap; margin: -4px 0 14px; }
 .cs-act { background: #FFFDF5; border: 2px solid #A32A29; color: #A32A29; border-radius: 999px;
           padding: 11px 20px; font-size: 19px; white-space: nowrap; }
@@ -45,7 +37,7 @@
   color: #A32A29;
 }
 
-.cs-foot { flex: 0 0 auto; border-top: 1px solid #EFE7D2; padding: 14px 20px 10px; }
+.cs-foot { flex: 0 0 auto; border-top: 1px solid #CCD6E3; padding: 14px 20px 10px; }
 .cs-quick { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
 .cs-q { flex: 1 1 calc(50% - 5px); min-width: 0; height: 58px; border-radius: 12px;
         background: #F6E8C9; color: #8A5410; font-size: 21px; white-space: nowrap;
@@ -59,7 +51,7 @@
 .cs-switchrow { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
 .cs-modeswitch {
   padding: 6px 14px; border-radius: 15px;
-  background: #F1ECDD; color: #6B665C; font-size: 15px;
+  background: #F1ECDD; color: #46556B; font-size: 15px;
 }
 /* 整宽「按住 说话」(设计文档 §3):80px 高 / 26px 字 —— 老人一眼看得懂、按得住。
    党建红渐变(与底部「AI助手」入口同色),录音中**反色**:米黄底 + 红字 + 2px 红描边。 */
@@ -131,7 +123,7 @@
 }
 
 .cs-inputrow { display: flex; gap: 10px; align-items: center; }
-.cs-input { flex: 1; height: 60px; border-radius: 12px; background: #F4EFE0; border: 1px solid #E0D6BC;
+.cs-input { flex: 1; height: 60px; border-radius: 12px; background: #FFF; border: 2px solid #718299; color: #182539;
             padding: 0 16px; font-size: 20px; }
 /* 发送键写「发送」不写箭头 —— 箭头对老人是符号,两个字才看得懂 */
 .cs-send { width: 112px; height: 60px; border-radius: 12px; flex: 0 0 auto;
@@ -150,17 +142,10 @@
   z-index: 41; pointer-events: none;
 }
 .cs-ball { width: 64px; height: 64px; pointer-events: auto; }
-.cs-ball-face { position: relative; width: 64px; height: 64px; border-radius: 50%;
-                background: #D94234; border: 3px solid #FFFDF5;
-                box-shadow: 0 6px 18px rgba(217,66,52,.42); }
-.cs-ball-an { position: absolute; left: 27px; top: 6px; width: 10px; height: 10px;
-              border-radius: 50%; background: #FFFFFF; }
-.cs-ball-fa { position: absolute; left: 11px; top: 15px; width: 42px; height: 31px; border-radius: 10px;
-              background: #FFFFFF; display: flex; flex-direction: column;
-              align-items: center; justify-content: center; }
-.cs-ball-ey { display: flex; gap: 5.5px; margin-bottom: 3px; }
-.cs-ball-e { width: 7px; height: 12px; border-radius: 50%/40%; background: #A82A20; }
-.cs-ball-mo { width: 12px; height: 3px; border-radius: 40%; background: #A82A20; }
+.cs-ball-face { width: 100%; height: 100%; box-sizing: border-box; border-radius: 50%;
+                background: #FFFDF5; padding: 3px;
+                box-shadow: 0 6px 18px rgba(20,38,64,.28); }
+.cs-ball-icon { display: block; width: 100%; height: 100%; }
 
 /* 球右上角的小 ✕ —— 与标准版一致。关怀版也做,不然两个模式的球行为不一样。
    比标准版大一点(24px),老人手指粗。 */
@@ -172,3 +157,10 @@
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 1px 4px rgba(60,50,30,.25);
 }
+
+.answer-tools, .answer-stop { display:flex; gap:30rpx; color:#155a9e; font-size:32rpx; }
+.answer-tools text { padding:14rpx 8rpx; }
+.answer-stop { justify-content:center; padding:16rpx; background:#f1f7ff; flex-shrink:0; }
+.cs-body { min-height:0; }
+.cs-acts { flex-wrap:wrap; padding-bottom:20rpx; }
+.cs-msg { white-space:pre-wrap; overflow-wrap:anywhere; }

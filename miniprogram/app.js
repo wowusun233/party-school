@@ -1,3 +1,4 @@
+const credentials = require('./services/session-credentials')
 const userStore = require('./stores/userStore')
 const config = require('./config/index')
 
@@ -11,41 +12,11 @@ const config = require('./config/index')
 App({
   onLaunch() {
     // Check login status
-    const token = wx.getStorageSync('accessToken')
+    const token = credentials.getAccess()
     if (token) {
       this.globalData.isLoggedIn = true
       userStore.data.isLoggedIn = true
-      this.checkSession()
-    }
-  },
-
-  checkSession() {
-    wx.checkSession({
-      fail: () => {
-        // Session expired, try refresh
-        this.refreshToken()
-      }
-    })
-  },
-
-  async refreshToken() {
-    const refreshToken = wx.getStorageSync('refreshToken')
-    if (!refreshToken) {
-      this.globalData.isLoggedIn = false
-      return
-    }
-    try {
-      const res = await wx.request({
-        url: `${this.globalData.apiBase}/auth/refresh`,
-        method: 'POST',
-        data: { refresh_token: refreshToken }
-      })
-      if (res.data.access_token) {
-        wx.setStorageSync('accessToken', res.data.access_token)
-        this.globalData.isLoggedIn = true
-      }
-    } catch (e) {
-      this.globalData.isLoggedIn = false
+      // 业务凭证在受保护请求收到 401 时由 services/session 统一续期。
     }
   },
 

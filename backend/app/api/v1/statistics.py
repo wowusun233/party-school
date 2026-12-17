@@ -7,13 +7,14 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_admin_or_scope_org, get_db
+from app.dependencies import get_panel_admin, get_current_admin, get_admin_or_scope_org, get_db
 from app.schemas.statistics import (
     ExamStats,
     LearningStats,
     OverviewStats,
 )
 from app.services import statistics_service
+from app.models.ai_eval_weight import DEFAULT_WEIGHTS
 
 router = APIRouter(prefix="/statistics", tags=["数据统计"])
 
@@ -154,6 +155,7 @@ async def get_ai_stats(
 @router.get("/ranking")
 async def get_evaluation_ranking(
     org_id: Optional[int] = Query(None, description="按组织筛选"),
+    latest: bool = False,
     period_start: Optional[str] = Query(None, description="评价周期，如 2026-01-01"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
@@ -167,7 +169,7 @@ async def get_evaluation_ranking(
     """
     effective_org = scope_org if scope_org is not None else org_id
     return await statistics_service.get_evaluation_ranking(
-        db, org_id=effective_org, period_start=period_start, page=page, size=size
+        db, org_id=effective_org, period_start=period_start, latest=latest, page=page, size=size
     )
 
 
@@ -180,18 +182,19 @@ async def get_evaluation_ranking(
 
 
 class EvalWeightsBody(BaseModel):
-    engagement: int = 30
-    knowledge: int = 25
-    completion: int = 25
-    exam_performance: int = 15
-    consistency: int = 5
-    overall_quality: int = 0
+    model_config = {"extra": "forbid", "strict": True}
+    engagement: int
+    knowledge: int
+    completion: int
+    exam_performance: int
+    consistency: int
+    overall_quality: int
 
 
 @router.get("/eval-weights")
 async def get_eval_weights_api(
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_admin),
+    current_user=Depends(get_panel_admin),
 ):
     """读评分权重（管理后台的「评分权重」弹窗用）。
 
@@ -203,6 +206,7 @@ async def get_eval_weights_api(
     weights = await get_eval_weights(db)
     return {
         "weights": weights,
+        "defaults": DEFAULT_WEIGHTS,
         # 一并回传中文名，前端不用自己写死映射（换文案只改后端一处）
         "labels": DIMENSION_NAME_MAP,
     }
@@ -212,7 +216,7 @@ async def get_eval_weights_api(
 async def save_eval_weights_api(
     body: EvalWeightsBody,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_current_admin),
+    current_user=Depends(get_panel_admin),
 ):
     """保存评分权重。
 

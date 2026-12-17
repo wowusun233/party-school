@@ -5,14 +5,14 @@ logging stays here; AI logic and prompts live in ai-models/.
 """
 
 import asyncio
+from decimal import Decimal
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
-from sqlalchemy import func, select, text as sa_text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 # Add project root to path so ai-models can be imported
 _project_root = Path(__file__).resolve().parent.parent.parent.parent
@@ -20,89 +20,55 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 from ai_models import (  # noqa: E402
-    generate_sql,
-    validate_sql,
-    generate_answer,
-    generate_suggestions,
-    template_suggestions,
-    filter_suggestions,
     get_recommendations_from_api,
     call_evaluation_api,
-    compute_local_evaluation,
 )
 
 from app.core.exceptions import NotFoundException
-from app.core.sql_compat import sql_if
 from app.models.ai_log import (
     AiEvaluationLog,
     AiNlQueryLog,
     AiRecommendationLog,
     TriggerTypeEnum,
 )
-from app.models.learning_content import (
-    ContentCategory,
-    ContentStatusEnum,
-    LearningContent,
-)
-from app.models.learning_record import LearningRecord, RecordStatusEnum
-from app.models.learning_task import LearningTask, TaskStatusEnum
+from app.models.learning_content import LearningContent
+from app.services.recommendation_engine import recommend
 from app.models.organization import Organization
-from app.models.question import Question, QuestionCategory
-from app.models.test_result import TestAnswer, TestResult
+from app.models.question import Question
 from app.models.user import User
 from app.repositories.base import BaseRepository
 
 
+# 题库与学习资源使用独立分类树，不能直接按分类 ID 连接。
+_TOPIC_TERMS = {
+    "二十大精神": ("党的二十大", "二十大报告", "第二十次全国代表大会"),
+    "党建基础": ("党建", "党的建设", "党的组织制度", "入党"),
+    "党章党规": ("党章", "中国共产党章程", "党内法规", "纪律处分条例"),
+    "党史知识": ("党史", "中国共产党历史", "建党百年", "党的百年"),
+    "时政热点": ("时政", "形势政策", "时事政策"),
+}
+
+
+def _match_topic(topic: str, category: str, title: str, summary: str) -> str:
+    for word in (topic, *_TOPIC_TERMS.get(topic, ())):
+        if word and (word in category or word in title or word in summary):
+            return word
+    return ""
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
-# 六维能力：**推导**，不是存储
-# ═══════════════════════════════════════════════════════════════════════════════
+# 历史记录没有快照时只展示可直接对应的原始分数。
+def derive_dimensions(log: Any) -> dict[str, int | None]:
+    dims = dict.fromkeys(DIMENSION_NAME_MAP.values())
+    for label, key in (("学习投入度", "learning_score"), ("考试表现力", "exam_score")):
+        value = getattr(log, key, None)
+        if value is not None and isinstance(value, (int, float, Decimal)):
+            dims[label] = round(float(value))
+    return dims
 
 
-def derive_dimensions(log: Any) -> dict[str, int]:
-    """从一条评价日志的三个分数推导出「六维能力」。
-
-     这个函数存在的唯一理由：**同一份数据只能有一处定义**。
-        小程序的报告雷达图、管理后台按 id 打开的报告，**必须调同一个函数** ——
-        各写一份推导就会出现"两边算出来不一样"，那正是用户最反感的问题。
-
-     但这六维**并不是真正的六个维度**，是把三个分数乘系数凑出来的：
-        学习投入度 = learning_score
-        知识掌握度 = test_score   × 0.8     ← 与「考试表现力」同源
-        任务完成度 = composite    × 0.9
-        考试表现力 = test_score                ← 与「知识掌握度」同源
-        学习持续性 = learning_score × 0.85   ← 与「学习投入度」同源
-        综合素养   = composite    × 0.8     ← 与「任务完成度」同源
-        **六个轴只有三个独立信息**，雷达图的形状是被系数造出来的。
-        这是既有实现，本次不擅自改（改动会影响小程序显示）；
-        若要如实呈现，应改为真正独立的维度或直接显示三维。
-    """
-    eng = float(log.learning_score or 0)
-    exam = float(log.test_score or 0)
-    comp_score = float(log.composite_score or 0)
-    return {
-        "学习投入度": round(eng),
-        "知识掌握度": round(exam * 0.8) if exam > 0 else 30,
-        "任务完成度": round(comp_score * 0.9) if comp_score > 0 else round(eng * 0.7),
-        "考试表现力": round(exam),
-        "学习持续性": round(eng * 0.85) if eng > 0 else 25,
-        "综合素养": round(comp_score * 0.8) if comp_score > 0 else round((eng + exam) / 2),
-    }
-
-
-def resolve_dimensions(log: Any) -> dict[str, int]:
-    """**两端唯一的六维入口** —— 小程序报告页和管理后台都必须调它。
-
-    取值顺序：
-      1. `log.dimensions` —— **AI 的原始打分**（2026-09 起新生成的报告都有）
-      2. 退回 `derive_dimensions(log)` —— 老记录没有那一列，用同一套推导兜底
-
-     为什么必须共用一个入口：
-        用户明确要求「AI 评估报告改动后，管理后台和微信小程序两端一致」。
-        如果小程序读推导、后台读新列，**同一条报告在两端就会显示不同的雷达图** ——
-        这正是之前踩过的坑（各写一份推导）。
-        所以：**新数据读列、老数据推导，但两条路都在这一个函数里**，
-        任何一端想拿六维，只能走这里。
-    """
+def resolve_dimensions(log: Any) -> dict[str, int | None]:
+    """小程序、管理端与查询共用已保存的六维快照，旧数据不补造分数。"""
     stored = getattr(log, "dimensions", None)
 
     # 字符串判断必须在 dict 判断之前:JSON 列在不同方言下可能回成字符串。
@@ -129,25 +95,20 @@ def resolve_dimensions(log: Any) -> dict[str, int]:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # 六维的中文名 —— 配置表用英文规范名做键，换文案不会动到配置数据。
-DIMENSION_NAME_MAP: dict[str, str] = {
-    "engagement": "学习投入度",
-    "knowledge": "知识掌握度",
-    "completion": "任务完成度",
-    "exam_performance": "考试表现力",
-    "consistency": "学习持续性",
-    "overall_quality": "综合素养",
-}
+from app.services.learning_metrics import NAMES as DIMENSION_NAME_MAP
 
 
-async def get_eval_weights(db: Any) -> dict[str, int]:
+async def get_eval_weights(db: Any, *, read_only: bool = False) -> dict[str, int]:
     """读评分权重。没有配置行时返回默认值**并补建那一行**（幂等）。
 
      两端（小程序与管理后台）都不该自己写死权重 —— 一律经这里读。
     """
     from app.models.ai_eval_weight import DEFAULT_WEIGHTS, AiEvalWeightConfig  # noqa: PLC0415
 
-    row = (await db.execute(select(AiEvalWeightConfig).limit(1))).scalars().first()
+    row = (await db.execute(select(AiEvalWeightConfig).execution_options(populate_existing=True).order_by(AiEvalWeightConfig.id).limit(1))).scalars().first()
     if row is None:
+        if read_only:
+            return DEFAULT_WEIGHTS.copy()
         row = AiEvalWeightConfig(**DEFAULT_WEIGHTS)
         db.add(row)
         await db.commit()
@@ -174,6 +135,8 @@ async def save_eval_weights(
 
     cleaned: dict[str, int] = {}
     for k, v in weights.items():
+        if type(v) is not int:
+            raise BadRequestException("权重必须是整数")
         try:
             iv = int(v)
         except (TypeError, ValueError):
@@ -189,7 +152,7 @@ async def save_eval_weights(
     if sum(cleaned.values()) != 100:
         raise BadRequestException(f"权重合计必须是 100，当前是 {sum(cleaned.values())}")
 
-    row = (await db.execute(select(AiEvalWeightConfig).limit(1))).scalars().first()
+    row = (await db.execute(select(AiEvalWeightConfig).execution_options(populate_existing=True).order_by(AiEvalWeightConfig.id).limit(1))).scalars().first()
     if row is None:
         row = AiEvalWeightConfig(**cleaned)
         db.add(row)
@@ -207,255 +170,60 @@ async def save_eval_weights(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+async def ensure_material_access(db, user, content):
+    if content.status != "published":
+        raise NotFoundException("该资料当前不可用")
+    if content.is_public:
+        return
+    from app.models.learning_task import LearningTask as Task, TaskContentItem as Item
+    from app.services.learning_metrics import today
+    from sqlalchemy import or_
+    allowed = user.org_id and await db.scalar(select(Task.id).join(Item, Task.id == Item.task_id)
+        .where(Task.org_id == user.org_id, Item.content_id == content.id, Task.status == "active",
+               or_(Task.start_date.is_(None), Task.start_date <= today())).limit(1))
+    if not allowed:
+        raise NotFoundException("该资料当前不可用")
+
+
+def cited_sources(reply, sources):
+    import re
+    refs = {int(n) for group in re.findall(r"\[\s*\d+(?:\s*[,，、]\s*\d+)*\s*\]", reply)
+            for n in re.findall(r"\d+", group)}
+    return [dict(src, number=i) for i, src in enumerate(sources, 1) if i in refs]
+
+
 class AIService:
     """AI service — delegates to ai-models for LLM calls, keeps ORM logic here."""
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # NL Query (Text → SQL → Answer)
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    async def nl_query(
-        self,
-        db: AsyncSession,
-        user_id: int,
-        query_text: str,
-    ) -> dict[str, Any]:
-        """Convert NL query to SQL, execute, return answer + chart + related suggestions."""
-        start_time = time.time()
-        generated_sql = ""
-        error_message = None
-        is_success = True
-        suggested_questions: list[str] = []
-
+    async def nl_query(self, db, admin, body):
+        from app.services.learning_query import run
+        from app.core.exceptions import AppException, BadRequestException
         try:
-            sql = await generate_sql(query_text)
-            generated_sql = sql
-            validate_sql(sql)
-            data, columns = await self._execute_sql(db, sql)
-
-            # Fire answer generation and (best-effort) suggestion generation
-            # concurrently so total latency is ~max(both), not their sum.
-            results = await asyncio.gather(
-                generate_answer(query_text, sql, data, columns),
-                self._suggest_related_questions(db, query_text, sql, columns, data, user_id),
-                return_exceptions=True,
-            )
-
-            if isinstance(results[0], BaseException):
-                raise results[0]  # keep the historical failure behaviour
-            answer_text, chart_config = results[0]
-            if isinstance(results[1], list):
-                suggested_questions = results[1]
-        except Exception as exc:
-            is_success = False
-            error_message = str(exc)
-            data = []
-            chart_config = None
-            answer_text = f"查询失败: {error_message}"
-
-        elapsed_ms = int((time.time() - start_time) * 1000)
-
-        log = AiNlQueryLog(
-            user_id=user_id, query_text=query_text, generated_sql=generated_sql,
-            response_data={"data": data, "chart_config": chart_config},
-            tokens_used=0, elapsed_ms=elapsed_ms,
-            is_success=is_success, error_message=error_message,
-        )
-        db.add(log)
-        await db.commit()
-        return {
-            "answer_text": answer_text, "data": data, "chart_config": chart_config,
-            "generated_sql": generated_sql, "suggested_questions": suggested_questions,
-        }
-
-    async def _suggest_related_questions(
-        self,
-        db: AsyncSession,
-        query_text: str,
-        sql: str,
-        columns: list[str],
-        data: list[dict],
-        user_id: int,
-    ) -> list[str]:
-        """Best-effort related suggestions: LLM → template fallback → [].
-
-        Never raises: any failure inside yields an empty list so the main
-        query result is unaffected.
-        """
-        try:
-            if not data:
-                return []
-            previous_texts = await self._load_recent_query_texts(db, user_id)
-            try:
-                raw = await generate_suggestions(query_text, sql, columns, data, previous_texts)
-            except Exception:
-                try:
-                    raw = template_suggestions(data, columns)
-                except Exception:
-                    return []
-            return filter_suggestions(raw, previous_texts + [query_text], limit=4)
+            return await run(db, admin, body)
+        except AppException:
+            raise
         except Exception:
-            return []
-
-    async def _load_recent_query_texts(self, db: AsyncSession, user_id: int) -> list[str]:
-        """Recent query texts for a user (newest first) — suggestion dedupe input."""
-        result = await db.execute(
-            select(AiNlQueryLog.query_text)
-            .where(AiNlQueryLog.user_id == user_id)
-            .order_by(AiNlQueryLog.created_at.desc())
-            .limit(200)
-        )
-        return [row[0] for row in result.all() if row[0]]
-
-    async def _execute_sql(self, db: AsyncSession, sql: str) -> tuple[list[dict], list[str]]:
-        """Execute validated SQL, return rows + column names."""
-        result = await db.execute(sa_text(sql))
-        rows = result.fetchall()
-        if not rows:
-            return [], []
-        columns = list(result.keys())
-        data = [{col: (str(val) if isinstance(val, (datetime, date)) else val) for col, val in zip(columns, row)} for row in rows]
-        return data, columns
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # Recommendations
-    # ═══════════════════════════════════════════════════════════════════════════
-
-    async def get_recommendations(self, db: AsyncSession, user_id: int) -> list[dict[str, Any]]:
-        """Return personalised content recommendations via ai-models."""
-        try:
-            result = await db.execute(
-                select(User).options(selectinload(User.organization)).where(User.id == user_id)
-            )
-            user = result.scalar_one_or_none()
-            if user is None:
-                raise NotFoundException("用户不存在")
-
-            thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
-
-            # Recent learning
-            recent_records_result = await db.execute(
-                select(LearningRecord.content_id, LearningContent.title, LearningContent.content_type,
-                       LearningRecord.progress_percent, LearningRecord.status)
-                .join(LearningContent, LearningContent.id == LearningRecord.content_id)
-                .where(LearningRecord.user_id == user_id, LearningRecord.updated_at >= thirty_days_ago)
-                .order_by(LearningRecord.updated_at.desc()).limit(30)
-            )
-            recent_records = [{
-                "content_id": r.content_id, "title": r.title, "content_type": r.content_type,
-                "progress": float(r.progress_percent or 0),
-                "status": r.status.value if hasattr(r.status, "value") else str(r.status),
-            } for r in recent_records_result]
-
-            # Wrong answers
-            wrong_result = await db.execute(
-                select(Question.category_id, Question.question_type, Question.difficulty)
-                .join(TestAnswer, TestAnswer.question_id == Question.id)
-                .join(TestResult, TestResult.id == TestAnswer.result_id)
-                .where(TestResult.user_id == user_id, TestAnswer.is_correct == False)  # noqa: E712
-                .limit(20)
-            )
-            wrong_questions = [{
-                "category_id": w.category_id,
-                "question_type": w.question_type.value if hasattr(w.question_type, "value") else str(w.question_type),
-                "difficulty": w.difficulty.value if hasattr(w.difficulty, "value") else str(w.difficulty),
-            } for w in wrong_result]
-
-            # Incomplete tasks
-            incomplete_tasks_result = await db.execute(
-                select(LearningTask.id, LearningTask.title).where(
-                    LearningTask.org_id == user.org_id, LearningTask.status == TaskStatusEnum.active,
-                    ~LearningTask.id.in_(select(LearningRecord.task_id).where(
-                        LearningRecord.user_id == user_id, LearningRecord.status == RecordStatusEnum.completed))
-                ).limit(10)
-            )
-            incomplete_tasks = [{"task_id": t.id, "title": t.title} for t in incomplete_tasks_result]
-
-            # Available content
-            available_result = await db.execute(
-                select(LearningContent.id, LearningContent.title, LearningContent.content_type,
-                       LearningContent.summary, LearningContent.cover_image_url, ContentCategory.name.label("category_name"))
-                .outerjoin(ContentCategory, ContentCategory.id == LearningContent.category_id)
-                .where(LearningContent.status == ContentStatusEnum.published, LearningContent.is_public == True)  # noqa: E712
-                .limit(50)
-            )
-            available_contents = [{
-                "id": c.id, "title": c.title,
-                "content_type": c.content_type.value if hasattr(c.content_type, "value") else str(c.content_type),
-                "summary": c.summary or "", "category_name": c.category_name or "", "cover_image_url": c.cover_image_url or "",
-            } for c in available_result]
-
-            profile = {
-                "user_name": user.real_name,
-                "org_name": user.organization.name if user.organization else "",
-                "role": user.role.value if hasattr(user.role, "value") else str(user.role),
-            }
-
-            recommendations = await get_recommendations_from_api(
-                profile, recent_records, wrong_questions, incomplete_tasks, available_contents
-            )
-
-            log = AiRecommendationLog(user_id=user_id, trigger_type=TriggerTypeEnum.homepage,
-                                      recommendations=recommendations, tokens_used=0)
-            db.add(log)
-            await db.commit()
-
-            content_map = {c["id"]: c for c in available_contents}
-            enriched = []
-            for rec in recommendations[:5]:
-                c = content_map.get(rec.get("content_id"))
-                enriched.append({
-                    "content_id": rec.get("content_id"), "title": rec.get("title", ""),
-                    "content_type": c["content_type"] if c else "", "category_name": c["category_name"] if c else "",
-                    "reason": rec.get("reason", ""), "cover_image_url": c.get("cover_image_url") if c else None,
-                })
-            return enriched
-        except Exception as e:
+            await db.rollback()
             import logging
-            logging.getLogger(__name__).warning(f"Recommendations failed: {e}")
-            # 降级兜底:DeepSeek 不可用(密钥失效/断网)时改用规则推荐,保证移动端推荐区不空白
-            return self._fallback_recommendations(
-                available_contents, recent_records, wrong_questions, incomplete_tasks
-            )
+            logging.getLogger(__name__).exception("学习查询失败")
+            raise BadRequestException("暂时无法完成统计，请检查日期或缩小查询范围后重试") from None
 
-    def _fallback_recommendations(
-        self,
-        available_contents: list[dict],
-        recent_records: list[dict],
-        wrong_questions: list[dict],
-        incomplete_tasks: list[dict],
-    ) -> list[dict]:
-        """规则兜底推荐:优先「近期未学过」的内容;错题/未完成任务存在时附相应理由。
-        返回结构与 AI 版一致:{content_id, title, reason}"""
-        if not available_contents:
-            return []
-        recent_ids = {r.get("content_id") for r in recent_records if r.get("content_id")}
-        ordered = [c for c in available_contents if c["id"] not in recent_ids]
-        ordered += [c for c in available_contents if c["id"] in recent_ids]
-
-        has_wrong = bool(wrong_questions)
-        has_tasks = bool(incomplete_tasks)
-        reasons = []
-        if has_wrong:
-            reasons.append("针对你的薄弱知识点优先推荐")
-        if has_tasks:
-            reasons.append("与你未完成的学习任务相关")
-        reasons.append("拓展学习,丰富党建知识面")
-        reasons.append("温故知新,巩固已有学习")
-
-        content_map = {c["id"]: c for c in available_contents}
-        recs = []
-        for i, c in enumerate(ordered[:5]):
-            src = content_map.get(c["id"], {})
-            recs.append({
-                "content_id": c["id"],
-                "title": c["title"],
-                "reason": reasons[min(i, len(reasons) - 1)],
-                "content_type": src.get("content_type", ""),
-                "category_name": src.get("category_name", ""),
-                "cover_image_url": src.get("cover_image_url") or None,
-            })
-        return recs
+    async def get_recommendations(
+        self, db: AsyncSession, user_id: int, *, kind: str = "all",
+        topic: str = "", exclude: tuple[int, ...] = (),
+        hidden: tuple[int, ...] = (),
+    ) -> list[dict[str, Any]]:
+        user = await db.get(User, user_id)
+        if not user:
+            raise NotFoundException("用户不存在")
+        result, _, _ = await recommend(db, user, kind, topic, exclude, hidden, _match_topic,
+                                       resolve_dimensions, None if exclude else get_recommendations_from_api)
+        if result and kind == "all":
+            db.add(AiRecommendationLog(user_id=user_id, trigger_type=TriggerTypeEnum.homepage,
+                                       recommendations=result, tokens_used=0))
+            await db.commit()
+        return result
 
     # ═══════════════════════════════════════════════════════════════════════════
     # Evaluation
@@ -478,270 +246,66 @@ class AIService:
 
         # Default period
         if end_date is None:
-            end_date = date.today()
+            end_date = datetime.now(timezone(timedelta(hours=8))).date()
         if start_date is None:
-            start_date = end_date - timedelta(days=90)
+            start_date = end_date - timedelta(days=89)
 
-        start_dt = datetime.combine(start_date, datetime.min.time()).replace(tzinfo=timezone.utc)
-        end_dt = datetime.combine(end_date, datetime.max.time()).replace(tzinfo=timezone.utc)
-
-        # ── Aggregate data ────────────────────────────────────────────
-
-        # Learning frequency
-        freq_result = await db.execute(
-            select(func.count(LearningRecord.id)).where(
-                LearningRecord.user_id == user_id,
-                LearningRecord.updated_at >= start_dt,
-                LearningRecord.updated_at <= end_dt,
-            )
-        )
-        total_records = freq_result.scalar() or 0
-        days_in_period = max((end_date - start_date).days, 1)
-        daily_freq = round(total_records / days_in_period, 2)
-
-        # Completion rate
-        comp_result = await db.execute(
-            select(
-                func.count(LearningRecord.id).label("total"),
-                func.sum(
-                    sql_if(
-                        LearningRecord.status == RecordStatusEnum.completed, 1, 0
-                    )
-                ).label("completed"),
-            ).where(
-                LearningRecord.user_id == user_id,
-                LearningRecord.updated_at >= start_dt,
-                LearningRecord.updated_at <= end_dt,
-            )
-        )
-        row = comp_result.one_or_none()
-        total_rec = int(row.total) if row and row.total else 0
-        completed_rec = int(row.completed) if row and row.completed else 0
-        completion_rate = round((completed_rec / total_rec * 100), 2) if total_rec > 0 else 0.0
-
-        # Test avg score
-        test_result = await db.execute(
-            select(
-                func.avg(TestResult.total_score),
-                func.count(TestResult.id),
-            ).where(
-                TestResult.user_id == user_id,
-                TestResult.total_score.isnot(None),
-                TestResult.created_at >= start_dt,
-                TestResult.created_at <= end_dt,
-            )
-        )
-        test_row = test_result.one_or_none()
-        avg_test_score = round(float(test_row[0] or 0), 2)
-        test_count = int(test_row[1] or 0)
-
-        # Exam scores (formal exams)
-        from app.models.test import Test, TestTypeEnum
-
-        exam_result = await db.execute(
-            select(
-                func.avg(TestResult.total_score),
-                func.count(TestResult.id),
-                func.sum(
-                    sql_if(TestResult.is_passed == True, 1, 0)  # noqa: E712
-                ),
-            )
-            .join(Test, Test.id == TestResult.test_id)
-            .where(
-                TestResult.user_id == user_id,
-                Test.test_type == TestTypeEnum.formal_exam,
-                TestResult.total_score.isnot(None),
-                TestResult.created_at >= start_dt,
-                TestResult.created_at <= end_dt,
-            )
-        )
-        exam_row = exam_result.one_or_none()
-        avg_exam_score = round(float(exam_row[0] or 0), 2)
-        exam_count = int(exam_row[1] or 0)
-        exam_passed = int(exam_row[2] or 0)
-
-        # Weak areas: questions the user got wrong
-        qcat_name = func.coalesce(QuestionCategory.name, "未分类")
-        weak_result = await db.execute(
-            select(
-                qcat_name.label("name"),
-                func.count(TestAnswer.id).label("wrong_count"),
-            )
-            .select_from(Question)
-            .outerjoin(QuestionCategory, QuestionCategory.id == Question.category_id)
-            .join(TestAnswer, TestAnswer.question_id == Question.id)
-            .join(TestResult, TestResult.id == TestAnswer.result_id)
-            .where(
-                TestResult.user_id == user_id,
-                TestAnswer.is_correct == False,  # noqa: E712
-            )
-            .group_by(QuestionCategory.name)
-            .order_by(func.count(TestAnswer.id).desc())
-            .limit(5)
-        )
-        weak_areas = [
-            {"category": row.name or "未分类", "wrong_count": row.wrong_count}
-            for row in weak_result
-        ]
-
-        # Peer ranking within org
-        peer_rank = None
-        peer_total = 0
-        if user.org_id:
-            rank_result = await db.execute(
-                select(func.count()).select_from(
-                    select(
-                        TestResult.user_id,
-                        func.avg(TestResult.total_score).label("avg"),
-                    )
-                    .where(
-                        TestResult.user_id.in_(
-                            select(User.id).where(User.org_id == user.org_id)
-                        ),
-                        TestResult.total_score.isnot(None),
-                    )
-                    .group_by(TestResult.user_id)
-                    .having(
-                        func.avg(TestResult.total_score)
-                        > avg_test_score
-                    )
-                    .subquery()
-                )
-            )
-            better_than = rank_result.scalar() or 0
-
-            total_result = await db.execute(
-                select(func.count(func.distinct(TestResult.user_id)))
-                .where(
-                    TestResult.user_id.in_(
-                        select(User.id).where(User.org_id == user.org_id)
-                    ),
-                    TestResult.total_score.isnot(None),
-                )
-            )
-            peer_total = total_result.scalar() or 1
-            peer_rank = int(better_than)
-
-        # ── Call AI evaluation or use local fallback ──────────────────
-        org_name = "未分配"
-        if user.org_id:
-            org_result = await db.execute(select(Organization.name).where(Organization.id == user.org_id))
-            org_name = org_result.scalar() or "未分配"
-
-        # Rank as a percentile (peer_rank = how many peers scored higher)
-        if peer_rank is not None:
-            top_pct = round((peer_rank + 1) / max(peer_total, 1) * 100)
-            rank_text = f"位于前 {top_pct}%（共 {peer_total} 人）"
-        else:
-            rank_text = "暂无排名数据"
-
-        stats = {
-            "用户姓名": user.real_name, "所在组织": org_name,
-            "评估期间": f"{start_date} 至 {end_date}",
-            "学习活跃度": f"平均每天 {daily_freq} 次学习活动",
-            "学习完成率": f"{completion_rate}%",
-            "练习次数": test_count, "练习平均分": avg_test_score,
-            "正式考试次数": exam_count, "正式考试平均分": avg_exam_score,
-            "考试通过次数": exam_passed,
-            "薄弱环节": [w["category"] for w in weak_areas] if weak_areas else [],
-            "组织内排名": rank_text,
-        }
-
-        try:
-            result = await call_evaluation_api(stats)
-            evaluation = result["evaluation"]
-            tokens = result["tokens"]
-            mode = "ai"
-        except Exception as exc:
-            import logging
-            logging.getLogger(__name__).warning(f"AI evaluation failed ({exc}), using local fallback")
-            weak_list = [w["category"] for w in weak_areas] if weak_areas else []
-            evaluation = compute_local_evaluation(
-                user_name=user.real_name, start_date=start_date, end_date=end_date,
-                daily_freq=daily_freq, completion_rate=completion_rate,
-                total_completed=completed_rec, test_count=test_count,
-                avg_test_score=avg_test_score, exam_count=exam_count,
-                avg_exam_score=avg_exam_score, weak_areas_list=weak_list,
-            )
-            tokens = 0
-            mode = "local"
-
-        # ── 维度名归一化 ────────────────────────────────────────────────
-        #  必须在**写日志之前**做 —— 因为要把归一化后的六维一起存进 dimensions 列。
-        #    原来这段在 db.commit() 之后，导致 dimensions 根本没落库，
-        #    后果是：小程序报告页有六维雷达图，而管理后台按报告 id 打开时**画不出来**
-        #    （用户反馈"看报告后的 AI 评估报告和小程序的不一样"）。
-        dims = evaluation.get("dimensions", {})
-        name_map = {
-            "engagement": "学习投入度", "knowledge": "知识掌握度",
-            "completion": "任务完成度", "exam_performance": "考试表现力",
-            "consistency": "学习持续性", "overall_quality": "综合素养",
-        }
-        normalized = {}
-        for k, v in dims.items():
-            cn = name_map.get(k, k)
-            normalized[cn] = round(float(v)) if isinstance(v, (int, float)) else v
-        # Fill missing dimensions from computed stats
-        if "学习持续性" not in normalized:
-            normalized["学习持续性"] = min(max(round(daily_freq * 30), 15), 100) if daily_freq > 0 else 25
-        if "综合素养" not in normalized:
-            vals = [v for v in normalized.values() if isinstance(v, (int, float))]
-            normalized["综合素养"] = round(sum(vals) / len(vals)) if vals else 30
-        evaluation["dimensions"] = normalized
-
-        # ── 综合分：**按可配置的权重算**（不再用 AI 自己给的那个数）────────────
-        #  为什么要改：
-        #    原来 composite_score 直接取 AI 返回的 `evaluation["composite_score"]` ——
-        #    那是模型"看着给"的一个数，**没有任何公式**，
-        #    于是"评分权重可调"这个需求根本无处落地（调了也不生效）。
-        #    现在：综合分 = Σ(六维得分 × 权重) / 100，权重来自可配置的单行表。
+        from app.services.learning_metrics import collect, evaluate, avg
+        metrics = (await collect(db, [user], start_date, end_date))[user_id]
         weights = await get_eval_weights(db)
-        # 中文维度名 → 英文规范名（配置表用英文键，换文案不会动到配置数据）
-        cn_to_key = {v: k for k, v in name_map.items()}
-        weighted = 0.0
-        total_w = 0
-        for cn_name, w in weights.items():
-            key_cn = name_map.get(cn_name, cn_name)
-            v = normalized.get(key_cn)
-            if isinstance(v, (int, float)):
-                weighted += float(v) * float(w)
-                total_w += int(w)
-        composite = round(weighted / total_w, 1) if total_w > 0 else 0.0
-        evaluation["composite_score"] = composite
-
-        # ── Log ───────────────────────────────────────────────────────
-        log = AiEvaluationLog(
-            user_id=user_id, evaluation_period_start=start_date, evaluation_period_end=end_date,
-            #  这三个分项必须用**中文键**取 ——
-            #    上面 L569 已经把 `evaluation["dimensions"]` 换成了 normalized（中文键），
-            #    这里原来还在用英文键（"engagement" / "exam_performance"），
-            #    **永远取到 0**（实测 learning_score 恒为 0.0，就是这么来的）。
-            learning_score=float(normalized.get("学习投入度", 0) or 0),
-            test_score=float(normalized.get("考试表现力", 0) or 0),
-            exam_score=float(avg_exam_score),
-            #  用上面按权重算出来的值，不再用 AI 给的
-            composite_score=composite,
-            comments=evaluation.get("comments", ""),
-            suggestions=evaluation.get("suggestions", []),
-            weak_areas=evaluation.get("weak_areas", []),
-            #  存 **AI 的原始六维打分**（源数据）——
-            #    它是「综合分 = Σ(六维 × 权重)」的输入，也是小程序与后台共读的那一份。
-            #    注意：这跟"存推导结果"完全不同，推导结果不该存（会变死数据）。
-            dimensions=normalized,
-            tokens_used=tokens,
-        )
+        score, dims, ev = evaluate(metrics, weights)
+        from app.services.learning_metrics import report_dimensions
+        from app.services.participation import organization_stats
+        previous = (await db.scalars(select(AiEvaluationLog).where(AiEvaluationLog.user_id == user_id)
+                    .order_by(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc()))).all()
+        checked, _ = await report_dimensions(db, previous[:1], resolve_dimensions)
+        last = checked[previous[0].id] if previous else {}
+        scores = [float(r.composite_score) for r in previous if r.composite_score is not None]
+        if score is not None:
+            scores.append(score)
+        ev.update(best=max(scores, default=None), average=avg(scores), mode="local",
+                  **await organization_stats(db, user, start_date, end_date, (score, ev)))
+        for item in ev["details"]:
+            v = last.get(item["name"]) if isinstance(last, dict) else None
+            item["delta"] = item["score"]-v if isinstance(v, (int, float)) and item["score"] is not None else None
+        weak = [w["category"] for w in ev["weak"]]
+        priorities = sorted((d for d in ev["details"] if d["weight"] and d["score"] is not None), key=lambda d:d["score"])
+        comments = f'{ev["sufficiency"]}。期间有效学习 {ev["seconds"]} 秒，完成 {ev["completed"]} 项内容。'
+        if dims["知识掌握度"] is None:
+            comments += "本期暂无有效练习答题或原题微测记录，暂不判断知识掌握情况。"
+        if not metrics["exam_count"]:
+            comments += "本期暂无有效正式考试成绩。"
+        suggestions = [d["advice"] for d in priorities[:2]]
+        if ev["sufficiency"] != "数据充分":
+            suggestions.append("继续积累学习和答题记录，再观察变化。")
+        if weak:
+            suggestions.insert(0, f"结合错题复习「{weak[0]}」。")
+        tokens = 0
+        if priorities and (ev["active"] or ev["practice_count"] or ev["exam_count"]):
+            try:
+                result = await asyncio.wait_for(call_evaluation_api(dict(
+                    六维=dims, 薄弱分类=weak, 数据充分度=ev["sufficiency"], 依据=[d["metrics"] for d in priorities]
+                )), timeout=15)
+                model = result["evaluation"]
+                # Model selects and orders evidence-backed actions, never supplies numbers.
+                chosen = [d for name in model.get("priorities", []) for d in priorities if name == d["name"]]
+                if chosen:
+                    comments += "建议关注" + "、".join(d["name"] for d in chosen[:2]) + "。"
+                    suggestions = list(dict.fromkeys([d["advice"] for d in chosen[:2]] + suggestions))
+                    ev["mode"] = "ai"
+                    tokens = int(result.get("tokens") or 0)
+            except Exception:
+                pass
+        log = AiEvaluationLog(user_id=user_id, evaluation_period_start=start_date, evaluation_period_end=end_date,
+            learning_score=dims["学习投入度"], test_score=dims["知识掌握度"], exam_score=metrics["exam_average"],
+            composite_score=score, comments=comments, suggestions=suggestions, weak_areas=weak,
+            dimensions=dims, evidence=ev, tokens_used=tokens)
         db.add(log)
         await db.commit()
-
-        evaluation["mode"] = mode
-        evaluation["evaluation_date"] = datetime.now(timezone.utc)
-        evaluation["period_start"] = start_date
-        evaluation["period_end"] = end_date
-        return evaluation
-
-    # ═══════════════════════════════════════════════════════════════════════════
-    # Evaluation History
-    # ═══════════════════════════════════════════════════════════════════════════
+        await db.refresh(log)
+        return dict(id=log.id, composite_score=score, dimensions=dims, comments=comments,
+                    suggestions=suggestions, weak_areas=weak, evidence=ev, mode=ev["mode"],
+                    evaluation_date=log.created_at, period_start=start_date, period_end=end_date)
 
     async def get_evaluation_history(
         self,
@@ -752,24 +316,22 @@ class AIService:
         result = await db.execute(
             select(AiEvaluationLog)
             .where(AiEvaluationLog.user_id == user_id)
-            .order_by(AiEvaluationLog.created_at.desc())
+            .order_by(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())
         )
         logs = result.scalars().all()
 
+        from app.services.learning_metrics import report_dimensions, report_narrative
+        checked, counts = await report_dimensions(db, logs, lambda log: resolve_dimensions(log))
         evaluations = []
         for log in logs:
-            comp_score = float(log.composite_score or 0)
+            comp_score = float(log.composite_score) if log.composite_score is not None else None
             evaluations.append({
                 "id": log.id,
                 "composite_score": comp_score,
-                #  用共用的推导函数 —— 管理后台按 id 打开报告时调的是同一个，
-                #    这样两边显示的雷达图必然一致。
-                #  走**两端唯一的入口** resolve_dimensions：
-                #    新记录读 AI 的原始打分，老记录退回推导 —— 保证小程序与后台一致。
-                "dimensions": resolve_dimensions(log),
-                "comments": log.comments or "",
-                "suggestions": log.suggestions or [],
-                "weak_areas": log.weak_areas or [],
+                "dimensions": checked[log.id],
+                "exam_count": counts.get(log.id),
+                **report_narrative(log),
+                "evidence": log.evidence,
                 "evaluation_date": log.created_at,
                 "period_start": log.evaluation_period_start,
                 "period_end": log.evaluation_period_end,
@@ -918,7 +480,7 @@ class AIService:
     MAX_MESSAGE_CHARS = 1000   # 单条消息上限
 
     async def _load_material(
-        self, db: AsyncSession, content_id: Optional[int]
+        self, db: AsyncSession, content_id: Optional[int], user=None
     ) -> tuple[str, str]:
         """取材料的标题与正文（超长按前后各半截断）。"""
         if content_id is None:
@@ -926,6 +488,8 @@ class AIService:
         content = await BaseRepository.get_by_id(db, LearningContent, content_id)
         if content is None:
             raise NotFoundException("内容不存在")
+        if user is not None and user.role not in ("admin", "super_admin"):
+            await ensure_material_access(db, user, content)
         title = content.title or ""
         body = (content.body_text or content.summary or "").strip()
         half = self.MAX_MATERIAL_CHARS // 2
@@ -937,15 +501,8 @@ class AIService:
 
     async def _retrieve_or_degrade(
         self, db: AsyncSession, question: str, content_id: Optional[int]
-    ) -> tuple[str, list[dict]]:
-        """检索片段。返回 (拼好的 prompt 块, sources)。
-
-        **degraded 或空结果时返回 ("", [])** —— 调用方据此原样走回
-        `_load_material` 的截断路径。这里绝不抛异常。
-
-        为什么要吞掉异常而不是往上抛：检索只是「让回答更准」的增强，
-        它挂了不能让对话挂。所以任何失败都降级成空块，退回改造前的行为。
-        """
+    ) -> tuple[str | None, list[dict]]:
+        """空字符串表示未启用或无匹配，None 表示查询失败，调用方提示后继续。"""
         import logging  # noqa: PLC0415 —— 与文件里其他方法一致，函数内 import
 
         from app.services.knowledge import format_chunks_for_prompt, retrieve  # noqa: PLC0415
@@ -958,8 +515,10 @@ class AIService:
             result = await retrieve(db, question, content_id)
         except Exception as exc:  # noqa: BLE001 —— 双保险：retrieve 内部已兜底
             logging.getLogger(__name__).warning("[rag] 检索异常，降级: %s", exc)
-            return "", []
+            return None, []
 
+        if getattr(result, "failed", False):
+            return None, []
         if result.degraded or not result.chunks:
             return "", []
         return format_chunks_for_prompt(result.chunks), result.sources
@@ -1030,6 +589,29 @@ class AIService:
                 "[ai_chat_log] 写日志失败(不影响对话): %s", exc
             )
 
+    async def _assistant_context(self, db, user, history):
+        import json
+        import re
+        question = history[-1]["content"]
+        # 新话题只向知识库发送问题。个人查询不把资料当作学员记录。
+        personal = re.search("我的|我有|我最近|帮我查|我上次|本人|个人数据", question)
+        if personal and not re.search("党章|党规|党史|党建|党纪", question):
+            return json.dumps(build_snapshot(await collect_user_stats(db, user)), ensure_ascii=False), "", []
+        chunks, sources = await self._retrieve_or_degrade(db, question, None)
+        return "{}", chunks, sources
+
+    async def _recommendation_answer(self, db, user, history, hidden, recommendation_ids, report_id=None):
+        from app.services.personal_learning import personal_answer
+        try:
+            return await personal_answer(db, user, history, hidden, recommendation_ids, _match_topic,
+                                         resolve_dimensions, self._retrieve_or_degrade, report_id)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("个人学习查询失败")
+            await db.rollback()
+            await db.refresh(user)
+            return "本次学习数据查询失败，请稍后重试。", [], []
+
     async def chat(
         self,
         db: AsyncSession,
@@ -1037,6 +619,9 @@ class AIService:
         messages: list[dict[str, Any]],
         user: Any = None,
         source: str = "assistant",
+        hidden: tuple[int, ...] = (),
+        recommendation_ids: tuple[int, ...] = (),
+        report_id: int | None = None,
     ) -> dict[str, Any]:
         """AI 对话（非流式，流式不可用时的兜底）。
 
@@ -1057,23 +642,25 @@ class AIService:
         if content_id:
             from ai_models import chat_with_context  # noqa: PLC0415
 
-            title, body = await self._load_material(db, content_id)
+            title, body = await self._load_material(db, content_id, user)
             question = next(
                 (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
             )
             # 检索不到就往 chunks 传空串 → ai_models 自动走原模板 + 上面的截断正文
             chunks_block, _sources = await self._retrieve_or_degrade(db, question, content_id)
             reply, tokens = await chat_with_context(
-                title=title, body=body, messages=history, chunks=chunks_block
+                title=title, body=body, messages=history, chunks=chunks_block or ""
             )
             if not reply:
                 raise BadRequestException("AI 暂时没有回应，请稍后再试")
+            if chunks_block is None:
+                reply = "知识库查询失败，本次改用当前资料正文。\n\n" + reply
             log.info("[ai_chat] content_id=%s turns=%s tokens=%s", content_id, len(history), tokens)
             await self._log_chat(
                 db, user, "tutor", history, reply, tokens,
                 int((time.time() - start_time) * 1000), content_id=content_id,
             )
-            return {"reply": reply, "tokens": tokens, "scope": title}
+            return {"reply": reply, "tokens": tokens, "scope": title, "sources": cited_sources(reply, _sources)}
 
         from ai_models import chat_with_assistant  # noqa: PLC0415
 
@@ -1081,25 +668,26 @@ class AIService:
 
         if user is None:
             raise BadRequestException("登录状态异常，请重新进入")
-        snapshot = json.dumps(
-            build_snapshot(await collect_user_stats(db, user)), ensure_ascii=False
-        )
-        question = next(
-            (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
-        )
-        chunks_block, _sources = await self._retrieve_or_degrade(db, question, None)
+        answer = await self._recommendation_answer(db, user, history, hidden, recommendation_ids, report_id)
+        if answer:
+            reply, sources, actions = answer
+            await self._log_chat(db, user, source, history, reply, 0, int((time.time() - start_time) * 1000))
+            return {"reply": reply, "tokens": 0, "scope": "AI 助手", "actions": actions, "sources": sources}
+        snapshot, chunks_block, _sources = await self._assistant_context(db, user, history)
         reply, tokens = await chat_with_assistant(
             snapshot=snapshot, pages=ai_pages.prompt_lines(), messages=history,
-            chunks=chunks_block,
+            chunks=chunks_block or "",
         )
         if not reply:
             raise BadRequestException("AI 暂时没有回应，请稍后再试")
+        if chunks_block is None:
+            reply = "知识库查询失败，本次回答未引用知识库。\n\n" + reply
         log.info("[ai_chat] assistant user_id=%s tokens=%s", user.id, tokens)
         await self._log_chat(
             db, user, source, history, reply, tokens,
             int((time.time() - start_time) * 1000),
         )
-        return {"reply": reply, "tokens": tokens, "scope": "AI 助手"}
+        return {"reply": reply, "tokens": tokens, "scope": "AI 助手", "sources": cited_sources(reply, _sources)}
 
     async def chat_stream(
         self,
@@ -1108,6 +696,9 @@ class AIService:
         messages: list[dict[str, Any]],
         user: Any = None,
         source: str = "assistant",
+        hidden: tuple[int, ...] = (),
+        recommendation_ids: tuple[int, ...] = (),
+        report_id: int | None = None,
     ):
         """流式对话：逐行 yield NDJSON（delta… → done / error）。
 
@@ -1133,15 +724,19 @@ class AIService:
             # ── 材料助教：检索不可用/无命中时，行为与改版前逐字一致 ──────────
             from ai_models import chat_with_context_stream  # noqa: PLC0415
 
-            title, body = await self._load_material(db, content_id)
+            title, body = await self._load_material(db, content_id, user)
             question = next(
                 (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
             )
             chunks_block, sources = await self._retrieve_or_degrade(db, question, content_id)
             tutor_parts: list[str] = []
+            if chunks_block is None:
+                notice = "知识库查询失败，本次改用当前资料正文。\n\n"
+                tutor_parts.append(notice)
+                yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
             try:
                 async for delta in chat_with_context_stream(
-                    title=title, body=body, messages=history, usage=usage, chunks=chunks_block
+                    title=title, body=body, messages=history, usage=usage, chunks=chunks_block or ""
                 ):
                     tutor_parts.append(delta)
                     yield json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n"
@@ -1167,6 +762,7 @@ class AIService:
             )
             # 引用行必须发在 done **之前**：前端把 done 当"本轮结束"的信号，
             # 之后再发的行会被丢掉。没有引用就干脆不发，不要推一个空数组。
+            sources = cited_sources("".join(tutor_parts), sources)
             if sources:
                 yield json.dumps(
                     {"type": "sources", "items": sources}, ensure_ascii=False
@@ -1188,22 +784,32 @@ class AIService:
             ) + "\n"
             return
 
-        snapshot = json.dumps(
-            build_snapshot(await collect_user_stats(db, user)), ensure_ascii=False
-        )
+        answer = await self._recommendation_answer(db, user, history, hidden, recommendation_ids, report_id)
+        if answer:
+            reply, sources, actions = answer
+            await self._log_chat(db, user, source, history, reply, 0, int((time.time() - start_time) * 1000))
+            yield json.dumps({"type": "delta", "text": reply}, ensure_ascii=False) + "\n"
+            if sources:
+                yield json.dumps({"type": "sources", "items": sources}, ensure_ascii=False) + "\n"
+            for action in actions:
+                yield json.dumps({"type": "action", **action}, ensure_ascii=False) + "\n"
+            yield json.dumps({"type": "done", "tokens": 0, "scope": "AI 助手"}, ensure_ascii=False) + "\n"
+            return
         scope = "AI 助手"
-        question = next(
-            (m["content"] for m in reversed(history) if m.get("role") == "user"), ""
-        )
-        chunks_block, sources = await self._retrieve_or_degrade(db, question, None)
+        question = history[-1]["content"]
+        snapshot, chunks_block, sources = await self._assistant_context(db, user, history)
         answer_parts: list[str] = []
+        if chunks_block is None:
+            notice = "知识库查询失败，本次回答未引用知识库。\n\n"
+            answer_parts.append(notice)
+            yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
         try:
             async for delta in chat_with_assistant_stream(
                 snapshot=snapshot,
                 pages=ai_pages.prompt_lines(),
                 messages=history,
                 usage=usage,
-                chunks=chunks_block,
+                chunks=chunks_block or "",
             ):
                 answer_parts.append(delta)
                 yield json.dumps({"type": "delta", "text": delta}, ensure_ascii=False) + "\n"
@@ -1220,6 +826,7 @@ class AIService:
 
         # 引用行发在正文之后、动作与 done 之前：前端把 done 当"本轮结束"，
         # 晚了会被丢。没有引用就不发，不要推空数组。
+        sources = cited_sources("".join(answer_parts), sources)
         if sources:
             yield json.dumps(
                 {"type": "sources", "items": sources}, ensure_ascii=False
@@ -1256,12 +863,13 @@ class AIService:
         content_id: Optional[int],
         question: str,
         answer: str,
+        user=None,
     ) -> list[str]:
         """基于材料与刚才的问答生成 3 条推荐追问（用户点开「更多问题」才调用）。"""
         import logging  # noqa: PLC0415
         from ai_models import generate_followups  # noqa: PLC0415
 
-        title, body = await self._load_material(db, content_id)
+        title, body = await self._load_material(db, content_id, user)
         try:
             items = await generate_followups(
                 title=title, body=body, question=question or "", answer=answer or ""
@@ -1400,7 +1008,7 @@ def _as_text(value: Any, limit: int) -> str:
 def build_snapshot(stats: Optional[dict]) -> dict:
     """把原始统计格式化成给模型看的短摘要（**纯函数**）。
 
-    - 数字项一律给数字，缺数据给 0（不给 None）
+    - 分数缺失保留 null，零分仅用于真实得分
     - 文本项截断，保证总体积可控（完整摘要 < 400 字）
     - 键固定为 SNAPSHOT_KEYS，方便 prompt 模板直接引用
     """
@@ -1411,12 +1019,12 @@ def build_snapshot(stats: Optional[dict]) -> dict:
         # 学习时长保留一位小数：53.4 比 53 信息量大，又不像 53.4449 那样占字数
         "minutes": round(_as_number(raw.get("minutes")), 1),
         "tests": _as_int(raw.get("tests")),
-        "avg_score": round(_as_number(raw.get("avg_score")), 1),
+        "avg_score": round(_as_number(raw["avg_score"]), 1) if raw.get("avg_score") is not None and _as_int(raw.get("tests")) else None,
         "pending_review": _as_int(raw.get("pending_review")),
         "task_title": _as_text(raw.get("task_title"), _TEXT_LIMITS["task_title"]),
         "task_percent": _as_int(raw.get("task_percent")),
         "task_deadline": _as_text(raw.get("task_deadline"), _TEXT_LIMITS["task_deadline"]),
-        "eval_score": _as_int(raw.get("eval_score")),
+        "eval_score": round(_as_number(raw["eval_score"]), 1) if raw.get("eval_score") is not None else None,
     }
 
 
@@ -1429,7 +1037,7 @@ async def collect_user_stats(db: AsyncSession, user) -> dict:
     - 任务进度 → 该学员最近一个未完成的学习任务
     - 评估分 → 最近一次 AI 评估的 composite_score
 
-    任何一项取不到都只填 0/空串，**绝不抛异常** —— AI 少一个数字，好过整轮问答失败。
+    成绩缺失时保留空值。
     """
     import logging
 
@@ -1437,9 +1045,9 @@ async def collect_user_stats(db: AsyncSession, user) -> dict:
 
     log = logging.getLogger(__name__)
     stats: dict[str, Any] = {
-        "name": "", "org": "", "minutes": 0, "tests": 0, "avg_score": 0,
+        "name": "", "org": "", "minutes": 0, "tests": 0, "avg_score": None,
         "pending_review": 0, "task_title": "", "task_percent": 0,
-        "task_deadline": "", "eval_score": 0,
+        "task_deadline": "", "eval_score": None,
     }
 
     # ① 身份 + 学习时长 + 考试次数 + 平均分（与"我的"页面同源，不可能漂）
@@ -1449,7 +1057,7 @@ async def collect_user_stats(db: AsyncSession, user) -> dict:
         stats["org"] = profile.get("org_name") or ""
         stats["minutes"] = profile.get("total_learning_minutes") or 0
         stats["tests"] = profile.get("completed_tests") or 0
-        stats["avg_score"] = profile.get("avg_score") or 0
+        stats["avg_score"] = profile.get("avg_score")
     except Exception as exc:  # noqa: BLE001
         log.warning("[ai_snapshot] profile failed: %s", exc)
 
@@ -1458,28 +1066,17 @@ async def collect_user_stats(db: AsyncSession, user) -> dict:
         from app.services import review_service
 
         summary = await review_service.get_summary(db, user.id)
-        stats["pending_review"] = (summary or {}).get("total_pending") or 0
+        stats["pending_review"] = summary["due_today"] + summary["overdue"]
     except Exception as exc:  # noqa: BLE001
         log.warning("[ai_snapshot] review failed: %s", exc)
 
     # ③ 最近一个未完成的学习任务
     try:
-        from app.models.task import Task
-        from app.models.task_record import TaskRecord
-
-        row = (
-            await db.execute(
-                select(Task.title, Task.end_date, TaskRecord.progress_percent)
-                .join(TaskRecord, TaskRecord.task_id == Task.id)
-                .where(TaskRecord.user_id == user.id, TaskRecord.is_completed.is_(False))
-                .order_by(Task.end_date.is_(None), Task.end_date)
-                .limit(1)
-            )
-        ).first()
-        if row:
-            stats["task_title"] = row[0] or ""
-            stats["task_deadline"] = row[1].strftime("%Y-%m-%d") if row[1] else ""
-            stats["task_percent"] = row[2] or 0
+        from app.services.personal_learning import task_list
+        pending = [t for t in await task_list(db, user) if t["task_state"]["can_study"]]
+        if pending:
+            task = pending[0]
+            stats.update(task_title=task["title"], task_deadline=str(task["end_date"] or ""), task_percent=task["my_progress_percent"])
     except Exception as exc:  # noqa: BLE001
         log.warning("[ai_snapshot] task failed: %s", exc)
 
@@ -1495,7 +1092,7 @@ async def collect_user_stats(db: AsyncSession, user) -> dict:
                 .limit(1)
             )
         ).scalar()
-        stats["eval_score"] = score or 0
+        stats["eval_score"] = score
     except Exception as exc:  # noqa: BLE001
         log.warning("[ai_snapshot] evaluation failed: %s", exc)
 

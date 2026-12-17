@@ -5,6 +5,7 @@ from typing import Any, Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.participation import learners as eligible_member, exam_summary
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
 from app.core.sql_compat import sql_if
@@ -44,7 +45,7 @@ async def get_org_tree(db: AsyncSession) -> list[dict]:
     # Count members for each org
     member_counts_result = await db.execute(
         select(User.org_id, func.count(User.id))
-        .where(User.status == UserStatusEnum.active)
+        .where(eligible_member())
         .group_by(User.org_id)
     )
     member_counts = dict(member_counts_result.all())
@@ -226,7 +227,7 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
 
     total_members_result = await db.execute(
         select(func.count(User.id)).where(
-            User.org_id == org_id, User.status == UserStatusEnum.active
+            User.org_id == org_id, eligible_member()
         )
     )
     total_members = total_members_result.scalar() or 0
@@ -234,7 +235,7 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
     active_members_result = await db.execute(
         select(func.count(User.id)).where(
             User.org_id == org_id,
-            User.status == UserStatusEnum.active,
+            eligible_member(),
             User.last_login_at.isnot(None),
         )
     )
@@ -265,36 +266,9 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
     # Average test score
     from app.models.test_result import TestResult
 
-    score_result = await db.execute(
-        select(func.avg(TestResult.total_score)).where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            ),
-            TestResult.total_score.isnot(None),
-        )
-    )
-    avg_test_score = round(float(score_result.scalar() or 0), 2)
-
-    # Pass rate
-    pass_result = await db.execute(
-        select(
-            func.count(TestResult.id).label("total"),
-            func.sum(
-                sql_if(
-                    TestResult.is_passed == True, 1, 0  # noqa: E712
-                )
-            ).label("passed"),
-        ).where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            ),
-            TestResult.is_passed.isnot(None),
-        )
-    )
-    pass_row = pass_result.one_or_none()
-    total_tests = int(pass_row.total) if pass_row and pass_row.total else 0
-    passed = int(pass_row.passed) if pass_row and pass_row.passed else 0
-    pass_rate = round((passed / total_tests * 100), 2) if total_tests > 0 else 0.0
+    scores = await exam_summary(db, TestResult.user_id.in_(
+        select(User.id).where(User.org_id == org_id, eligible_member())))
+    avg_test_score, pass_rate = scores["avg_score"], scores["pass_rate"]
 
     return {
         "total_members": total_members,

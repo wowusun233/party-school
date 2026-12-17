@@ -12,7 +12,7 @@
     <view class="my-left" wx:if="{{board === 'user'}}">
       <text class="my-label">我的经验值</text>
       <text class="my-value">{{myPoints}}</text>
-      <text class="my-sub">本周排名 {{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
+      <text class="my-sub">{{period === 'week' ? '本周' : period === 'month' ? '本月' : '总榜'}}排名 {{myRank > 0 ? '第 ' + myRank + ' 名' : '暂未上榜'}}</text>
     </view>
     <view class="my-left" wx:else>
       <text class="my-label">{{myOrgName || '我的支部'}}</text>
@@ -71,10 +71,7 @@
   <!-- 榜单 -->
   <view class="list" wx:if="{{board === 'user'}}">
     <view class="row {{item.rank <= 3 ? 'top' + item.rank : ''}}" wx:for="{{entries}}" wx:key="user_id">
-      <view class="rank {{item.medal ? 'medal-emoji' : ''}}">
-        <text wx:if="{{item.medal}}">{{item.medal}}</text>
-        <text wx:else>{{item.rank}}</text>
-      </view>
+      <view class="rank">{{item.rank}}</view>
       <view class="avatar-wrap">
         <image class="avatar" src="{{item.avatarSrc}}" mode="aspectFill" />
       </view>
@@ -105,10 +102,7 @@
   <!-- 支部榜 -->
   <view class="list" wx:else>
     <view class="row {{item.rank <= 3 ? 'top' + item.rank : ''}}" wx:for="{{orgEntries}}" wx:key="org_id">
-      <view class="rank {{item.medal ? 'medal-emoji' : ''}}">
-        <text wx:if="{{item.medal}}">{{item.medal}}</text>
-        <text wx:else>{{item.rank}}</text>
-      </view>
+      <view class="rank">{{item.rank}}</view>
       <view class="avatar-wrap">
         <view class="org-badge">{{item.org_name[0]}}</view>
       </view>
@@ -125,6 +119,7 @@
     <view class="empty" wx:if="{{orgLoading}}">
       <text>加载中…</text>
     </view>
+    <view class="empty" wx:elif="{{errMsg}}" bindtap="loadOrgs">加载失败，点此重试</view>
     <view class="empty" wx:elif="{{orgEntries.length === 0}}">
       <text>暂无支部数据</text>
     </view>

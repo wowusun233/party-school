@@ -1,3 +1,5 @@
+const credentials = require('../services/session-credentials')
+const { authorized } = require('../services/session')
 /**
  * 语音识别(ASR)客户端工具 —— 三个入口共用:
  *   标准版 components/ai-float、关怀版 components/care-ai-sheet、AI 助教 subpkg-ai/agent。
@@ -236,12 +238,12 @@ function ensureRecordAuth(hooks) {
 function transcribe(filePath, hooks) {
   const h = hooks || {}
   const maxLen = h.maxLen || MAX_LEN_DEFAULT
-  const token = wx.getStorageSync('accessToken')
+  const token = credentials.getAccess()
   // 声明给腾讯云的格式必须与上传的字节一致 → 按实际后缀走,不写死
   const formData = { format: formatFromPath(filePath, RECORD_OPTIONS.format) }
   if (h.engine) formData.engine = h.engine
 
-  wx.uploadFile({
+  authorized({
     url: `${apiBase()}${ENDPOINT}`,
     filePath,
     name: 'file',                                      // 必须与后端 UploadFile 参数名一致
@@ -262,7 +264,7 @@ function transcribe(filePath, hooks) {
       if (h.onFail) h.onFail(errorText(status, data && data.detail))
     },
     fail: () => { if (h.onFail) h.onFail(errorText(0, '')) },
-  })
+  }, true)
 }
 
 /** 删掉本地临时录音文件(音频是个人信息,不留在手机上)。失败静默忽略。 */

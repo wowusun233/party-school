@@ -11,11 +11,12 @@ page {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #F6F1DE;
+  background: #EBF0F7;
 }
 
 /* 作用域提示 */
 .scope-bar {
+  display: flex; align-items: center;
   padding: 14rpx 24rpx;
   background: #F6E8C9;
 }
@@ -27,6 +28,7 @@ page {
 
 /* 消息区 */
 .chat-scroll {
+  box-sizing: border-box;
   flex: 1;
   min-height: 0; /* flex 子项默认 min-height:auto，不写这条滚动区可能被内容撑开 */
   padding: 20rpx 24rpx;
@@ -82,15 +84,15 @@ page {
 }
 
 .bubble.user {
-  background: #D94234;
+  background: #B52D26;
   color: #FFFFFF;
 }
 
-/* AI 回复：白底 + 左侧赭色竖条，与题库解析的视觉语言一致 */
+/* AI 回复：浅杏色底 + 左侧赭色竖条，与题库解析的视觉语言一致 */
 .bubble.assistant {
-  background: #FFFFFF;
+  background: #FFF0D6;
   color: #24211C;
-  border-left: 4rpx solid #9A6111;
+  border: 1px solid #E8C58A; border-left: 4rpx solid #9A6111;
 }
 
 .bubble.failed {
@@ -99,7 +101,7 @@ page {
 }
 
 .bubble-text {
-  white-space: pre-wrap; /* 保留 AI 回复里的换行（要点/依据/延伸 三段） */
+  white-space: pre-wrap; /* 保留 AI 回复里的换行 */
 }
 
 /* 流式光标与「已停止」标记 */

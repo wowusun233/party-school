@@ -1,0 +1,37 @@
+.rc-panel { background: #f4f8ff; color: #193455; padding: 0 20rpx; border-radius: 22rpx; font-size: 26rpx; line-height: 1.55; }
+.rc-row, .rc-ask, .rc-top, .rc-meta { display: flex; align-items: center; gap: 14rpx; }
+.rc-row { justify-content: space-between; flex-wrap: wrap; }
+.rc-header { font-size: 30rpx; font-weight: 600; padding: 14rpx 6rpx; }
+.rc-ask, .rc-link, .rc-notice text, .rc-bottom { color: #155bb5; font-weight: 600; }
+.rc-ask { font-size: 26rpx; gap: 6rpx; }
+.rc-ai { width: 60rpx; height: 60rpx; }
+.rc-notice { padding: 0 6rpx 14rpx; }
+.rc-card, .rc-skeleton { padding: 22rpx; background: #fff; border-radius: 20rpx; margin-bottom: 16rpx; border: 1rpx solid #dce8f6; }
+.rc-cover { width: 156rpx; height: 124rpx; flex-shrink: 0; background: linear-gradient(140deg,#2d72cf,#164378); color: white; border-radius: 14rpx; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.rc-cover image { width: 100%; height: 100%; }
+.rc-cover text { font-size: 25rpx; font-weight: bold; padding: 0 12rpx; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rc-info { flex: 1; min-width: 0; }
+.rc-title { font-size: 31rpx; font-weight: 600; line-height: 1.4; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rc-meta, .rc-progress { font-size: 23rpx; color: #516783; flex-wrap: wrap; }
+.rc-meta { margin-bottom: 9rpx; gap: 10rpx; }
+.rc-tag { padding: 3rpx 10rpx; border-radius: 8rpx; background: #e6f1ff; color: #1758ab; font-weight: 600; }
+.rc-progress { margin: 18rpx 0; }
+.rc-track { flex: 1; min-width: 80rpx; background: #e5edf8; height: 10rpx; border-radius: 8rpx; overflow: hidden; }
+.rc-track view { background: #2673d6; height: 100%; border-radius: 8rpx; }
+.rc-why { padding: 15rpx 18rpx; color: #304f72; background: #f2f7fe; border-radius: 12rpx; word-break: break-all; }
+.rc-actions { margin-top: 14rpx; color: #445e7b; }
+.rc-actions text, .rc-notice text, .rc-bottom view, .rc-state .rc-link { padding: 16rpx 6rpx; }
+.rc-start { background: #1762bb; color: white; font-weight: 600; border-radius: 36rpx; padding: 14rpx 26rpx; }
+.rc-bottom { justify-content: center; padding-bottom: 10rpx; gap: 0; }
+.rc-bottom view { padding: 14rpx 30rpx; }
+.rc-bottom view + view { border-left: 2rpx solid #cfddf1; }
+.rc-state { text-align: center; padding: 40rpx 0; }
+.rc-skeleton view { height: 28rpx; border-radius: 8rpx; margin: 20rpx 0; background: #edf2f9; }
+.rc-skeleton view:first-child { width: 65%; }
+.rc-skeleton view:last-child { width: 40%; }
+.care .rc-panel { margin-top: 24rpx; }
+.care .rc-panel, .care .rc-meta, .care .rc-progress, .care .rc-ask, .care .rc-header { font-size: calc(30rpx * var(--care-scale, 1)); }
+.care .rc-top, .care .rc-title { display: block; }
+.care .rc-cover { width: 100%; height: 180rpx; margin-bottom: 18rpx; }
+.care .rc-title, .care .rc-cover text { font-size: calc(34rpx * var(--care-scale, 1)); }
+.care .rc-card.speaking { border-color: #195da8; }

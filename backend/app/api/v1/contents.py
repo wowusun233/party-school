@@ -54,11 +54,16 @@ async def create_content(
 
 @router.get("/for-me", response_model=PaginatedResponse[ContentResponse])
 async def list_contents_for_me(
+    public_only: bool = False,
     params: PaginationParams = Depends(),
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Unified feed: public contents + task-assigned contents for the user's org. Any authenticated user."""
+    if public_only:
+        result = await content_service.get_public_contents(db, params)
+        await content_service.with_progress(db, result["items"], current_user.id)
+        return result
     result = await content_service.get_contents_for_me(
         db,
         user_org_id=current_user.org_id,
@@ -70,11 +75,16 @@ async def list_contents_for_me(
 @router.get("/{content_id}", response_model=ContentResponse)
 async def get_content(
     content_id: int,
+    task_id: int | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Get a single learning content by ID. Any authenticated user."""
     result = await content_service.get_content(db, content_id)
+    if current_user.role not in ("admin", "super_admin"):
+        from app.services.ai_service import ensure_material_access
+        await ensure_material_access(db, current_user, result)
+    await content_service.with_progress(db, [result], current_user.id, task_id)
     return result
 
 

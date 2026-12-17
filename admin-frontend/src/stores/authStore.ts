@@ -1,6 +1,11 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
+// Preview URLs may have previously stored demo credentials on the same origin.
+// The published site keeps its existing storage key; previews are separate by server.
+const authStorageKey = !import.meta.env.DEV ? 'auth-storage'
+  : import.meta.env.VITE_LOCAL_EVAL === 'true' ? 'auth-storage:local-preview' : 'auth-storage:server-preview'
+
 export interface User {
   id: number
   username: string
@@ -34,6 +39,6 @@ export const useAuthStore = create<AuthState>()(
         set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false }),
       setAccessToken: (token) => set({ accessToken: token }),
     }),
-    { name: 'auth-storage' },
+    { name: authStorageKey },
   ),
 )

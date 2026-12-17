@@ -28,18 +28,9 @@ import {
   message,
   theme,
 } from 'antd'
+import { download } from '../../services/ai'
 import ReactECharts from 'echarts-for-react'
 import { statisticsAPI } from '../../services/statistics'
-
-/** 权重的默认值 —— 与后端 DEFAULT_WEIGHTS 一致（后端读不到配置时会补建这一份） */
-const DEFAULT_W: Record<string, number> = {
-  engagement: 30,
-  knowledge: 25,
-  completion: 25,
-  exam_performance: 15,
-  consistency: 5,
-  overall_quality: 0,
-}
 
 /** 中文名兜底 —— 正常走接口返回的 labels；这里只是接口没回来时不至于显示英文 key */
 const FALLBACK_LABEL: Record<string, string> = {
@@ -54,7 +45,7 @@ const FALLBACK_LABEL: Record<string, string> = {
 /**
  * 「评分权重」弹窗。
  *
- *  综合分 = Σ(六维得分 × 权重)，由**后端在生成报告时**算出来写进 log。
+ *  综合分 = Σ(有效维度得分 × 权重) ÷ 有效权重合计，由**后端在生成报告时**算出来写进 log。
  *    所以权重**只影响之后新生成的报告**，已有分数不会重算 —— 这句话必须写在弹窗里，
  *    否则用户调完发现历史分数没变，会以为功能坏了。
  */
@@ -68,7 +59,8 @@ function WeightsModal({
   onSaved: () => void
 }) {
   const { token } = theme.useToken()
-  const [weights, setWeights] = useState<Record<string, number>>(DEFAULT_W)
+  const [weights, setWeights] = useState<Record<string, number>>({})
+  const [defaults, setDefaults] = useState<Record<string, number>>({})
   const [labels, setLabels] = useState<Record<string, string>>(FALLBACK_LABEL)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -81,7 +73,8 @@ function WeightsModal({
       .getEvalWeights()
       .then((res: any) => {
         if (!alive) return
-        setWeights({ ...DEFAULT_W, ...(res?.weights || {}) })
+        setWeights(res.weights)
+        setDefaults(res.defaults)
         if (res?.labels) setLabels(res.labels)
       })
       .catch((err: any) => {
@@ -103,7 +96,7 @@ function WeightsModal({
     statisticsAPI
       .saveEvalWeights(weights)
       .then(() => {
-        message.success('评分权重已保存，之后新生成的报告会按新权重要算')
+        message.success('评分权重已保存，新报告将使用更新后的权重')
         onSaved()
         onClose()
       })
@@ -125,7 +118,7 @@ function WeightsModal({
         </span>,
         <Button
           key="reset"
-          onClick={() => setWeights({ ...DEFAULT_W })}
+          onClick={() => setWeights({ ...defaults })}
           style={{ marginLeft: 0 }}
         >
           恢复默认
@@ -143,10 +136,10 @@ function WeightsModal({
       ) : (
         <>
           <div style={{ fontSize: 12.5, color: token.colorTextSecondary, marginBottom: 16 }}>
-            设置各维度在综合分里的占比。综合分 = 各维度得分 × 权重之和。
+            综合分 = 各有效维度的加权得分之和 ÷ 有效权重合计。缺少数据的维度不参与计算，权重可设为 0。
           </div>
 
-          {Object.keys(DEFAULT_W).map((k) => (
+          {Object.keys(weights).map((k) => (
             <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 12 }}>
               <span style={{ width: 96, fontSize: 13 }}>{labels[k] || FALLBACK_LABEL[k]}</span>
               <Slider
@@ -197,7 +190,7 @@ function WeightsModal({
 }
 
 interface Row {
-  rank: number
+  rank: number | null
   user_id: number
   real_name: string
   org_name: string
@@ -210,6 +203,7 @@ interface Row {
 }
 
 interface Report {
+  evidence?: any
   id: number
   real_name: string
   org_name: string
@@ -219,10 +213,8 @@ interface Report {
   comments: string
   suggestions: any[]
   weak_areas: any[]
-  /** 六维能力分（中文键）。
-   *  后端由 `derive_dimensions()` 从三个分数**推导**，与小程序报告页是同一个函数 ——
-   *  所以两边雷达图必然一致。这里保留空对象的兜底只是防御性写法。 */
-  dimensions: Record<string, number>
+  /** 与小程序共用报告快照，未采集的维度为 null。 */
+  dimensions: Record<string, number | null>
   created_at: string | null
 }
 
@@ -245,6 +237,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
   const [period, setPeriod] = useState<string | undefined>(undefined)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [latest, setLatest] = useState(false)
   const [weightsOpen, setWeightsOpen] = useState(false)
 
   // 抽屉状态
@@ -263,7 +256,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
     let alive = true
     setLoading(true)
     statisticsAPI
-      .getRanking({
+      .getRanking({ latest,
         ...(orgId ? { org_id: orgId } : {}),
         ...(period ? { period_start: period } : {}),
         page,
@@ -285,7 +278,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
     return () => {
       alive = false
     }
-  }, [orgId, period, page])
+  }, [orgId, period, page, latest])
 
   /** 打开某份报告（点报告列表里的某一份） */
   const openReport = (logId: number) => {
@@ -314,14 +307,16 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
         extra={
           <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             {/* ★ 评分权重入口 —— 放在周期下拉左边：
-                它管的是"这些分数怎么算出来的"，和「全部周期」是同一类
+                它管的是"这些分数怎么算出来的"，和「所有起始日」是同一类
                 "影响本表内容"的控件，放一起最自然。用中文按钮而不用齿轮图标。 */}
             <Button size="small" onClick={() => setWeightsOpen(true)}>
               评分权重
             </Button>
+            <Select size="small" value={latest ? 'latest' : 'average'} onChange={v=>{setLatest(v==='latest');setPage(1)}}
+              options={[{value:'average',label:'历史平均'}, {value:'latest',label:'最新有效报告'}]} />
             <Select
               allowClear
-              placeholder="全部周期"
+              placeholder="所有起始日"
               value={period}
               onChange={(v) => {
                 setPeriod(v)
@@ -358,8 +353,8 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
             {
               title: '名次',
               dataIndex: 'rank',
-              width: 72,
-              render: (v: number) => (
+              width: 100,
+              render: (v: number | null) => v == null ? <span>暂不排名</span> : (
                 <span
                   style={{
                     fontFamily: 'var(--font-serif)',
@@ -448,7 +443,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
             lineHeight: 1.9,
           }}
         >
-          计分口径：<b>综合得分 = 该党员所有评价报告综合分的平均值</b>。
+          计分口径：<b>综合得分 = {latest ? '所选范围最新有效报告得分' : '所选范围有效报告平均分'}</b>。
           <b>系统管理员与普通管理员不参与排名。</b>
         </div>
       </Card>
@@ -519,7 +514,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
                 lineHeight: 1.9,
               }}
             >
-              各周期的分数不同属正常。<b>本页排名用的是这些报告的平均（{drawerUser.composite_score.toFixed(1)}）</b>。
+              各周期的分数不同属正常。<b>本页排名得分（{drawerUser.composite_score.toFixed(1)}）</b>。
             </div>
           </div>
         ) : (
@@ -534,7 +529,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
 function ReportBody({ report, token }: { report: Report; token: any }) {
   // 六维：后端存的是中文键的 JSON；没数据时是空对象（老记录）
   const dimEntries = Object.entries(report.dimensions || {}).filter(
-    ([, v]) => typeof v === 'number',
+    ([, v]) => Number.isFinite(v),
   ) as [string, number][]
 
   return (
@@ -562,7 +557,7 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            {report.composite_score.toFixed(1)}
+            {report.composite_score?.toFixed(1) ?? '—'}
           </div>
         </div>
         <div
@@ -579,9 +574,25 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
         </div>
       </div>
 
-      <Section title="六维能力" token={token}>
-        {dimEntries.length === 0 ? (
-          <span style={{ fontSize: 12.5, color: token.colorTextTertiary }}>（无六维数据）</span>
+      <Button onClick={()=>download(`/ai/evaluation/history/${report.id}/pdf`,'评估报告.pdf').catch(()=>message.error('导出失败，请重新打开报告'))}>导出 PDF</Button>
+      {report.evidence?.details && <div style={{lineHeight:1.85,marginBlock:16}}>
+        <Tag color="blue">{report.evidence.grade}</Tag>{report.evidence.sufficiency} · 有效权重 {report.evidence.denominator}%
+        <div>个人最高 {report.evidence.best ?? '—'}　历史均分 {report.evidence.average ?? '—'}　同期同组织其他学员均分 {report.evidence.peer_average ?? '暂无数据'}（{report.evidence.peer_count} 人）</div>
+        <div>{report.evidence.organization_note}</div>
+        <div>本次参与评分 {report.evidence.details.filter((d:any)=>d.weight && d.score != null).length} 个维度</div>
+        <p>{report.evidence.rule}</p>
+        {report.evidence.details.map((d:any)=><details key={d.name} style={{paddingBlock:8,borderBottom:'1px solid #e8edf5'}}>
+          <summary style={{cursor:'pointer'}}><b>{d.name}　{d.score ?? '—'}</b> {d.delta!=null && ('较上次 '+(d.delta>0?'+':'')+d.delta)}　{d.status}　权重 {d.weight}% · 贡献 {d.contribution ?? '—'}</summary>
+          <div>{d.formula}</div>{d.metrics.map((v:string)=><div key={v}>{v}</div>)}
+          <div style={{color:token.colorPrimary}}>{d.advice}</div>
+        </details>)}
+        <details><summary style={{cursor:'pointer'}}>查看依据记录（{report.evidence.sources.length}）</summary>
+          {report.evidence.sources.map((v:string,i:number)=><div key={i}>{v}</div>)}</details>
+      </div>}
+      <Section title={dimEntries.length >= 3
+        ? `${'零一二三四五六'[dimEntries.length] || dimEntries.length}维能力雷达图` : '能力评估'} token={token}>
+        {dimEntries.length < 3 ? (
+          <span style={{ fontSize: 12.5, color: token.colorTextTertiary }}>至少有三个有效维度时显示雷达图</span>
         ) : (
           <ReactECharts
             option={{

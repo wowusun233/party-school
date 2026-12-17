@@ -1,6 +1,10 @@
+const { durationText } = require('../../services/study')
 const api = require('../../services/api')
-const { formatDuration } = require('../../utils/util')
-const { CONTENT_TYPE_MAP } = require('../../utils/constants')
+const store = require('../../stores/userStore')
+
+// 与 record_service 中的文章完成规则一致，最终状态仍取自服务端。
+const REQUIRED_READ = 0.9
+const requiredSeconds = target => Math.ceil((target || 0) * 0.8)
 const config = require('../../config/index')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
@@ -56,7 +60,9 @@ Page({
     targetText: '',
     videoNeedText: '',
     pausedTip: false,    // 长时间未翻页 -> 计时暂停提示
-    scrollTop: 0,
+    readPercent: 0,
+    articleNeedText: '',
+    submitting: false,
     reading: false,       // 关怀模式:是否正在朗读全文
     readingText: '',      // 待朗读纯文本(渲染后缓存,避免重复解析)
     speakParts: [],       // 按模块朗读:0 标题 → 1 正文
@@ -66,14 +72,12 @@ Page({
 
   heartbeatTimer: null,
   lastHeartbeatTime: 0,   // track actual elapsed time for accurate duration
-  scrollProgress: 0,
-  contentHeight: 0,
-  viewportHeight: 0,
   lastScrollAt: 0,
-  videoPlaying: false,     // 最近一次滚动时间(空闲判定)
-  scrollHeightMeasured: 0,
+  videoPlaying: false,
 
   onLoad(options) {
+    this._owner = store.generation
+    try { this._quote = decodeURIComponent(options.quote || '') } catch (_) { this._quote = '' }
     const contentId = options.content_id
     const taskId = options.task_id || ''
     if (contentId) {
@@ -83,16 +87,22 @@ Page({
   },
 
   onUnload() {
+    this._unloaded = true
+    clearTimeout(this._measureTimer)
     this.stopHeartbeat()
     tts.stopAll()   // 离开页面必须停止朗读
   },
 
   onHide() {
-    // Pause heartbeat when hidden but don't stop scrolling tracking
+    this._hidden = true
+    clearTimeout(this._measureTimer)
+    this._measureTimer = null
     this.stopHeartbeat()
   },
 
   onShow() {
+    if (this._owner != null && this._owner !== store.generation) return wx.switchTab({ url: '/pages/learning/learning' })
+    this._hidden = false
     careModeUtil.applyCare(this)
     if (this.data.contentType === 'video' && this.videoPlaying && !this.heartbeatTimer) {
       this.lastHeartbeatTime = Date.now()
@@ -103,13 +113,17 @@ Page({
       this.lastScrollAt = Date.now()
       this.lastHeartbeatTime = Date.now()
       this.startArticleHeartbeat()
+      this.scheduleMeasurement()
     }
   },
+
+  onRetry() { this.loadContent(this.data.contentId) },
 
   async loadContent(id) {
     this.setData({ loading: true })
     try {
-      const res = await api.getContentDetail(id)
+      const res = await api.getContentDetail(id, this.data.taskId)
+      if (this._unloaded) return
       const content = res.data || res
       const contentType = content.content_type || 'article'
 
@@ -121,13 +135,7 @@ Page({
         const scale = care.careMode ? careModeUtil.scaleOf(care.fontScale) : 1
         const body = care.careMode ? careModeUtil.highlightKeySentences(articleBody) : articleBody
         htmlNodes = this.parseContent(body, Math.round(32 * scale))
-        // 缓存可朗读的纯文本
-        this.setData({ readingText: tts.stripHtml(articleBody) })
       }
-
-      // Get viewport height (use new API)
-      const windowInfo = wx.getWindowInfo()
-      this.viewportHeight = windowInfo.windowHeight
 
       // Resolve cover image to full network URL
       const rawCover = content.cover_image_url || content.cover_url || ''
@@ -153,6 +161,12 @@ Page({
         ? Math.floor(dur / 60) + '分' + (dur % 60) + '秒'
         : (dur > 0 ? dur + '秒' : '')
 
+      const title = content.title || ''
+      const body = tts.stripHtml(articleBody)
+      const phrase = (this._quote || '').split(/[。\n…]/).map(t => t.trim()).find(t => t.length >= 6 && body.includes(t))
+      const offset = phrase ? body.indexOf(phrase) : -1
+      const excerpt = offset < 0 ? '' : body.slice(Math.max(0, offset - 35), offset + phrase.length + 50)
+      this._coverPending = contentType === 'article' && !!resolvedCover
       this.setData({
         content,
         contentType,
@@ -163,29 +177,23 @@ Page({
         coverImageUrl: resolvedCover,
         videoUrl: resolvedVideoUrl,  // resolved full URL for <video> src
         loading: false,
-        contentHeight: contentType === 'article' ? htmlNodes.length * 40 : 0
-      })
-
-      // 按模块朗读:0 标题+摘要 → 1 正文(与页面从上到下一致)
-      const title = content.title || ''
-      const body = tts.stripHtml(articleBody)
-      this.setData({
+        readRatio: 0, readPercent: 0, studiedSeconds: 0, pausedTip: false,
+        readingText: body, excerpt,
         speakParts: [
           { text: title + (content.summary ? '。' + content.summary : '') + (title || content.summary ? '。' : '') },
           { text: body }
         ],
         speakText: (title ? title + '。' : '') + body
-      })
+      }, () => this.scheduleMeasurement())
 
+      if (content.study) this.applyStudy(content.study)
       if (contentType === 'video') {
         // 视频计时只在真正播放时开始（onVideoPlay），避免打开页面就挂机刷时长
         this.videoPlaying = false
       } else if (contentType === 'article') {
         // 重置本次阅读状态，测量高度后开始计时
         this.lastScrollAt = Date.now()
-        this.setData({ readRatio: 0, studiedSeconds: 0, pausedTip: false })
-        setTimeout(() => this.measureArticleHeight(), 300)
-        this.startArticleHeartbeat()
+        if (!this._hidden) this.startArticleHeartbeat()
       }
     } catch (e) {
       wx.showToast({ title: '加载内容失败', icon: 'none' })
@@ -203,20 +211,58 @@ Page({
     }, 15000)
   },
 
-  // 首次渲染后测量正文总高度（scrollHeight 的兜底）
-  measureArticleHeight() {
-    wx.createSelectorQuery().in(this)
-      .select('.article-scroll')
-      .boundingClientRect()
-      .selectAll('.article-scroll > view, .article-scroll > image')
-      .boundingClientRect()
-      .exec((res) => {
-        const box = res && res[0]
-        const children = (res && res[1]) || []
-        if (box) this.viewportHeight = box.height
-        const sum = children.reduce((acc, it) => acc + (it.height || 0), 0)
-        if (sum > 0) this.scrollHeightMeasured = sum + 40 // 40rpx 内边距近似
+  // 页面是唯一滚动容器。正文矩形的 top 已随页面滚动变化，无需累加滚动距离。
+  // 标题、封面、页尾按钮都不属于正文，关怀版另扣除底部朗读栏。
+  measureArticle() {
+    if (this.data.contentType !== 'article' || this._unloaded || this._hidden) return Promise.resolve(false)
+    return new Promise(resolve => {
+      wx.createSelectorQuery().in(this).select('.article-body').boundingClientRect().exec(res => {
+        const rect = res && res[0]
+        if (!rect || !(rect.height > 0) || !Number.isFinite(rect.top) || this._hidden || this._unloaded) {
+          resolve(false)
+          return
+        }
+        const info = wx.getWindowInfo()
+        const inset = info.safeArea ? Math.max(0, (info.screenHeight || 0) - info.safeArea.bottom) : 0
+        const bottom = info.windowHeight - inset - (this.data.careMode ? 60 : 0)
+        const visibleEnd = Math.min(rect.height, Math.max(0, bottom - rect.top))
+        const ratio = Math.floor(visibleEnd / rect.height * 10000 + 1e-8) / 10000
+        this.updateReadRatio(ratio)
+        resolve(true)
       })
+    })
+  },
+
+  updateReadRatio(ratio) {
+    if (ratio > this.data.readRatio) {
+      this.setData({ readRatio: ratio, readPercent: Math.floor(ratio * 100 + 1e-8) })
+    }
+  },
+
+  scheduleMeasurement() {
+    if (this.data.contentType !== 'article' || this._measureTimer || this._hidden || this._unloaded) return
+    this._measureTimer = setTimeout(() => {
+      this._measureTimer = null
+      if (!this._coverPending) this.measureArticle()
+    }, 100)
+  },
+
+  onCoverReady() {
+    this._coverPending = false
+    this.scheduleMeasurement()
+  },
+
+  onResize() { this.scheduleMeasurement() },
+
+  onPageScroll() {
+    if (this.data.contentType !== 'article') return
+    this.lastScrollAt = Date.now()
+    if (this.data.pausedTip) this.setData({ pausedTip: false })
+    this.scheduleMeasurement()
+  },
+
+  onReachBottom() {
+    if (this.data.contentType === 'article') this.measureArticle()
   },
 
   parseContent(html, fontSizeRpx) {
@@ -280,66 +326,57 @@ Page({
     }
   },
 
-  async sendHeartbeat() {
-    try {
-      const now = Date.now()
-      const actualElapsed = this.lastHeartbeatTime > 0
-        ? Math.round((now - this.lastHeartbeatTime) / 1000)
-        : 15
-      this.lastHeartbeatTime = now
-
-      // 空闲暂停：文章页 90 秒没滚动、也没在朗读 → 这一轮不计时
-      if (this.data.contentType === 'article') {
-        const idleMs = now - (this.lastScrollAt || now)
-        const active = idleMs < 90000 || this.data.reading
-        if (!active) {
-          this.setData({ pausedTip: true })
-          return
-        }
-        if (this.data.pausedTip) this.setData({ pausedTip: false })
-      }
-
-      const payload = {
-        content_id: this.data.contentId,
-        elapsed_seconds: Math.min(actualElapsed, 60),
-        read_ratio: this.data.contentType === 'video' ? 0 : (this.data.readRatio || 0)
-      }
-      if (this.data.taskId) payload.task_id = parseInt(this.data.taskId)
-
-      const res = await api.heartbeat(payload)
-      const rec = res && (res.data || res)
-      if (rec && typeof rec.progress_percent !== 'undefined') {
-        this.setData({
-          progressPercent: Math.round(rec.progress_percent),
-          studiedSeconds: rec.duration_seconds || 0,
-          targetSeconds: rec.target_seconds || 0,
-          studiedText: fmtMinutes(rec.duration_seconds || 0),
-          targetText: fmtMinutes(rec.target_seconds || 0),
-          videoNeedText: fmtMinutes(Math.round((rec.target_seconds || 0) * 0.8)),
-          completed: rec.status === 'completed'
-        })
-      }
-    } catch (e) {
-      // 静默失败：心跳失败不影响阅读
+  // 串行上报，避免定时心跳和手动完成同时写入，旧响应覆盖新进度。
+  sendHeartbeat(manual = false) {
+    if (this._owner != null && this._owner !== store.generation) return Promise.resolve(false)
+    // 入队时就冻结本段时长，网络排队或切后台的时间不应计入。
+    const now = Date.now()
+    let elapsed = this.lastHeartbeatTime ? Math.max(0, Math.floor((now - this.lastHeartbeatTime) / 1000)) : 0
+    this.lastHeartbeatTime = this.lastHeartbeatTime ? this.lastHeartbeatTime + elapsed * 1000 : now
+    if (this.data.contentType === 'article') {
+      const idle = now - (this.lastScrollAt || now) >= 90000 && !this.data.reading
+      if (!this._unloaded && idle !== this.data.pausedTip) this.setData({ pausedTip: idle })
+      if (idle && !manual) return Promise.resolve(false)
+      if (idle) elapsed = 0
     }
+    const payload = {
+      content_id: this.data.contentId,
+      elapsed_seconds: Math.min(elapsed, 60),
+      read_ratio: this.data.contentType === 'video' ? 0 : this.data.readRatio
+    }
+    if (this.data.taskId) payload.task_id = Number(this.data.taskId)
+    const generation = store.generation
+    const send = () => generation === store.generation && this.reportProgress(payload)
+    this._heartbeatQueue = this._heartbeatQueue ? this._heartbeatQueue.then(send, send) : send()
+    return this._heartbeatQueue
   },
 
-  // Article scroll tracking — 只上报"滚到哪儿"，进度由服务端算
-  onArticleScroll(e) {
-    const d = (e && e.detail) || {}
-    const scrollTop = d.scrollTop || 0
-    this.lastScrollAt = Date.now()
-    if (this.data.pausedTip) this.setData({ pausedTip: false })
+  applyStudy(rec) {
+    if (this.data.contentType === 'article') this.updateReadRatio(Number(rec.read_ratio) || 0)
+    const studied = rec.studied_seconds == null ? rec.duration_seconds : rec.studied_seconds
+    const required = rec.required_seconds || requiredSeconds(rec.target_seconds)
+    this.setData({
+      articleNeedText: fmtMinutes(required), videoNeedText: fmtMinutes(required),
+      progressPercent: Math.round(rec.progress_percent), studiedSeconds: studied || 0,
+      targetSeconds: rec.target_seconds || 0, studiedText: fmtMinutes(studied || 0),
+      targetText: rec.target_seconds ? fmtMinutes(rec.target_seconds) : '',
+      remainingText: durationText(rec), completed: rec.is_completed === true || rec.status === 'completed'
+    })
+  },
 
-    const viewport = this.viewportHeight || 0
-    const total = d.scrollHeight || this.scrollHeightMeasured || this.contentHeight
-    if (!total || !viewport) return
-
-    const ratio = Math.min(1, Math.max(0, (scrollTop + viewport) / total))
-    // 只增不减：回滚不应该把进度减掉
-    if (ratio > (this.data.readRatio || 0) + 0.003) {
-      this.setData({ readRatio: Math.round(ratio * 1000) / 1000 })
+  async reportProgress(payload) {
+    try {
+      const res = await api.heartbeat(payload)
+      const rec = res && (res.data || res)
+      if (this._unloaded) return false
+      if (rec && typeof rec.progress_percent !== 'undefined') {
+        this.applyStudy(rec)
+        return true
+      }
+    } catch (e) {
+      // 定时心跳失败不打断阅读，手动提交时由调用方提示。
     }
+    return false
   },
 
   // Video playback events
@@ -404,15 +441,32 @@ Page({
 
   // Mark article as complete manually
   async onMarkComplete() {
-    // 完成与否由服务端判定：这里只触发一次心跳并取回真实进度
-    await this.sendHeartbeat()
+    if (this.data.submitting || this.data.completed || this.data.contentType !== 'article') return
+    this.setData({ submitting: true })
+    try {
+      // 即使没有发生滚动（短文），也以点击当下的正文位置为准。
+      const measured = await this.measureArticle()
+      if (this._unloaded || this._hidden) return
+      if (!measured && this.data.readRatio < REQUIRED_READ) {
+        wx.showToast({ title: '正文还在加载，请稍后重试', icon: 'none' })
+        return
+      }
+      const synced = await this.sendHeartbeat(true)
+      if (this._unloaded || this._hidden) return
+      if (!synced) {
+        wx.showToast({ title: '进度同步失败，请重试', icon: 'none' })
+        return
+      }
+    } finally {
+      if (!this._unloaded) this.setData({ submitting: false })
+    }
     if (this.data.completed) {
       wx.showToast({ title: '已完成学习', icon: 'success' })
       return
     }
-    const need = Math.max(0, (this.data.targetSeconds || 0) - (this.data.studiedSeconds || 0))
+    const need = Math.max(0, requiredSeconds(this.data.targetSeconds) - (this.data.studiedSeconds || 0))
     let tip = '请稍后再试'
-    if ((this.data.readRatio || 0) < 0.9) {
+    if (this.data.readRatio < REQUIRED_READ) {
       tip = '正文还没读完，继续往下看'
     } else if (need > 0) {
       tip = '还需学习约 ' + fmtMinutes(need)

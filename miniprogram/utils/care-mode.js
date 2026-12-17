@@ -121,7 +121,7 @@ function syncTabBar(page, pageKey) {
   const map = pageKey && TAB_KEYS[pageKey]
   if (map) payload.selected = map.standard
 
-  bar.setData(payload)
+  if (!bar.data || Object.keys(payload).some(k => bar.data[k] !== payload[k])) bar.setData(payload)
   return true
 }
 
@@ -140,13 +140,14 @@ function syncTabBar(page, pageKey) {
 function applyCare(page) {
   if (!page || typeof page.setData !== 'function') return
   const s = getCareState()
-  page.setData({
+  const patch = {
     careMode: s.careMode,
     careFontScale: s.fontScale,
     careSpeechRate: s.speechRate,
     careAutoRead: s.autoRead,
     careRootClass: getRootClass(s),
-  })
+  }
+  if (!page.data || Object.keys(patch).some(k => page.data[k] !== patch[k])) page.setData(patch)
   // 自定义 tabBar 可能尚未挂载完成,拿不到实例就稍后重试一次
   if (!syncTabBar(page)) {
     setTimeout(() => syncTabBar(page), 120)

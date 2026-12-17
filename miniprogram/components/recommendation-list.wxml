@@ -1,0 +1,50 @@
+<view class="rc-panel">
+  <view class="rc-row rc-header">
+    <text>{{recHome ? '为你精选' : 'AI 推荐'}}</text>
+    <view class="rc-ask" bindtap="onAskRec">
+      <image class="rc-ai" src="/images/icons/ai-assistant.png" mode="aspectFit" />问 AI 助手
+    </view>
+  </view>
+  <view wx:if="{{hiddenId}}" class="rc-row rc-notice">已隐藏推荐<text bindtap="onUndo">撤销隐藏</text></view>
+  <block wx:if="{{recLoading}}">
+    <view class="rc-skeleton" wx:for="{{3}}" wx:key="*this"><view></view><view></view><view></view></view>
+  </block>
+  <view wx:elif="{{recError}}" class="rc-state">
+    <view>暂时无法加载推荐</view><view class="rc-link" bindtap="loadRecommendations">重新加载</view>
+  </view>
+  <block wx:elif="{{recommendations.length}}">
+    <view wx:for="{{recommendations}}" wx:key="content_id" class="rc-card {{speakIndex === index + recOffset ? 'speaking' : ''}}">
+      <view data-id="{{item.content_id}}" bindtap="onContentTap">
+        <view class="rc-top">
+          <view class="rc-cover">
+            <image wx:if="{{item.coverUrl}}" src="{{item.coverUrl}}" mode="aspectFill" binderror="onCoverError" data-id="{{item.content_id}}" />
+            <text wx:else>{{item.category}}</text>
+          </view>
+          <view class="rc-info">
+            <view class="rc-meta"><text class="rc-tag">{{item.label}}</text>{{item.typeName}} · {{item.durationText}}</view>
+            <view class="rc-title">{{item.title}}</view>
+          </view>
+        </view>
+        <view class="rc-row rc-progress">
+          <text>{{item.category}}</text>
+          <view class="rc-track"><view style="width: {{item.progress || 0}}%"></view></view>
+          <text>{{item.progressText}}</text>
+        </view>
+      </view>
+      <view class="rc-why" bindtap="onReason" data-id="{{item.content_id}}">{{item.reason}} <text class="rc-link">查看原因 ›</text></view>
+      <view class="rc-row rc-actions">
+        <view class="rc-start" data-id="{{item.content_id}}" bindtap="onContentTap">{{item.action}}</view>
+        <text bindtap="onReplace" data-id="{{item.content_id}}">换一条</text>
+        <text bindtap="onHideItem" data-id="{{item.content_id}}">不感兴趣</text>
+      </view>
+    </view>
+  </block>
+  <view wx:else class="rc-state">
+    <view>{{topic ? '没有匹配该专题的资料' : '本组暂无推荐'}}</view>
+    <view bindtap="onStudy" class="rc-link">去学习中心 ›</view>
+  </view>
+  <view class="rc-row rc-bottom" wx:if="{{!recLoading}}">
+    <view wx:if="{{recommendations.length && !recError}}" bindtap="onNext">换一批</view>
+    <view wx:if="{{recHome}}" bindtap="onMoreRecs">查看更多推荐 ›</view>
+  </view>
+</view>

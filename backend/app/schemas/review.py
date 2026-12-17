@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ReviewQuizQuestion(BaseModel):
@@ -35,6 +35,10 @@ class ReviewItemResponse(BaseModel):
     # card（要点卡片） / quiz（微测验）
     action: str = "card"
     wrong_count: int = 0
+    category: str = ""
+    correct_streak: int = 0
+    previous_answer: Optional[str] = None
+    original: Optional[ReviewQuizQuestion] = None
     quiz: Optional[ReviewQuizQuestion] = None
 
 
@@ -43,11 +47,17 @@ class ReviewTodayResponse(BaseModel):
     overdue: int = 0
     upcoming: int = 0
     total_pending: int = 0
+    completed_today: int = 0
+    tomorrow: int = 0
+    mastered_count: int = 0
     items: list[ReviewItemResponse] = []
 
 
 class ReviewSummaryResponse(BaseModel):
     total_pending: int = 0
+    upcoming: int = 0
+    mastered_count: int = 0
+    completed_today: int = 0
     due_today: int = 0
     overdue: int = 0
 
@@ -55,7 +65,7 @@ class ReviewSummaryResponse(BaseModel):
 class ReviewQuizSubmit(BaseModel):
     # 客户端实际作答的题目（可能是变式题，所以由客户端回传）
     question_id: int
-    answer: str
+    answer: str = Field(min_length=1, max_length=100)
 
 
 class ReviewAdvanceResponse(BaseModel):

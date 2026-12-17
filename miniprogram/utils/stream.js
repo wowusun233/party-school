@@ -1,3 +1,5 @@
+const store = require('../stores/userStore')
+const { authorized } = require('../services/session')
 const config = require('../config/index')
 
 // 一个汉字 3 字节，会被拆到两个分片里：用字节缓冲 + 手动 UTF-8 解码，
@@ -91,7 +93,7 @@ const FLUSH_INTERVAL = 60 // 增量攒 60ms 再回调一次，避免每个 token
 function streamNdjson(options) {
   const { url, data, onDelta, onAction, onSources, onDone, onError } = options
   const decoder = createUtf8Decoder()
-  const token = wx.getStorageSync('accessToken')
+  const generation = store.generation
 
   let lineBuffer = ''
   let pendingText = ''
@@ -104,7 +106,7 @@ function streamNdjson(options) {
       clearTimeout(flushTimer)
       flushTimer = null
     }
-    if (!pendingText) return
+    if (!pendingText || generation !== store.generation) return
     const text = pendingText
     pendingText = ''
     if (onDelta) onDelta(text)
@@ -115,17 +117,17 @@ function streamNdjson(options) {
     flushTimer = setTimeout(flush, FLUSH_INTERVAL)
   }
 
-  const task = wx.request({
+  const task = authorized({
     url: `${config.apiBase}${url}`,
     method: 'POST',
     data,
     header: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
     },
+    timeout: 60000,
     enableChunked: true,
     success: (res) => {
-      if (aborted) return
+      if (aborted || generation !== store.generation || done) return
       flush()
       if (res && res.statusCode >= 400) {
         if (onError) {
@@ -136,11 +138,11 @@ function streamNdjson(options) {
         }
         return
       }
-      if (!done && onDone) onDone({}) // 服务端没发 done 就断了：按正常结束处理
+      if (!done && onError) onError({ message: '连接中断，请重试' })
     },
     fail: (err) => {
-      if (aborted) return
-      if (onError) onError({ message: (err && err.errMsg) || '网络错误' })
+      if (aborted || generation !== store.generation || done) return
+      if (onError) onError({ message: /timeout/i.test(err && err.errMsg || '') ? '回答超时，请稍后重试。' : '网络连接中断，请检查网络后重试。' })
     },
   })
 
@@ -156,7 +158,7 @@ function streamNdjson(options) {
   }
 
   task.onChunkReceived((res) => {
-    if (aborted) return
+    if (aborted || generation !== store.generation || done) return
     lineBuffer += decoder(res.data)
     const lines = lineBuffer.split('\n')
     lineBuffer = lines.pop() || '' // 末段可能是半行，留到下次
@@ -170,6 +172,7 @@ function streamNdjson(options) {
       } catch (e) {
         continue // 脏分片直接跳过
       }
+      if (done) return
       if (payload.type === 'delta' && payload.text) {
         pendingText += payload.text
         scheduleFlush()
@@ -177,7 +180,7 @@ function streamNdjson(options) {
         // 动作按钮：由后端在正文发完之后、done 之前单独发出（不在正文里放标记）。
         // 路径已经过后端白名单校验，前端还会再校验一次（见 ai-float 的 AI_PATHS）。
         flush() // 先把已攒的正文吐出去，保证"文字在前、按钮在后"的视觉顺序
-        if (onAction) onAction({ label: payload.label || '', path: payload.path })
+        if (onAction) onAction({ label: payload.label || '', path: payload.path, params: payload.params })
       } else if (payload.type === 'sources' && Array.isArray(payload.items)) {
         // 参考资料来源：[{content_id, title, heading, text, score}]
         // 与 action 同理，正文先吐出去，保证「文字在前、资料在后」的顺序。
@@ -189,6 +192,7 @@ function streamNdjson(options) {
         flush()
         if (onDone) onDone(payload)
       } else if (payload.type === 'error') {
+        done = true
         flush()
         if (onError) onError({ message: payload.message || 'AI 生成中断，请重试' })
       }

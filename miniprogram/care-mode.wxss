@@ -525,20 +525,4 @@
 .care-ai-entry-icon { width: 26px; height: 26px; display: block; }
 .care-ai-entry-text { font-size: 20px; letter-spacing: 2px; }
 
-/* ── 入口按钮里的机器人脸 ──
-   与 care-ai-sheet 面板里那张是同一套画法(红底白脸),只是这里按钮本身是红的,
-   所以省掉外面的红圆、直接白脸 + 深红眼睛,视觉上和面板里那张是同一个东西。
-   页面自己定义这些 class 没问题:组件样式隔离挡的是"组件的样式往外漏"。 */
 .cae-robot { position: relative; width: 30px; height: 30px; flex: 0 0 auto; }
-.cae-an {
-  position: absolute; left: 13px; top: 0; width: 5px; height: 5px;
-  border-radius: 50%; background: #FFFDF5;
-}
-.cae-fa {
-  position: absolute; left: 3px; top: 6px; width: 24px; height: 19px;
-  border-radius: 6px; background: #FFFDF5;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-}
-.cae-ey { display: flex; gap: 3.5px; margin-bottom: 2px; }
-.cae-e { width: 4px; height: 7px; border-radius: 50%/40%; background: #A82A20; }
-.cae-mo { width: 7px; height: 2px; border-radius: 40%; background: #A82A20; }

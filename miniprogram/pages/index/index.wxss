@@ -1,3 +1,4 @@
+@import "../../components/recommendation-list.wxss";
 /* 问候卡：由整块红底改为纸白卡 + 朱红点缀（红当点缀，不当底色） */
 .welcome-card {
   background: #FFFFFF;
@@ -408,6 +409,7 @@
 
 /* 呼叫:主色实底,图标不加 filter(白字形直接用在红底上) */
 .care-tile.sos { background: #A32A29; border-color: #A32A29; }
+.care-tile-icon.color-icon,
 .care-tile.sos .care-tile-icon { filter: none; }
 .care-tile.sos .care-tile-text { color: #FFFDF5; }
 
@@ -1048,3 +1050,5 @@
   right: -8rpx;
   bottom: -6rpx;
 }
+
+.home-go { margin-left: 18rpx; font-size: 26rpx; color: #1677FF; flex-shrink: 0; }

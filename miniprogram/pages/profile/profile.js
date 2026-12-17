@@ -1,3 +1,4 @@
+const credentials = require('../../services/session-credentials')
 const api = require('../../services/api')
 const userStore = require('../../stores/userStore')
 const { ROLE_MAP } = require('../../utils/constants')
@@ -29,7 +30,7 @@ Page({
     // ── 关怀模式 ──
     careName: '',
     careOrg: '',
-    careStats: { minutes: 0, tests: 0, avgScore: 0 },
+    careStats: { minutes: 0, tests: 0, avgScore: null },
     speakParts: [],
     speakIndex: -1,
     speakText: '',
@@ -47,7 +48,8 @@ Page({
         url: '/subpkg-exam/results/index'
       },
       {
-        icon: '/images/icons/ic_ai.png',
+        icon: '/images/icons/ai-tutor.png',
+        colorIcon: true,
         title: 'AI评估报告',
         desc: '查看AI综合素质评估',
         url: '/subpkg-ai/evaluation/index'
@@ -59,7 +61,8 @@ Page({
         url: '/subpkg-ai/evaluation-history/index'
       },
       {
-        icon: '/images/icons/ic_recommend.png',
+        icon: '/images/icons/ai-float.png',
+        colorIcon: true,
         title: 'AI推荐',
         desc: '查看AI个性化推荐内容',
         url: '/subpkg-ai/recommendations/index'
@@ -67,17 +70,19 @@ Page({
     ]
   },
 
-  onLoad() {
-    this.loadUserInfo()
-  },
 
   onShow() {
+    const owner = require('../../stores/userStore').generation
+    if (owner !== this._owner) {
+      this._owner = owner
+      this.setData({ userInfo: null, avatarSrc: '', careName:'', careOrg:'', speakParts:[], speakText:'', careStats:{} })
+    }
     careModeUtil.applyCare(this)
     // 自定义 tabBar 组件内取不到当前页,必须由页面显式告知自己是谁
     careModeUtil.syncTabBar(this, 'profile')
     this.layoutCareButton()
     // Always refresh profile stats when returning to this tab
-    if (wx.getStorageSync('accessToken')) {
+    if (credentials.getAccess()) {
       this.loadUserInfo()
     }
   },
@@ -118,18 +123,19 @@ Page({
   // 自定义头像 404 时回退到性别默认头像
   onAvatarError() {
     const g = (this.data.userInfo && this.data.userInfo.gender) || ''
+    if (this.data.avatarSrc === defaultAvatar(g)) return
     this.setData({ avatarSrc: defaultAvatar(g), 'userInfo.avatar_url': '' })
   },
 
   async loadUserInfo() {
     const app = getApp()
-    if (!app.globalData.isLoggedIn && !wx.getStorageSync('accessToken')) return
+    if (!app.globalData.isLoggedIn && !credentials.getAccess()) return
 
     try {
-      const profile = await api.getProfile()
+      const profile = { ...await api.getProfile() }
       const roleName = ROLE_MAP[profile.role] || profile.role || '党员'
       const realAvatar = profile.avatar_url
-        ? resolveUrl(profile.avatar_url) + '?t=' + Date.now()
+        ? resolveUrl(profile.avatar_url)
         : ''
       profile.avatar_url = realAvatar
       this.setData({
@@ -138,7 +144,7 @@ Page({
         roleName
       })
       userStore.setUser(profile)
-      this.refreshCareView()
+      if (this.data.careMode) this.refreshCareView()
     } catch (e) {
       // Not logged in or error
     }
@@ -153,7 +159,7 @@ Page({
     const stats = {
       minutes: u.total_learning_minutes || 0,
       tests: u.completed_tests || 0,
-      avgScore: u.avg_score || 0
+      avgScore: u.completed_tests > 0 && u.avg_score != null ? u.avg_score : null
     }
     this.setData({
       careName: name,
@@ -163,7 +169,7 @@ Page({
       speakParts: [
         { text: (name + (org ? '，' + org : '')) + '。' },
         {
-          text: '累计学习' + stats.minutes + '分钟，完成考试' + stats.tests + '次，平均分' + stats.avgScore + '分。'
+          text: '累计学习' + stats.minutes + '分钟，完成考试' + stats.tests + '次。' + (stats.avgScore == null ? '暂无考试成绩。' : '平均分' + stats.avgScore + '分。')
         }
       ],
       speakText: speak.profileText({
@@ -192,7 +198,7 @@ Page({
       success: (res) => {
         if (res.confirm) {
           userStore.clearUser()
-          this.setData({ userInfo: null, roleName: '' })
+          wx.reLaunch({ url: '/pages/index/index' })
           wx.showToast({ title: '已退出登录', icon: 'success' })
         }
       }
