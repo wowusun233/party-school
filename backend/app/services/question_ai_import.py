@@ -40,12 +40,12 @@ MAX_IMPORT_ITEMS = 500
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 TYPE_LABELS = {"single_choice": "单选", "multi_choice": "多选", "true_false": "判断"}
 
-SYSTEM_PROMPT = """你是题库录入助手。请从用户给出的文本中识别所有试题，输出 JSON。
+BASE_PROMPT_HEAD = """你是题库录入助手。请从用户给出的文本中识别所有试题，输出 JSON。
 
 只输出一个 JSON 对象，不要输出解释文字：
 {"questions":[
   {"type":"single_choice|multi_choice|true_false",
-   "category":"分类名（如 党章党规、党史知识），原文没有就留空字符串",
+   "category":"分类名，必须从给定分类列表中选择",
    "difficulty":"easy|medium|hard，原文没写就填 medium",
    "stem":"题干，不包含选项和答案",
    "options":{"A":"选项内容","B":"...","C":"...","D":"..."},
@@ -61,6 +61,32 @@ SYSTEM_PROMPT = """你是题库录入助手。请从用户给出的文本中识�
 4. 答案必须来自原文；原文没写答案就留空字符串，不要推测。
 5. 不要把说明文字、标题、分数说明当成题目。
 6. 没有识别到题目时返回 {"questions":[]}。"""
+
+
+def build_system_prompt(categories: list[str] | None = None) -> str:
+    if categories:
+        names = "、".join(categories)
+        return BASE_PROMPT_HEAD.replace(
+            "分类名，必须从给定分类列表中选择",
+            f"分类名，必须从以下分类中选择最贴切的一个：{names}；实在都不合适就填「未分类」",
+        )
+    return BASE_PROMPT_HEAD
+
+
+SYSTEM_PROMPT = build_system_prompt(None)
+
+
+def match_category(name: str, categories: list[str]) -> str:
+    """把 AI 给的分类名对齐到现有分类（精确 → 包含 → 原样）。"""
+    n = str(name or "").strip()
+    if not n or not categories:
+        return n
+    if n in categories:
+        return n
+    for c in categories:
+        if n in c or c in n:
+            return c
+    return n
 
 
 # ── 文本提取 ────────────────────────────────────────────────────────────────
@@ -156,14 +182,15 @@ def _parse_ai_content(content: str) -> list[dict]:
     return []
 
 
-async def _ask_ai(text: str) -> list[dict]:
+async def ask_json(system_prompt: str, user_text: str, max_tokens: int = 4000) -> Any:
+    """通用：发一段系统提示 + 用户文本，解析 JSON 返回（dict 或 list）。"""
     from ai_models import create_client, get_model  # noqa: PLC0415
 
     client = create_client()
     model = get_model()
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": text},
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_text},
     ]
     try:
         try:
@@ -171,23 +198,42 @@ async def _ask_ai(text: str) -> list[dict]:
                 model=model,
                 messages=messages,
                 temperature=0,
-                max_tokens=4000,
+                max_tokens=max_tokens,
                 response_format={"type": "json_object"},
                 timeout=AI_TIMEOUT_SECONDS,
             )
-        except Exception:  # noqa: BLE001 — 模型/SDK 不支持 json_object 时退回普通调用
+        except Exception:  # noqa: BLE001
             resp = await client.chat.completions.create(
                 model=model,
                 messages=messages,
                 temperature=0,
-                max_tokens=4000,
+                max_tokens=max_tokens,
                 timeout=AI_TIMEOUT_SECONDS,
             )
         content = (resp.choices[0].message.content or "").strip()
-        return _parse_ai_content(content)
+        if content.startswith("```"):
+            content = re.sub(r"^```[a-zA-Z]*\s*", "", content)
+            content = re.sub(r"\s*```$", "", content)
+        try:
+            return json.loads(content)
+        except Exception:  # noqa: BLE001
+            m = re.search(r"[\[{][\s\S]*[\]}]", content)
+            return json.loads(m.group(0)) if m else None
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ai_question_import] AI 调用失败: %s", exc)
         raise BadRequestException(f"AI 识别失败：{exc}") from exc
+
+
+async def _ask_ai(text: str, categories: list[str] | None = None) -> list[dict]:
+    data = await ask_json(build_system_prompt(categories), text)
+    if isinstance(data, list):
+        return [x for x in data if isinstance(x, dict)]
+    if isinstance(data, dict):
+        for key in ("questions", "items", "data", "list"):
+            v = data.get(key)
+            if isinstance(v, list):
+                return [x for x in v if isinstance(x, dict)]
+    return []
 
 
 # ── 规范化 ──────────────────────────────────────────────────────────────────
@@ -266,7 +312,7 @@ def _norm_answer(qtype: str, answer: str) -> str:
     return letters[0] if letters else ""
 
 
-def _normalize_question(raw: Any) -> tuple[dict | None, str | None]:
+def _normalize_question(raw: Any, categories: list[str] | None = None) -> tuple[dict | None, str | None]:
     if not isinstance(raw, dict):
         return None, "题目格式不是对象"
 
@@ -291,7 +337,7 @@ def _normalize_question(raw: Any) -> tuple[dict | None, str | None]:
     q: dict[str, Any] = {
         "type": qtype,
         "type_label": TYPE_LABELS.get(qtype, qtype),
-        "category": str(raw.get("category") or raw.get("category_name") or "").strip(),
+        "category": match_category(str(raw.get("category") or raw.get("category_name") or "").strip(), categories or []),
         "difficulty": _norm_difficulty(raw.get("difficulty")),
         "stem": stem,
         "options": options,
@@ -320,8 +366,14 @@ def _normalize_question(raw: Any) -> tuple[dict | None, str | None]:
 # ── 对外：解析上传文件 ──────────────────────────────────────────────────────
 
 
-async def parse_upload(file) -> dict[str, Any]:
+async def _load_category_names(db: AsyncSession) -> list[str]:
+    rows = (await db.execute(select(QuestionCategory))).scalars().all()
+    return [c.name for c in rows if c.name]
+
+
+async def parse_upload(file, db: AsyncSession | None = None) -> dict[str, Any]:
     filename = getattr(file, "filename", "") or ""
+    categories = await _load_category_names(db) if db is not None else []
     data = await file.read()
     if not data:
         raise BadRequestException("文件为空")
@@ -337,7 +389,7 @@ async def parse_upload(file) -> dict[str, Any]:
     errors: list[dict] = []
     for i, ch in enumerate(chunks, 1):
         try:
-            raw_questions.extend(await _ask_ai(ch))
+            raw_questions.extend(await _ask_ai(ch, categories))
         except BadRequestException as exc:
             if len(chunks) == 1:
                 raise
@@ -345,7 +397,7 @@ async def parse_upload(file) -> dict[str, Any]:
 
     questions: list[dict] = []
     for raw in raw_questions:
-        q, err = _normalize_question(raw)
+        q, err = _normalize_question(raw, categories)
         if q:
             questions.append(q)
         elif err:
@@ -387,15 +439,18 @@ async def import_questions(db: AsyncSession, items: list, user_id: int) -> dict[
                 qtype, q["answer"], [{"key": k, "text": v} for k, v in options.items()]
             )
 
-            category_id = None
-            if q["category"]:
-                cat = (
-                    await db.execute(
-                        select(QuestionCategory).where(QuestionCategory.name == q["category"])
-                    )
-                ).scalar_one_or_none()
-                if cat:
-                    category_id = cat.id
+            categories = await _load_category_names(db)
+            cat_name = match_category(q["category"], categories) or "未分类"
+            cat = (
+                await db.execute(
+                    select(QuestionCategory).where(QuestionCategory.name == cat_name)
+                )
+            ).scalar_one_or_none()
+            if cat is None:
+                cat = QuestionCategory(name=cat_name, sort_order=99)
+                db.add(cat)
+                await db.flush()
+            category_id = cat.id
 
             question = Question(
                 category_id=category_id,

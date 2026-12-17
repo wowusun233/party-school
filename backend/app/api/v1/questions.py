@@ -82,12 +82,13 @@ async def batch_import_questions(
 @router.post("/ai-parse", response_model=dict)
 async def ai_parse_questions(
     file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
     _admin=Depends(get_panel_admin),
 ):
     """AI 智能识别 Word/文本题库：只解析不落库，返回逐题列表供管理员确认。"""
     from app.services import question_ai_import  # noqa: PLC0415
 
-    return await question_ai_import.parse_upload(file)
+    return await question_ai_import.parse_upload(file, db)
 
 
 @router.post("/ai-import", response_model=dict)
