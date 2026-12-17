@@ -171,12 +171,16 @@ async def _apply_progress(
         db.add(record)
         await db.flush()
 
-    # 当日该内容的累计学习秒数（含本次之前的流水）
+    # 当日该内容的学习秒数（含本次之前的流水）。
+    # 按「同一内容 + 同一任务」统计：同一篇文章可能同时挂在多个学习任务下，
+    # 各自的记录独立推进，不能因为另一条任务已累计到上限就把这条也卡住。
+    task_cond = StudyLog.task_id.is_(None) if task_id is None else StudyLog.task_id == task_id
     day_used = (
         await db.execute(
             select(func.coalesce(func.sum(StudyLog.seconds), 0)).where(
                 StudyLog.user_id == user_id,
                 StudyLog.content_id == content.id,
+                task_cond,
                 StudyLog.created_at >= _day_start(),
             )
         )

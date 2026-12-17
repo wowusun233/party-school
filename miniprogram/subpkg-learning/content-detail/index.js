@@ -334,7 +334,10 @@ Page({
     let elapsed = this.lastHeartbeatTime ? Math.max(0, Math.floor((now - this.lastHeartbeatTime) / 1000)) : 0
     this.lastHeartbeatTime = this.lastHeartbeatTime ? this.lastHeartbeatTime + elapsed * 1000 : now
     if (this.data.contentType === 'article') {
-      const idle = now - (this.lastScrollAt || now) >= 90000 && !this.data.reading
+      // 只读不滚动不算挂机：已读到要求的比例（读完）后不再暂停计时；
+      // 中段允许较长停留（3 分钟）再判定为闲置，避免慢读的人被误伤。
+      const reached = (this.data.readRatio || 0) >= REQUIRED_READ
+      const idle = !reached && now - (this.lastScrollAt || now) >= 180000 && !this.data.reading
       if (!this._unloaded && idle !== this.data.pausedTip) this.setData({ pausedTip: idle })
       if (idle && !manual) return Promise.resolve(false)
       if (idle) elapsed = 0
