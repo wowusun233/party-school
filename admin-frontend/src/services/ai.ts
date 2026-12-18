@@ -21,6 +21,10 @@ export interface QueryResult {
   source: string
   chart_config?: {
     type: string; key: string; x_field?: string; title?: string; max?: number
+    reason?: string
+    allowed?: string[]
+    profile?: boolean
+    temporal?: boolean
     board?: 'org' | 'personal'
     period?: 'day' | 'week' | 'month' | 'all'
     limit?: number
@@ -57,8 +61,8 @@ export const aiAPI = {
   deleteConversation: (id: number) => request.delete(`/ai/nl-query/${id}`),
 }
 
-export async function download(path: string, name: string) {
-  const blob = await request.get<unknown, Blob>(path,{responseType:'blob'})
+export async function download(path: string, name: string, body?: { indices?: number[]; png?: string }) {
+  const blob = body ? await request.post<unknown, Blob>(path,body,{responseType:'blob'}) : await request.get<unknown, Blob>(path,{responseType:'blob'})
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = name

@@ -11,6 +11,11 @@ class NLQueryRequest(BaseModel):
     org_id: int | None = None
 
 
+class QueryViewExport(BaseModel):
+    indices: list[int] = Field(min_length=1, max_length=300)
+    png: str | None = Field(default=None, max_length=4000000)
+
+
 class NLQueryResponse(BaseModel):
     model_config = {"from_attributes": True}
     id: int | None = None

@@ -17,6 +17,10 @@ from app.models.user import User
 from app.services.learning_metrics import NAMES, today, collect, evaluate, pct, avg
 from app.services.leaderboard_query import BOARD, board_plan, board_result, wants_board
 
+from app.services.chart_recommender import recommend, TYPES
+from app.services.query_series import series
+from app.services.learning_metrics import duration
+
 CACHE = {}
 _revision = 0
 
@@ -58,6 +62,8 @@ def period(q, old):
                 if now.month >= 2 else date(now.year-1,9,1)), now
     if "今年" in q:
         return date(now.year,1,1), now
+    if "近半年" in q or "近六个月" in q:
+        return shift(month,-5), now
     if re.search("近[三3]个?月", q):
         return shift(now,-3)+timedelta(days=1), now
     m = re.search(r"近(\d{1,3}|七|三十|九十)[日天]", q)
@@ -70,13 +76,13 @@ def period(q, old):
 
 
 RULES = {
-    "人数": "有多少人|成员数|组织人数|支部人数|学员人数|参与人数|多少名成员",
+    "人数": "学习人数|有多少人|成员数|组织人数|支部人数|学员人数|参与人数|多少名成员",
     "异常": "时长.*(成绩|考试)|异常", "内容": "文章|内容热度|阅读量", "成长": "进步|成长",
     "错题": "错误率|错题|易错", "复习": "复习", "任务": "逾期.*任务|任务.*逾期|未完成|没完成|未学完|没学完",
-    "未学": "没有学习|未学习|没学习|没学过|没学|没看|不活跃|零学习",
+    "未学": "没有学习|未学习|没学习|没学过|没学|没看|不活跃|零学习|未学人员|长期未学",
     "总结": "总结|建议|汇报|改进|培训", "报告": "最新(?:有效)?(?:评估)?报告|历史平均|历史报告|评分依据|最新评估",
     "画像": "六维|画像|学习表现|学得|学习情况|评估|评分", "练习": "练习|正确率|刷题",
-    "考试": "考试|通过率|及格率|成绩|均分", "时长": "时长|活跃|学了多久|学了多长",
+    "考试": "考试|通过率|及格率|成绩|均分", "时长": "热力图|学习时段|时长|活跃|学了多久|学了多长",
     "完成": "完成|任务|进度|学完|学习率"
 }
 
@@ -118,12 +124,15 @@ async def plan(db, user, body):
         raise BadRequestException("请输入查询问题")
     if re.search(r"电话|手机|邮箱|密码|身份证|账号|联系方式|住址|证件|密钥|\d{11}|SQL|SELECT|DELETE|DROP|UPDATE|INSERT|ALTER|TRUNCATE",q,re.I):
         raise BadRequestException("仅支持授权学习统计，不能查询敏感信息或直接执行语句")
+    if old and not body.user_id and not body.org_id and any(name in q for name in TYPES) and re.fullmatch(
+            r"(?:请|帮我|用|改成|换成|切换到|换|看|查看|以|显示|展示|一下|[，。？！、]|" + "|".join(TYPES) + ")+",q) and "热力图" not in q:
+        return old, [], body.query_text
     previous_board = old.get("kind") == BOARD
     if wants_board(q, metric(q), previous_board):
         return await board_plan(db, user, body, q, old if previous_board else {}, org_aliases)
     if previous_board:
         old = {k: old[k] for k in ("members", "org") if old.get(k) is not None}
-    compare = bool(re.search("同比|环比|比较|和上个?月.*比|对比上",q))
+    compare = bool(re.search("同比|环比|(?:和|与)上个?月|对比上|上个?月.*比较|和上期|与上期",q))
     try:
         base = re.sub(r"(和|与|对比)上个?月", "", q) if compare else q
         start, end = period(base, old)
@@ -212,6 +221,27 @@ async def plan(db, user, body):
         kind=="考试" and old.get("aggregate") and not c["group"] and not c.get("uid") and "学员" not in q)
     c["score_order"] = bool(re.search("均分|平均分|成绩",q) or
                             (old.get("score_order") and kind == "考试" and not re.search("通过率|及格率",q)))
+    if kind in ("时长","考试","练习","完成") and re.search("各学员|学员排名|学员排行|每位学员",q):
+        c["group"] = False
+    if kind == "画像" and c.get("org") and not c.get("uid") and "学员" not in q:
+        c["group"] = True
+    if kind == "练习" and "正确率" in q and not re.search("排名|排行|学员|明细|最高|最低",q) and not c["group"] and not c.get("uid"):
+        c["aggregate"] = True
+    if kind == "完成" and not c["group"] and not c.get("uid") and not re.search("学员|排名|排行|明细|名单",q):
+        c["aggregate"] = True
+    bucket = ""
+    if re.search("热力图|时段|每小时",q):
+        bucket = "hour"
+    elif re.search("每天|每日|逐日|按天|按日|趋势|走势|逐月|每月|按月|累计学习人数|学习时长变化",q) and not compare:
+        bucket = "month" if re.search("每月|逐月|按月|近半年",q) else "day"
+    if bucket and (kind not in ("时长","人数") or compare or c["group"] and re.search("各支部|各组织",q)
+                   or bucket=="hour" and (kind=="人数" or "累计" in q)):
+        raise BadRequestException("时间序列支持单一范围的学习时长或学习人数，热力图仅支持学习时长。")
+    if bucket:
+        c["group"] = False
+    c["bucket"] = bucket
+    c["cumulative"] = "累计" in q
+    c["participants"] = kind == "人数" and "学习人数" in q
     c["heavy"] = 3 if "大量" in q else 1
     c["contrast"] = "高" in q and "低" in q
     c["selected"] = None
@@ -282,6 +312,9 @@ async def analyze(db, c, start, end):
                                       for d in (log.evidence or {}).get("details",[]))
             rows.append((uid,row))
         return rows,"综合分",by_id
+    if c.get("bucket"):
+        timed, metric_key = await series(db, people, start, end, c["bucket"], c["cumulative"], kind=="人数")
+        return timed, metric_key, by_id
     if kind == "人数":
         from app.services.participation import organization_stats
         for p in people:
@@ -293,7 +326,7 @@ async def analyze(db, c, start, end):
                                   参与考试=stats["exam_participants"], 参与练习=stats["practice_participants"],
                                   同期有效评估=stats["evaluation_count"])))
         c["group"] = True
-        return rows, "人数", by_id
+        return rows, "参与学习" if c.get("participants") else "人数", by_id
     weights = await get_eval_weights(db, read_only=True) if kind in (*NAMES.values(),"画像") else None
     facts = {}
     for i in range(0,len(people),200):
@@ -335,6 +368,8 @@ async def analyze(db, c, start, end):
         if kind in ("完成","总结"):
             row.update({"任务完成率%":pct(done,len(tasks)),"已完成":done,"已分配":len(tasks),
                         "活跃人数":sum(bool(x["active"]) for x in ms),"学员数":len(ms),"有效秒数":total("seconds")})
+            overdue = sum(t["late"] and not t["done"] for t in tasks)
+            row.update(待完成=len(tasks)-done-overdue, 已逾期=overdue)
         elif kind=="任务":
             for t in tasks:
                 if not t["done"] and (not c["overdue"] or t["late"]):
@@ -402,13 +437,14 @@ async def run(db,user,body):
     else:
         start,end = date.fromisoformat(c["start"]),date.fromisoformat(c["end"])
         rows,key,users = await analyze(db,c,start,end)
-        rows = ordered(rows,key,c["low"])
+        if not c.get("bucket"):
+            rows = ordered(rows,key,c["low"])
         if c["group"] and rows and (c["low"] or c["high"]) and rows[0][1][key] is not None:
             c["selected"] = rows[0][0]
             rows = rows[:1]
         if kind=="成长":
             rows=rows[:10]
-        if not c["group"] and kind not in ("内容","错题"):
+        if not c.get("bucket") and not c["group"] and kind not in ("内容","错题"):
             c["members"] = list(dict.fromkeys(i for i,_ in rows[:300] if i))
         label = ("历史平均" if c["average"] else "最新报告") if kind=="报告" else f"{start} 至 {end} 北京时间"
         if kind == "报告":
@@ -444,11 +480,11 @@ async def run(db,user,body):
         if c["overdue"]:
             filters.append("逾期")
         answer = f"共 {len(rows)} 条记录" + ("，展示前300条" if len(rows)>300 else "")
-        if values:
+        if values and data[0].get(key) is not None:
             answer+=f"。{next(iter(data[0].values()))}的{key}为 {data[0][key]}。"
         elif not data:
             answer = "当前范围没有匹配记录，请扩大日期、调整组织或取消筛选。"
-        else:
+        elif not values:
             answer += f"，{key}暂无数据。"
         advice = {"人数":"参与人数按项目独立去重，同一人可能参加多项活动。","练习":"从正确率较低的学员开始安排错题复习。","复习":"优先提醒积压最多的学员分批复习。",
                   "考试":"结合未通过的考试安排专项辅导。","内容":"检查阅读量与完成率的差异，拆分过长的内容。",
@@ -460,11 +496,36 @@ async def run(db,user,body):
         analysis = f"{key}有 {len(values)} 条有效记录。"
         if values:
             analysis+=f"均值 {avg(values)}，最高 {max(values)}，最低 {min(values)}。"
+        if key.endswith("有效秒数") and values:
+            answer = answer.split("。")[0] + f"。最高学习时长为{duration(max(values))}。"
+            analysis = f"平均学习时长{duration(round(avg(values)))}，最高{duration(max(values))}，最低{duration(min(values))}。"
+            if not c.get("bucket") and kind=="时长":
+                analysis += f"其中 {values.count(0)} 条记录的有效学习时长为零。"
+                if len(values)>1 and sum(values):
+                    analysis += f"最高一项占总时长的 {pct(max(values),sum(values))}%。"
+                if values.count(0):
+                    advice = "请核对零时长人员的学习任务与有效学习记录。"
+            if c.get("bucket")=="hour":
+                top = max(data,key=lambda r:r[key])
+                analysis += f"累计时长最高的时段为{top['日期']} {top['时段']}起的一小时。"
+        if c.get("bucket"):
+            advice = ""
+            if c["bucket"] != "hour" and len(values)>1:
+                fmt = duration if key.endswith("有效秒数") else lambda v: f"{v}人"
+                analysis = f"{data[0]['日期']}为{fmt(values[0])}，{data[-1]['日期']}为{fmt(values[-1])}。"
+        if not values:
+            advice = ""
+        if kind=="未学" and data:
+            days = (end-start).days+1
+            analysis = f"所选 {days} 天内，{len(rows)} 名学员没有有效学习、内容完成或复习记录。"
+            advice = "建议先核对入学日期与任务安排，再按需提醒。"
         if kind=="总结" and data:
             r=data[0]
             analysis+=f"所选范围共{r['学员数']}人，活跃{r['活跃人数']}人，分配任务{r['已分配']}人次，完成{r['已完成']}人次。"
         if c["compare"] and kind != "报告" and rows:
-            analysis+=f"本期 {len(rows)} 条，对照期 {len(prev)} 条，数量变化 {len(rows)-len(prev):+d}。"
+            changes = [r["变化"] for _,r in rows if r["变化"] is not None]
+            analysis += (f"可比较 {len(changes)} 项，上升 {sum(v>0 for v in changes)} 项，下降 {sum(v<0 for v in changes)} 项。"
+                         if changes else "没有可比较的同期数据。")
         if kind == "报告":
             suggestions = ["查看历史平均分", "最新有效报告", "近30天六维画像"]
         elif c["group"]:
@@ -472,15 +533,20 @@ async def run(db,user,body):
                            if c.get("selected") else ["哪个支部最低？", "哪个支部最高？"])
         else:
             suggestions = ["和上个月比较一下", "本月必修任务逾期未完成", "自主练习正确率最低的学员"]
+        if kind == "时长" and not c.get("bucket"):
+            suggestions = ["近30天每天的学习时长趋势", "学习时段热力图", "各支部学习时长占比"]
+        if kind == "未学":
+            suggestions = ["这些人的学习任务完成率","这些人的考试通过率"]
         result=dict(answer_text=answer,data=data,filters=filters,analysis=analysis,advice=advice if data else "",
-                    source=NOTES.get(kind,"按评估服务当前规则与数据库权重计算，组织按有效学员等权平均"),
-                    chart_config=dict(type="radar" if kind=="画像" and len(data)==1 else "horizontal" if len(data)>6 else "bar", key=key),
+                    source="按北京时间统计有效学习心跳，每次最多20秒，人数按周期去重。" if c.get("bucket") else NOTES.get(kind,"按评估服务当前规则与数据库权重计算，组织按有效学员等权平均"),
+                    chart_config=dict(key=key),
                     stats={"有效记录":len(values),"均值":avg(values),"最高":max(values),"最低":min(values)} if values else {},
                     suggested_questions=suggestions)
         if stamp==_revision:
             if len(CACHE)>=64:
                 CACHE.pop(next(iter(CACHE)))
             CACHE[cache_key]=(before,result,c)
+    result = dict(result, chart_config=recommend(q, result["data"], result["chart_config"], kind, NAMES.values()))
     log=AiNlQueryLog(user_id=user.id,query_text=q,query_params=dict(verified=True,context=c),
                      response_data=result,elapsed_ms=int(1000*(time.monotonic()-before)),is_success=True)
     db.add(log)

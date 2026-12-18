@@ -12,7 +12,7 @@ from app.schemas.ai import (
     EvaluationRequest, EvaluationResponse,
     FollowupRequest,
     FollowupResponse,
-    NLQueryRequest,
+    NLQueryRequest, QueryViewExport,
     NLQueryResponse,
     QuestionAnalysisRequest,
     QuestionAnalysisResponse,
@@ -110,6 +110,27 @@ async def query_export(log_id: int, format: Literal["xlsx","pdf"], db: AsyncSess
         return excel(result["data"])
     from app.services.learning_pdf import query_pdf
     return await run_in_threadpool(query_pdf, log.query_text, result)
+
+
+@router.post("/nl-query/history/{log_id}/view")
+async def export_view(log_id: int, format: Literal["xlsx","pdf"], body: QueryViewExport,
+                      db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+    from app.services.learning_query import snapshot
+    from app.services.learning_export import excel
+    from app.core.exceptions import BadRequestException
+    from fastapi.concurrency import run_in_threadpool
+    log = await snapshot(db, user, log_id)
+    rows = log.response_data["data"]
+    if len(set(body.indices)) != len(body.indices) or any(i < 0 or i >= len(rows) for i in body.indices):
+        raise BadRequestException("筛选范围无效")
+    selected = [rows[i] for i in body.indices]
+    if format == "xlsx":
+        return await run_in_threadpool(excel, selected)
+    from app.services.learning_pdf import query_pdf
+    result = dict(log.response_data, data=selected)
+    if len(selected) != len(rows):
+        result.update(answer_text=f"筛选后共 {len(selected)} 条记录。", analysis="", advice="")
+    return await run_in_threadpool(query_pdf, log.query_text, result, body.png)
 
 
 @router.get("/evaluation/history/{log_id}/pdf")

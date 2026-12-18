@@ -105,6 +105,30 @@ async def check_api():
                 return res.json()
             r = await query("近7天各支部学习完成率")
             assert [row["任务完成率%"] for row in r["data"]] == [100,0]
+            trend = await query("近7天每天学习时长趋势")
+            assert trend["chart_config"]["type"] == "line"
+            assert [v["有效秒数"] for v in trend["data"]] == [20,0,0,0,0,0,0]
+            assert (await query("换成面积图",parent_id=trend["id"]))["chart_config"]["type"] == "area"
+            heat = await query("近7天学习时段热力图")
+            assert heat["chart_config"]["type"] == "heatmap"
+            assert len(heat["data"]) == 168 and sum(v["有效秒数"] for v in heat["data"]) == 20
+            assert (await query("近7天学习任务完成率"))["chart_config"]["type"] == "gauge"
+            assert (await query("近7天各支部任务完成状态分布"))["chart_config"]["type"] == "stacked"
+            assert (await query("本月与上月各支部学习时长对比"))["chart_config"]["type"] == "grouped"
+            assert (await query("用饼图展示各支部考试平均分"))["chart_config"]["type"] not in ("pie","ring")
+            view_url = f"/ai/nl-query/history/{r['id']}/view"
+            selected = await client.post(view_url+"?format=xlsx",json={"indices":[1]})
+            sheet = load_workbook(BytesIO(selected.content)).active
+            assert sheet.max_row == 2 and sheet["A2"].value == "第二党支部"
+            for indices in [[-1],[2],[1,1]]:
+                assert (await client.post(view_url+"?format=xlsx",json={"indices":indices})).status_code == 400
+            from PIL import Image
+            import base64
+            buffer = BytesIO()
+            Image.new("RGB",(100,60),"blue").save(buffer,format="PNG")
+            img = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+            exported = await client.post(view_url+"?format=pdf",json={"indices":[0],"png":img})
+            assert exported.content.startswith(b"%PDF")
             low = await query("哪个支部最低？",parent_id=r["id"])
             missed = await query("列出这个支部未完成的人",parent_id=low["id"])
             assert [row["学员"] for row in missed["data"]] == ["李四"]
@@ -127,6 +151,7 @@ async def check_api():
             for q in ("查学员手机号", "2026-13-32的考试通过率", "SELECT 学习时长"):
                 assert (await client.post("/ai/nl-query",json={"query_text":q})).status_code == 400
             app.dependency_overrides[get_current_user] = lambda: other
+            assert (await client.post(view_url+"?format=xlsx",json={"indices":[0]})).status_code == 404
             assert (await client.get(url)).status_code == 404
             assert (await client.get(url+"/export?format=xlsx")).status_code == 404
             app.dependency_overrides[get_current_user] = lambda: first

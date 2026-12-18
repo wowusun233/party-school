@@ -137,13 +137,39 @@ def render(title, story):
                     headers={"Content-Disposition": "attachment; filename=report.pdf"})
 
 
-def query_pdf(question, result):
+def chart_image(png):
+    import base64
+    from PIL import Image, UnidentifiedImageError
+    from reportlab.platypus import Image as PDFImage
+    from app.core.exceptions import BadRequestException
+    try:
+        if not png.startswith("data:image/png;base64,"):
+            raise ValueError
+        raw = BytesIO(base64.b64decode(png.split(",",1)[1], validate=True))
+        with Image.open(raw, formats=["PNG"]) as image:
+            w, h = image.size
+            if w*h > 10000000 or w > 6000 or h > 6000:
+                raise ValueError
+            clean = BytesIO()
+            image.convert("RGB").save(clean, format="PNG")
+        clean.seek(0)
+        scale = min(WIDTH/w, 490/h)
+        return PDFImage(clean, width=w*scale, height=h*scale)
+    except (ValueError, OSError, UnidentifiedImageError, Image.DecompressionBombError, SyntaxError):
+        raise BadRequestException("图表图片无效或尺寸过大") from None
+
+
+def query_pdf(question, result, png=None):
     rows = result["data"]
     story = [paragraph(question, 15, BLUE), paragraph(" · ".join(result.get("filters") or []), 9, MUTED)]
     for label, field in [("查询结果", "answer_text"), ("数据分析", "analysis"),
                          ("培训建议", "advice"), ("统计口径", "source")]:
         if result.get(field):
             story.extend([paragraph(label, 12, BLUE, True), paragraph(result[field])])
-    story.extend(overview(rows, result.get("chart_config") or {}))
+    config = result.get("chart_config") or {}
+    if png:
+        story.extend([paragraph("当前图表 · 来自浏览器视图", 11, BLUE, True), chart_image(png)])
+    elif config.get("type") not in ("table", "heatmap", "card"):
+        story.extend(overview(rows, config))
     story.extend(tables(rows))
     return render("数智党校 · AI 查询报告", story)

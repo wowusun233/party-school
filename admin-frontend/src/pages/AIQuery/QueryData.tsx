@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Button, Descriptions, Empty, Input, Modal, Pagination, Segmented, Select, Table } from 'antd'
+import { message, Switch, Button, Descriptions, Empty, Input, Modal, Pagination, Segmented, Select, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { TableOutlined, TrophyOutlined } from '@ant-design/icons'
 import type { QueryResult, QuerySelection } from '../../services/ai'
-import { chartData, QueryChart } from './QueryChart'
+import { download } from '../../services/ai'
+import { chartData, QueryChart, duration } from './QueryChart'
 
 type Row = QueryResult['data'][number]
 type OnQuery = (text: string, choice?: QuerySelection) => void
@@ -41,14 +42,21 @@ function compare(a: Row, b: Row, { key, order }: Sort) {
   return order === 'ascend' ? delta : -delta
 }
 
-export function QueryData({ result, onQuery }: { result: QueryResult; onQuery: OnQuery }) {
+export function QueryData({ result, onQuery, capture }: {
+  capture?: React.MutableRefObject<(() => string | undefined) | null>
+  result: QueryResult
+  onQuery: OnQuery
+}) {
   const { data, chart_config: config } = result
   const [search, setSearch] = useState('')
   const [filters, setFilters] = useState<Record<string, string[]>>({})
   const [sort, setSort] = useState<Sort>()
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(10)
-  const [view, setView] = useState('全部')
+  const [view, setView] = useState(config?.reason ? '智能视图' : '全部')
+  const [chosen,setChosen] = useState<string[]>([])
+  const [pin,setPin] = useState(true)
+  const [expanded,setExpanded] = useState(!!config?.reason?.match(/指定图形|占比图需要/))
   const [detail, setDetail] = useState<Row>()
   const [metric, setMetric] = useState(config?.key ?? '')
   const ranked = data[0].名次 != null
@@ -62,14 +70,38 @@ export function QueryData({ result, onQuery }: { result: QueryResult; onQuery: O
   const start = (page - 1) * size
   const visible = rows.slice(start, start + size)
   const range = (start + 1) + '–' + (start + visible.length) + ' / ' + rows.length + ' 条'
-  const plot = chartData({ ...result, data: visible, chart_config: config && { ...config, key: metric } },
-    rows.length > size || rows.length !== data.length ? range : '')
+  const temporal = config?.temporal
+  const chartRows = temporal ? data.filter(r=>rows.includes(r)) : visible
+  const plot = chartData({ ...result, data: chartRows, chart_config: config && { ...config, key: metric } },
+    temporal ? '筛选范围共 ' + rows.length + ' 条' : rows.length > size || rows.length !== data.length ? range : '')
+  const smart = view === '智能视图'
+  const card = smart && config?.type === 'card'
+  const tableOnly = view === '表格' || smart && config?.type === 'table'
+  const pinned = (k:string)=>pin && ['学员','组织','名次'].includes(k)
+  const shown = keys.filter(k=>!chosen.length || chosen.includes(k)).sort((a,b)=>Number(pinned(b))-Number(pinned(a)))
+  const display = (k:string, v:Row[string]) => typeof v==='number' && (k.endsWith('有效秒数') ||
+    (metric.endsWith('有效秒数') && ['对照期','变化'].includes(k))) ? duration(v) : v ?? '暂无数据'
+  const exportRows = (format:string,png?:string) => download('/ai/nl-query/history/'+result.id+'/view?format='+format,
+    '学习统计-'+result.id+'.'+format,{indices:(png ? chartRows : rows).map(r=>data.indexOf(r)),png})
+    .catch(()=>message.error('导出失败，请重试'))
+  const summary = (k:string) => {
+    const nums = rows.map(r=>r[k]).filter((v):v is number=>typeof v==='number')
+    if (!nums.length || k==='名次') return null
+    const sum=nums.reduce((a,b)=>a+b,0)
+    const total=['有效秒数','已完成','已分配','待完成','已逾期','积分','完成篇数','学习分钟'].includes(k)
+    return <div className="query-explanation">
+      {total && <>合计 {display(k,sum)}<br/></>}
+      均值 {display(k,Number((sum/nums.length).toFixed(2)))}<br/>
+      最高 {display(k,Math.max(...nums))}<br/>最低 {display(k,Math.min(...nums))}
+    </div>
+  }
   const orgId = detail && config?.org_by_rank?.[String(detail.名次)]
-  const columns: ColumnsType<Row> = keys.map(key => ({
-    title: key, dataIndex: key, key, width: key === '评分依据' ? 360 : key === '名次' ? 86 : 132,
+  const columns: ColumnsType<Row> = shown.map(key => ({
+    fixed: pinned(key) ? 'left' : undefined,
+    title: key.replace('有效秒数','学习时长'), dataIndex: key, key, width: key === '评分依据' ? 360 : key === '名次' ? 86 : 132,
     sorter: true, sortOrder: sort?.key === key ? sort.order : null,
     render: value => key === '名次' ? <span className="query-rank" data-rank={value}>{value}</span>
-      : value ?? '暂无数据',
+      : display(key,value),
   }))
   const active = term || Object.values(filters).some(values => values.length) || sort
   return (
@@ -77,7 +109,7 @@ export function QueryData({ result, onQuery }: { result: QueryResult; onQuery: O
       <Modal title="记录明细" getContainer={false} open={!!detail} footer={null}
         onCancel={() => setDetail(undefined)}>
         <Descriptions column={1} bordered items={Object.entries(detail || {}).map(([key, value]) =>
-          ({ key, label: key, children: value ?? '暂无数据' }))} />
+          ({ key, label: key.replace('有效秒数','学习时长'), children: display(key,value) }))} />
         {orgId && <Button type="primary" style={{ marginTop: 16 }} onClick={() => {
           setDetail(undefined)
           onQuery('查看' + detail?.组织 + '个人榜', { org_id: orgId })
@@ -97,30 +129,47 @@ export function QueryData({ result, onQuery }: { result: QueryResult; onQuery: O
           {active && <Button type="link" onClick={() => {
             setFilters({}); setSearch(''); setSort(undefined); setPage(1)
           }}>重置筛选和排序</Button>}
-          {config && <Segmented options={['全部', '图表', '表格']} value={view} onChange={setView} />}
+          {config && <Segmented options={['智能视图','全部', '图表', '表格']} value={view} onChange={setView} />}
         </div>
         <div className="query-fields">
           {metrics.length > 1 && view !== '表格' &&
             <Segmented aria-label="图表指标" options={metrics} value={metric} onChange={setMetric} />}
+          {result.id && <Button disabled={!rows.length} onClick={()=>exportRows('xlsx')}>导出筛选结果 XLSX</Button>}
+          {view !== '图表' && <>
+            <Select mode="multiple" allowClear maxTagCount={1} placeholder="显示全部列" style={{width:185}}
+              value={chosen} options={keys.map(value=>({value,label:value.replace('有效秒数','学习时长')}))} onChange={setChosen}/>
+            <Switch checked={pin} onChange={setPin} checkedChildren="已固定标识列" unCheckedChildren="固定标识列"/>
+          </>}
           <span aria-live="polite">{rows.length ? range : '无匹配记录'}</span>
           {rows.length > 0 && data.length > 10 && <Pagination size="small" current={page} pageSize={size}
             total={rows.length} showSizeChanger={{ getPopupContainer: node => node.parentElement! }} pageSizeOptions={[5, 10, 20]}
             onChange={(p, s) => { setPage(size === s ? p : 1); setSize(s) }} />}
         </div>
+        {config?.reason && <div className="query-explanation">
+          <Button type="link" size="small" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+            智能推荐 · {expanded?'收起原因':'查看原因'}</Button>
+          {expanded && config.reason}
+          {smart && config.type==='table' && ' 已优先显示明细表格。'}
+          {temporal && ' 图表按时间顺序展示筛选范围，表格分页。'}
+        </div>}
         {ranked && <div className="query-explanation">
-          名次按小程序{config?.key}排名保留。图表和表格显示同一页，导出文件包含全部查询结果。
+          名次按小程序{config?.key}排名保留。图表和表格显示同一页，筛选导出包含全部匹配记录。
         </div>}
       </section>
       {!visible.length ? <Empty description="没有匹配的记录，请调整筛选条件" /> : <>
-        {view !== '表格' && (plot
-          ? <QueryChart plot={plot} onDetail={setDetail} />
+        {card && <section className="ai-answer"><div className="ai-block-head">{metric.replace('有效秒数','学习时长')}</div>
+          <strong style={{fontSize:28}}>{display(metric,visible[0][metric])}</strong></section>}
+        {!tableOnly && !card && (plot
+          ? <QueryChart capture={capture} key={metric+'-'+plot.initial} plot={plot} exportPdf={result.id ? png=>exportRows('pdf',png) : undefined} onDetail={setDetail} />
           : view === '图表' && <Empty description="本页没有可绘图的数值" />)}
         {view !== '图表' && (
           <div className="table-card">
             <div className="ai-block-head" style={{ padding: '18px 20px' }}>
               <TableOutlined />查询数据 <span className="query-explanation">点击行查看明细</span>
             </div>
-            <Table<Row> columns={columns} dataSource={visible} pagination={false} scroll={{ x: 'max-content' }}
+            <Table<Row> summary={()=> <Table.Summary.Row>{shown.map((k,i)=>
+              <Table.Summary.Cell key={k} index={i}>{i===0 && '筛选汇总'}{summary(k)}</Table.Summary.Cell>)}</Table.Summary.Row>}
+              columns={columns} dataSource={visible} pagination={false} scroll={{ x: 'max-content' }}
               rowKey={row => data.indexOf(row)}
               onRow={row => ({ style: { cursor: 'pointer' }, onClick: () => setDetail(row) })}
               onChange={(_, __, sorter) => {

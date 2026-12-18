@@ -13,6 +13,7 @@ import {
   BulbOutlined,
   DeleteOutlined,
 } from '@ant-design/icons'
+import { duration } from './QueryChart'
 import { QueryData, BoardControls } from './QueryData'
 import assistantIcon from '../../assets/ai-assistant.png'
 import welcomeIcon from '../../assets/ai-float.png'
@@ -31,6 +32,9 @@ const EXAMPLE_QUERIES = [
   { text: '各支部通过率对比' },
   { text: '本月活跃学员排名' },
   { text: '各支部学习时长统计' },
+  { text: '近30天每天的学习时长趋势' },
+  { text: '各支部学习时长占比' },
+  { text: '本月学习时段热力图' },
   { text: '内容热度排名' },
   { text: '考试平均分排行' },
 ]
@@ -89,6 +93,16 @@ export default function AIQuery() {
   const [selection, setSelection] = useState<QuerySelection>({})
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const busy = useRef(false)
+  const capture = useRef<(() => string | undefined) | null>(null)
+
+  function exportAll(format: string) {
+    if (!result?.id) return
+    const png = format === 'pdf' ? capture.current?.() : undefined
+    const base = '/ai/nl-query/history/' + result.id
+    const path = base + (png ? '/view' : '/export') + '?format=' + format
+    download(path, '学习统计-' + result.id + '.' + format,
+      png ? {png,indices:result.data.map((_,i)=>i)} : undefined).catch(()=>message.error('导出失败'))
+  }
   const container = useRef<HTMLDivElement>(null)
   const [historySearch, setHistorySearch] = useState('')
 
@@ -338,7 +352,7 @@ export default function AIQuery() {
                 {renderFormattedText(result.answer_text)}
                 <div style={{display:'flex', gap:28, flexWrap:'wrap'}}>
                   {Object.entries(result.stats || {}).map(([key,value]) =>
-                    <Statistic key={key} title={key} value={value} />)}
+                    <Statistic key={key} title={key} value={key!=='有效记录' && result.chart_config?.key.endsWith('有效秒数') ? duration(value) : value} />)}
                 </div>
                 <div style={{display:'flex', flexWrap:'wrap', gap:8, marginTop:12}}>
                   {result.choices?.map(({label, ...ids}) => <Button key={label}
@@ -354,9 +368,7 @@ export default function AIQuery() {
                     <Button onClick={() => aiAPI.favorite(result.id!).then(loadHistory).catch(() => message.error('收藏更新失败'))}>
                       {history.find(h => h.id === result.id)?.favorite ? '取消收藏' : '收藏'}
                     </Button>
-                    {['xlsx','pdf'].map(format => <Button key={format} onClick={() =>
-                      download(`/ai/nl-query/history/${result.id}/export?format=${format}`, `学习统计-${result.id}.${format}`)
-                        .catch(() => message.error('导出失败'))}>导出全部 {format.toUpperCase()}</Button>)}
+                    {['xlsx','pdf'].map(format => <Button key={format} onClick={() => exportAll(format)}>导出全部 {format.toUpperCase()}</Button>)}
                   </>}
                 </div>
               </section>
@@ -366,7 +378,7 @@ export default function AIQuery() {
               <BoardControls config={result.chart_config} onQuery={handleSubmit} />
             )}
             {!!result.data.length && (
-              <QueryData key={result.id} result={result} onQuery={handleSubmit} />
+              <QueryData capture={capture} key={result.id} result={result} onQuery={handleSubmit} />
             )}
             {result.analysis && <section className="ai-answer"><b>数据分析</b><p>{result.analysis}</p>
               {result.advice && <><b>培训建议</b><p>{result.advice}</p></>}</section>}
