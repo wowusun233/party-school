@@ -1,0 +1,84 @@
+.ai-answer.query-chart {
+  flex: none;
+  padding: 18px 20px 12px;
+  border-left: 1px solid var(--c-border);
+}
+.query-chart-tools, .query-chart-modes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.query-chart-tools {
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--c-border);
+}
+.query-chart-tools .ant-btn { margin-left: auto; }
+.query-chart-modes button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  cursor: pointer;
+  border-radius: 7px;
+  border: 0;
+  color: #50627a;
+  background: transparent;
+}
+.query-chart-modes button:hover { background: #f0f5fc; }
+.query-chart-modes button[aria-pressed=true] {
+  background: #e6efff;
+  color: #1b59b1;
+  font-weight: 600;
+}
+.query-chart-note {
+  color: #667990;
+  text-align: center;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.ai-history-item[aria-current=true] {
+  background: var(--c-primary-soft);
+  box-shadow: inset 3px 0 var(--c-primary);
+}
+.ai-result { flex: none; }
+.ai-result:fullscreen { padding: 20px; }
+.ai-result > .table-card, .ai-result > .ai-answer { flex: none; }
+.ai-answer.board-tools, .ai-answer.query-controls {
+  padding: 14px 20px;
+  border-left: 1px solid var(--c-border);
+}
+.board-tools, .query-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.board-tools .ai-block-head { margin-right: auto; }
+.board-tools .ant-select { width: 112px; }
+.query-fields + .query-fields { margin-top: 12px; }
+.query-fields .ant-input-affix-wrapper { flex: 1 1 190px; max-width: 350px; }
+.query-fields .ant-select-multiple { width: 180px; }
+.query-fields .ant-segmented-group { flex-wrap: wrap; }
+.query-fields > .ant-segmented:last-child,
+.query-fields > span[aria-live] { margin-left: auto; }
+.query-fields > span[aria-live], .query-explanation {
+  color: #586b84;
+  font-size: 12px;
+  font-weight: 400;
+}
+.query-controls .query-explanation { margin-top: 10px; }
+.query-rank {
+  display: inline-block;
+  min-width: 26px;
+  text-align: center;
+  border-radius: 7px;
+  line-height: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.query-rank[data-rank="1"] { color: #905309; background: #fff1cb; }
+.query-rank[data-rank="2"] { color: #405a7b; background: #e6edf7; }
+.query-rank[data-rank="3"] { color: #96452c; background: #ffe9db; }

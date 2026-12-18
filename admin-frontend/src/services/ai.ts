@@ -19,7 +19,14 @@ export interface QueryResult {
   analysis: string
   advice: string
   source: string
-  chart_config?: { type: string; key: string }
+  chart_config?: {
+    type: string; key: string; x_field?: string; title?: string; max?: number
+    board?: 'org' | 'personal'
+    period?: 'day' | 'week' | 'month' | 'all'
+    limit?: number
+    scoped?: boolean
+    org_by_rank?: Record<string, number>
+  }
   suggested_questions: string[]
 }
 

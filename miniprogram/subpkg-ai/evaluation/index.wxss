@@ -26,22 +26,33 @@
 .hero-score-ring {
   width: 200rpx; height: 200rpx; position: relative;
   display: flex; align-items: center; justify-content: center;
-  margin-bottom: 20rpx;
+  margin-bottom: 20rpx; border-radius: 50%;
+  background: #F5EDDF;
+  box-shadow: 0 7rpx 20rpx rgba(161,109,34,.12);
 }
+.ring-green { background: #E6F1EA; box-shadow: 0 7rpx 20rpx rgba(41,102,70,.12); }
+.ring-empty { background: #EBEBE7; box-shadow: none; }
+.ring-arc, .ring-tip { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border-radius: 50%; }
+.ring-tip::before {
+  content: ""; position: absolute; top: 0; left: 92rpx;
+  width: 16rpx; height: 16rpx; border-radius: 50%; background: #B4791F;
+}
+.ring-start::before { background: #F4C365; }
+.ring-green .ring-tip::before { background: #3F7A4F; }
+.ring-green .ring-start::before { background: #78BE99; }
 .ring-bg {
-  position: relative; /* 只写 z-index 而元素是 static 时，真机内核对 flex 子项不一定生效 */
-  z-index: 2; /* 分数必须画在进度弧之上，否则被扇形盖住 */
-  width: 170rpx; height: 170rpx; border-radius: 50%;
-  /* 圆心必须不透明：半透明底挡不住扇形，弧会一直铺到圆心上压住分数 */
-  background: linear-gradient(rgba(217,66,52,0.06), rgba(217,66,52,0.06)), #FFFFFF;
+  position: relative; z-index: 2;
+  width: 168rpx; height: 168rpx; border-radius: 50%;
+  background: linear-gradient(160deg, #FFFFFF 24%, #FFF8E9);
+  box-shadow: inset 0 0 0 6rpx #fff, inset 0 0 0 8rpx #F7EDD8;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-.ring-score { font-size: 56rpx; color: #D94234; line-height: 1; font-family: 'Times New Roman', Georgia, 'Songti SC', SimSun, serif; }
-.ring-unit { font-size: 24rpx; color: #6B665C; margin-top: 4rpx; }
-.ring-arc {
-  position: absolute; top: 0; left: 0; width: 200rpx; height: 200rpx;
-  border-radius: 50%;
-}
+.ring-green .ring-bg { background: linear-gradient(160deg,#FFF 24%,#F0FAF4); box-shadow: inset 0 0 0 6rpx #fff, inset 0 0 0 8rpx #E5F3EA; }
+.ring-empty .ring-bg { background: #FFF; box-shadow: none; }
+.ring-score { font: 700 55rpx/1.1 "DIN Alternate", "Helvetica Neue", Arial, sans-serif; letter-spacing: -2rpx; color: #955511; }
+.ring-green .ring-score { color: #286445; }
+.ring-empty .ring-score { color: #827D74; }
+.ring-unit { font-size: 23rpx; color: #716754; margin-top: 5rpx; }
 .hero-level { font-size: 36rpx; color: #24211C; letter-spacing: 2rpx; margin-bottom: 6rpx; }
 .hero-date { font-size: 24rpx; color: #9A948A; }
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Table,
   Button,
@@ -7,7 +7,6 @@ import {
   Input,
   Select,
   TreeSelect,
-  Tree,
   Popconfirm,
   Space,
   message,
@@ -28,6 +27,7 @@ import type { DataNode } from 'antd/es/tree'
 import { orgAPI } from '../../services/organization'
 import { ORG_TYPE_MAP } from '../../utils/constants'
 import PageHeader from '../../components/PageHeader'
+import MemberTree from './MemberTree'
 import StatusPill from '../../components/StatusPill'
 
 interface OrgRecord {
@@ -312,32 +312,6 @@ export default function Organization() {
     },
   ]
 
-  // ─── Tree View Data ──────────────────────────────
-  const antTreeData: DataNode[] = useMemo(() => {
-    function convert(nodes: OrgRecord[]): DataNode[] {
-      return nodes.map((node) => ({
-        title: (
-          <span>
-            {node.name}
-            <StatusPill
-              tone={node.org_type === 'party_committee' ? 'red' : 'blue'}
-              noDot
-              style={{ marginLeft: 8 }}
-            >
-              {ORG_TYPE_MAP[node.org_type] || node.org_type}
-            </StatusPill>
-            <span style={{ color: 'var(--c-text-faint)', fontSize: 12, marginLeft: 6 }}>
-              {node.member_count || 0} 人
-            </span>
-          </span>
-        ),
-        key: node.id,
-        children: node.children ? convert(node.children) : undefined,
-      }))
-    }
-    return convert(treeData)
-  }, [treeData])
-
   // ─── Render ──────────────────────────────────────
   return (
     <div className="page-enter">
@@ -349,6 +323,7 @@ export default function Organization() {
           <>
             <span style={{ fontSize: 12.5, color: 'var(--c-text-muted)' }}>视图</span>
             <Switch
+              aria-label="切换表格和组织树"
               checkedChildren={<UnorderedListOutlined />}
               unCheckedChildren={<ApartmentOutlined />}
               checked={viewMode === 'table'}
@@ -403,19 +378,8 @@ export default function Organization() {
 
       {/* ── Tree View ───────────────────────────── */}
       {viewMode === 'tree' && (
-        <div className="table-card" style={{ padding: 20 }}>
-          {loading ? (
-            <Spin style={{ display: 'block', marginTop: 40 }} />
-          ) : antTreeData.length === 0 ? (
-            <Empty description="暂无组织数据" />
-          ) : (
-            <Tree
-              showLine={{ showLeafIcon: false }}
-              defaultExpandAll
-              treeData={antTreeData}
-              style={{ background: 'transparent' }}
-            />
-          )}
+        <div className="table-card">
+          {loading && !treeData.length ? <Spin /> : <MemberTree tree={treeData} reload={loadData} />}
         </div>
       )}
 

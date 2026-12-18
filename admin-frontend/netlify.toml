@@ -11,6 +11,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/uploads/*"
+  to = "https://humanities-deviant-depend-submitted.trycloudflare.com/uploads/:splat"
+  status = 200
+  force = true
+
 # SPA 前端路由回退(放最后)
 [[redirects]]
   from = "/*"

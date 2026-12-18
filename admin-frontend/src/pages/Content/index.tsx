@@ -46,6 +46,10 @@ import StatusPill from '../../components/StatusPill'
 import type { PillTone } from '../../components/StatusPill'
 
 // ---- Types ----
+function coverSource(path: string) {
+  return new URL(path, new URL(import.meta.env.VITE_API_BASE_URL || '/api/v1', window.location.origin)).href
+}
+
 interface ContentItem {
   id: number
   title: string
@@ -113,6 +117,7 @@ export default function Content() {
   const [submitting, setSubmitting] = useState(false)
   const [detectLoading, setDetectLoading] = useState(false)
   const [form] = Form.useForm()
+  const cover = Form.useWatch('cover_image_url', form)
   const [formContentType, setFormContentType] = useState<'article' | 'video'>('article')
 
   // Options
@@ -375,14 +380,14 @@ export default function Content() {
   const handleAiPreview = async (item: any, idx: number) => {
     setAiPreviewing(idx)
     try {
-      const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+      const res: any = item.preview ?? await collectAPI.preview({ url: item.url, source_key: item.source_key })
       setAiPreviewData({ title: item.title, ...res })
       setAiPreviewOpen(true)
       // 抓到字数后回写到列表项,卡片底部就能显示"正文 N 字"
       if (typeof res?.chars === 'number') {
         setAiItems((prev) =>
           prev.map((it, i) =>
-            i === idx ? { ...it, chars: res.chars, too_short: !!res.too_short } : it
+            i === idx && it.url === item.url ? { ...it, chars: res.chars, too_short: !!res.too_short, preview: res } : it
           )
         )
       }
@@ -405,7 +410,7 @@ export default function Content() {
     }
     setAiFilling(true)
     try {
-      const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+      const res: any = item.preview ?? await collectAPI.preview({ url: item.url, source_key: item.source_key })
 
       // 正文过少(视频/图集页)先让用户确认,避免把没有内容的页面发成学习材料
       if (res?.too_short) {
@@ -433,6 +438,7 @@ export default function Content() {
         title: item.title,
         content_type: 'article',
         body_text: res?.body || '',
+        cover_image_url: res?.cover_image_url || '',
         summary: item.summary || '',
         source: res?.source || item.source_name || '',
         category_id: catId,
@@ -463,7 +469,7 @@ export default function Content() {
       return
     }
 
-    type Got = { item: any; body: string; source: string; short: boolean }
+    type Got = { item: any; cover: string; body: string; source: string; short: boolean }
     const ready: Got[] = []
     const shortList: Got[] = []
     const failed: { title: string; why: string }[] = []
@@ -479,13 +485,14 @@ export default function Content() {
         const item = aiItems[idx]
         if (!item) continue
         try {
-          const res: any = await collectAPI.preview({ url: item.url, source_key: item.source_key })
+          const res: any = item.preview ?? await collectAPI.preview({ url: item.url, source_key: item.source_key })
           if (!res?.body) {
             failed.push({ title: item.title, why: res?.warning || '抓不到正文' })
           } else {
             const got: Got = {
               item,
               body: res.body,
+              cover: res.cover_image_url || "",
               source: res.source || item.source_name || '',
               short: !!res.too_short,
             }
@@ -543,6 +550,7 @@ export default function Content() {
               title: g.item.title,
               content_type: 'article',
               body_text: g.body,
+              cover_image_url: g.cover || undefined,
               summary: g.item.summary || '',
               source: g.source,
               category_id: categories.find((c) => c.name === g.item.category)?.id,
@@ -1015,8 +1023,14 @@ export default function Content() {
           )}
 
           <Form.Item name="cover_image_url" label="封面图片">
-            <Input placeholder="图片URL或上传本地图片" />
+            <Input allowClear placeholder="图片URL或上传本地图片" />
           </Form.Item>
+          {cover?.startsWith('/uploads/images/article-') && (
+            <Form.Item label="采集封面">
+              <img src={coverSource(cover)} alt="采集封面" style={{ maxWidth: '100%', maxHeight: 164, borderRadius: 8 }} />
+              <Button type="link" onClick={() => form.setFieldValue('cover_image_url', '')}>移除封面</Button>
+            </Form.Item>
+          )}
           <Form.Item label="上传封面图片">
             <Upload
               listType="picture-card"
@@ -1074,6 +1088,9 @@ export default function Content() {
         width={820}
         footer={<Button onClick={() => setAiPreviewOpen(false)}>关闭</Button>}
       >
+        {aiPreviewData?.cover_image_url
+          ? <img src={coverSource(aiPreviewData.cover_image_url)} alt="原文封面" style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8 }} />
+          : <p>未找到可用封面，导入后可手动上传。</p>}
         {aiPreviewData?.warning && (
           <div
             style={{
@@ -1190,7 +1207,7 @@ export default function Content() {
             智能检索
           </Button>
           <span style={{ marginLeft: 12, fontSize: 12, color: '#8A94A6' }}>
-            AI 会自动筛选相关内容、生成摘要并建议分类
+            AI 筛选文章、生成摘要并建议分类，导入时自动提取可用封面
           </span>
 
           {aiSearched && (
@@ -1225,6 +1242,7 @@ export default function Content() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <Checkbox checked={aiPicked.includes(idx)} onClick={(e) => e.stopPropagation()} onChange={() => toggleAiPick(idx)} />
                       <span style={{ fontSize: 14, fontWeight: 600, flex: 1 }}>{item.title}</span>
+                      {item.preview?.cover_image_url && <Tag color="green">已提取封面</Tag>}
                       {item.relevance > 0 && (
                         <Tag color={item.relevance >= 80 ? 'green' : 'default'}>
                           相关度 {item.relevance}%

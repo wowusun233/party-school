@@ -63,3 +63,16 @@ class OrgStatisticsResponse(BaseModel):
     completion_rate: float
     avg_test_score: float | None
     pass_rate: float | None = None
+
+
+class OrgMember(BaseModel):
+    model_config = {"from_attributes": True}
+    id: int
+    real_name: str
+    username: str
+    role: str
+    status: str
+
+
+class MemberTransfer(BaseModel):
+    target_org_id: int

@@ -1,6 +1,5 @@
 """Generate in-memory exports from authorized snapshots only."""
 from io import BytesIO
-import textwrap
 
 from fastapi.responses import Response
 
@@ -49,29 +48,5 @@ def report_lines(report):
 
 
 def pdf(title, lines):
-    # Standard PDF Chinese CID font, no host font paths or external conversion services.
-    text = [part for line in lines if line for part in textwrap.wrap(str(line), 39)]
-    pages = [text[i:i+31] for i in range(0,len(text),31)] or [[]]
-    kids = " ".join(f"{5+2*i} 0 R" for i in range(len(pages)))
-    objects = ["<< /Type /Catalog /Pages 2 0 R >>",
-               f"<< /Type /Pages /Count {len(pages)} /Kids [{kids}] >>",
-               "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [4 0 R] >>",
-               "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>"]
-    for i, page in enumerate(pages):
-        stream = "BT /F 18 Tf 48 785 Td 0.08 0.28 0.52 rg "
-        for line in [f"{title}    {i+1}/{len(pages)}", *page]:
-            stream += f"<{line.encode('utf-16-be').hex()}> Tj 0 -23 Td /F 12 Tf 0.1 0.16 0.23 rg\n"
-        stream += "ET"
-        objects.extend([f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 3 0 R >> >> /Contents {6+2*i} 0 R >>",
-                        f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"])
-    out = bytearray(b"%PDF-1.4\n")
-    offsets = []
-    for i,obj in enumerate(objects,1):
-        offsets.append(len(out))
-        out.extend(f"{i} 0 obj\n{obj}\nendobj\n".encode())
-    start = len(out)
-    out.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
-    for off in offsets:
-        out.extend(f"{off:010d} 00000 n \n".encode())
-    out.extend(f"trailer << /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n".encode())
-    return Response(bytes(out), media_type="application/pdf", headers={"Content-Disposition":"attachment; filename=report.pdf"})
+    from app.services.learning_pdf import paragraph, render
+    return render(title, [paragraph(line) for line in lines if line])

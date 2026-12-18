@@ -266,14 +266,6 @@ async def fetch_body(client: httpx.AsyncClient, source: Source, url: str) -> str
     return body
 
 
-# ── 说明 ────────────────────────────────────────────────────────────────
-# 曾经实现过「正文保留图片 + 图片下载到本地 + 视频直链识别」,
-# 实测可用但采集一篇要多下 8 张图(每张几十 KB),且多数党媒视频页是播放器
-# 嵌入、取不到直链。产品上确定**只采纯文字**,故相关代码已移除。
-# 若日后要恢复:思路是把正文 HTML 里的 <img> 下载到 uploads/collected/ 后改写地址
-# (外链图在小程序里受域名白名单限制,真机加载不出来)。
-
-
 # ── 图文采集:正文 HTML + 图片 + 视频 ──────────────────────────────────────
 
 IMG_SKIP_RE = re.compile(
@@ -293,7 +285,7 @@ def _scope_html(html: str, source: Source) -> str:
     """尽量把 HTML 收敛到正文区域(用于抽图/抽视频)。取不到就返回全文。"""
     for pat in list(source.body_patterns) + BODY_SCOPE_PATTERNS:
         m = re.search(pat, html, re.S | re.I)
-        if m and len(m.group(1)) > 400:
+        if m and (len(m.group(1)) > 400 or "<img" in m.group(1).lower()):
             return m.group(1)
     return html
 

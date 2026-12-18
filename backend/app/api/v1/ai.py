@@ -102,14 +102,14 @@ async def favorite(log_id: int, db: AsyncSession = Depends(get_db), user=Depends
 async def query_export(log_id: int, format: Literal["xlsx","pdf"], db: AsyncSession = Depends(get_db),
                        user=Depends(get_panel_admin)):
     from app.services.learning_query import snapshot
-    from app.services.learning_export import excel, pdf
+    from app.services.learning_export import excel
+    from fastapi.concurrency import run_in_threadpool
     log = await snapshot(db, user, log_id)
     result = log.response_data
     if format == "xlsx":
         return excel(result["data"])
-    return pdf("党校学习统计", [log.query_text, *result["filters"],result["answer_text"], result["analysis"],
-                              result["advice"], result["source"],
-                              *["  ".join(f"{k} {v}" for k,v in r.items() if v is not None) for r in result["data"]]])
+    from app.services.learning_pdf import query_pdf
+    return await run_in_threadpool(query_pdf, log.query_text, result)
 
 
 @router.get("/evaluation/history/{log_id}/pdf")

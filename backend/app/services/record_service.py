@@ -369,6 +369,8 @@ async def get_leaderboard(
     period: str = "week",
     scope: str = "all",
     limit: int = 50,
+    *,
+    org_id: int | None = None,
 ) -> dict[str, Any]:
     """学习排行榜。
 
@@ -400,7 +402,8 @@ async def get_leaderboard(
         eligible_member(),
     )
     if scope == "org":
-        uq = uq.where(User.org_id == current_user.org_id, User.org_id.isnot(None))
+        target = current_user.org_id if org_id is None else org_id
+        uq = uq.where(User.org_id == target, User.org_id.isnot(None))
     users = (await db.execute(uq)).scalars().all()
 
     rows = []

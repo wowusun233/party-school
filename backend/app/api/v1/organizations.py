@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_current_admin, get_current_user, get_db, get_panel_admin, get_panel_user, require_role
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.organization import (
-    OrgCreate, OrgResponse, OrgStatisticsResponse, OrgTreeResponse, OrgUpdate,
+    OrgMember, MemberTransfer, OrgCreate, OrgResponse, OrgStatisticsResponse, OrgTreeResponse, OrgUpdate,
 )
 from app.services import org_service
 
@@ -38,7 +38,7 @@ async def get_org_tree(
     current_user=Depends(get_panel_user),
 ):
     """Return the full org tree (nested roots with children)."""
-    return await org_service.get_org_tree(db)
+    return await org_service.get_org_tree(db, all_accounts=current_user.role in ("super_admin", "admin"))
 
 
 @router.get("/{org_id}", response_model=OrgResponse)
@@ -90,3 +90,20 @@ async def get_org_statistics(
 ):
     result = await org_service.get_org_statistics(db, org_id)
     return result
+
+
+@router.get("/{org_id}/members", response_model=PaginatedResponse[OrgMember])
+async def list_members(
+    org_id: int, keyword: str = "", params: PaginationParams = Depends(),
+    db: AsyncSession = Depends(get_db), _admin=Depends(get_panel_admin),
+):
+    return await org_service.list_members(db, org_id, keyword.strip(), params)
+
+
+@router.put("/{org_id}/members/{user_id}", response_model=MessageResponse)
+async def transfer_member(
+    org_id: int, user_id: int, body: MemberTransfer,
+    db: AsyncSession = Depends(get_db), _admin=Depends(get_panel_admin),
+):
+    await org_service.transfer_member(db, org_id, user_id, body.target_org_id)
+    return MessageResponse(message="已调整所属组织")

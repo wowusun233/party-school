@@ -15,6 +15,7 @@ from app.models.ai_log import AiEvaluationLog, AiNlQueryLog
 from app.models.organization import Organization
 from app.models.user import User
 from app.services.learning_metrics import NAMES, today, collect, evaluate, pct, avg
+from app.services.leaderboard_query import BOARD, board_plan, board_result, wants_board
 
 CACHE = {}
 _revision = 0
@@ -117,6 +118,11 @@ async def plan(db, user, body):
         raise BadRequestException("请输入查询问题")
     if re.search(r"电话|手机|邮箱|密码|身份证|账号|联系方式|住址|证件|密钥|\d{11}|SQL|SELECT|DELETE|DROP|UPDATE|INSERT|ALTER|TRUNCATE",q,re.I):
         raise BadRequestException("仅支持授权学习统计，不能查询敏感信息或直接执行语句")
+    previous_board = old.get("kind") == BOARD
+    if wants_board(q, metric(q), previous_board):
+        return await board_plan(db, user, body, q, old if previous_board else {}, org_aliases)
+    if previous_board:
+        old = {k: old[k] for k in ("members", "org") if old.get(k) is not None}
     compare = bool(re.search("同比|环比|比较|和上个?月.*比|对比上",q))
     try:
         base = re.sub(r"(和|与|对比)上个?月", "", q) if compare else q
@@ -384,15 +390,17 @@ async def run(db,user,body):
     c,choices,q = await plan(db,user,body)
     if choices:
         return dict(answer_text="找到多个匹配项，请选择后继续", choices=choices, data=[])
-    start,end = date.fromisoformat(c["start"]),date.fromisoformat(c["end"])
     kind = c["kind"]
     stamp = _revision
     cache_key = (id(db.get_bind()), user.id, str(c))
     saved = CACHE.get(cache_key)
-    if saved and before-saved[0]<30 and not body.replay_id:
+    if kind == BOARD:
+        result = await board_result(db, user, c)
+    elif saved and before-saved[0]<30 and not body.replay_id:
         result = saved[1].copy()
         c = saved[2].copy()
     else:
+        start,end = date.fromisoformat(c["start"]),date.fromisoformat(c["end"])
         rows,key,users = await analyze(db,c,start,end)
         rows = ordered(rows,key,c["low"])
         if c["group"] and rows and (c["low"] or c["high"]) and rows[0][1][key] is not None:

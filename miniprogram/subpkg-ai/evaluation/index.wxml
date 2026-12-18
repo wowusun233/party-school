@@ -22,12 +22,14 @@
     <view class="hero-card {{speakIndex === 0 ? 'speaking' : ''}}">
       <view class="hero-bg"></view>
       <view class="hero-content">
-        <view class="hero-score-ring">
+        <view class="hero-score-ring {{missing ? 'ring-empty' : totalScore >= 80 ? 'ring-green' : ''}}">
+          <view class="ring-arc" wx:if="{{!missing && totalScore > 0}}" style="background: conic-gradient({{totalScore >= 80 ? '#78BE99' : '#F4C365'}} 0deg, {{scoreColor}} {{totalScore * 3.6}}deg, transparent {{totalScore * 3.6}}deg)"></view>
+          <view wx:if="{{!missing && totalScore > 0}}" class="ring-tip ring-start"></view>
+          <view wx:if="{{!missing && totalScore > 0 && totalScore < 100}}" class="ring-tip" style="transform: rotate({{totalScore * 3.6}}deg)"></view>
           <view class="ring-bg">
             <text class="ring-score">{{missing?'—':totalScore}}</text>
             <text class="ring-unit">分</text>
           </view>
-          <view class="ring-arc" style="background: conic-gradient({{scoreColor}} 0deg {{totalScore * 3.6}}deg, #EDE6CE {{totalScore * 3.6}}deg 360deg)"></view>
         </view>
         <text class="hero-level">{{scoreLevel}}</text>
         <text class="comparison">{{comparison}}</text>

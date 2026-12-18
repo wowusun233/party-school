@@ -34,7 +34,7 @@ async def get_orgs(
     )
 
 
-async def get_org_tree(db: AsyncSession) -> list[dict]:
+async def get_org_tree(db: AsyncSession, *, all_accounts: bool = False) -> list[dict]:
     """Return the full org tree (roots with nested children) as dicts."""
     # Fetch all orgs with member counts
     result = await db.execute(
@@ -42,12 +42,11 @@ async def get_org_tree(db: AsyncSession) -> list[dict]:
     )
     all_orgs = list(result.scalars().all())
 
-    # Count members for each org
-    member_counts_result = await db.execute(
-        select(User.org_id, func.count(User.id))
-        .where(eligible_member())
-        .group_by(User.org_id)
-    )
+    # 组织管理按直属账号计数，公开注册树仍沿用原统计范围。
+    counts = select(User.org_id, func.count(User.id)).group_by(User.org_id)
+    if not all_accounts:
+        counts = counts.where(eligible_member())
+    member_counts_result = await db.execute(counts)
     member_counts = dict(member_counts_result.all())
 
     # Build dicts
@@ -277,3 +276,30 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
         "avg_test_score": avg_test_score,
         "pass_rate": pass_rate,
     }
+
+
+async def list_members(db: AsyncSession, org_id: int, keyword: str, params: PaginationParams):
+    query = select(User).where(User.org_id == org_id).order_by(User.id)
+    if keyword:
+        query = query.where(User.real_name.contains(keyword, autoescape=True) |
+                            User.username.contains(keyword, autoescape=True))
+    return await paginate(db=db, query=query, page=params.page, page_size=params.page_size)
+
+
+async def transfer_member(db: AsyncSession, org_id: int, user_id: int, target_org_id: int):
+    """仅在成员归属仍与打开名单时一致的情况下转移。"""
+    from sqlalchemy import update
+    from app.core.exceptions import ConflictException
+
+    if org_id == target_org_id:
+        raise BadRequestException("请选择其他组织")
+    if not await db.get(Organization, target_org_id):
+        raise NotFoundException("目标组织不存在")
+    changed = await db.execute(
+        update(User).where(User.id == user_id, User.org_id == org_id)
+        .values(org_id=target_org_id)
+    )
+    if changed.rowcount != 1:
+        await db.rollback()
+        raise ConflictException("成员归属已变化，请刷新名单后重试")
+    await db.commit()
