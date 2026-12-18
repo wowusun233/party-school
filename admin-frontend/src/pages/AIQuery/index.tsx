@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import {
   Input,
   Button,
-  Spin, Statistic,
+  Spin, Statistic, Segmented,
   Empty,
   message,
   theme,
@@ -88,6 +88,8 @@ export default function AIQuery() {
   const [history, setHistory] = useState<QueryHistory[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const inputRef = useRef<any>(null)
+  const [indices, setIndices] = useState<number[]>()
+  const [useFiltered, setUseFiltered] = useState(true)
   const [parent, setParent] = useState<number>()
   const [question, setQuestion] = useState('')
   const [selection, setSelection] = useState<QuerySelection>({})
@@ -107,6 +109,8 @@ export default function AIQuery() {
   const [historySearch, setHistorySearch] = useState('')
 
   const reset = () => {
+    setIndices(undefined)
+    setUseFiltered(true)
     setParent(undefined)
     setResult(null)
     setQueryText('')
@@ -137,12 +141,18 @@ export default function AIQuery() {
   const handleSubmit = async (text = queryText, choice: QuerySelection = {}, replay?: number, snapshot?: number) => {
     if (busy.current) return
     if (!text.trim()) return message.warning('请输入您的问题')
+    const scope = !replay && !snapshot && useFiltered ? indices : undefined
+    if (scope && !scope.length) return message.warning('筛选结果为空，请调整筛选或选择全部结果')
     busy.current = true
     setLoading(true)
     try {
       const data = snapshot ? await aiAPI.snapshot(snapshot) : await aiAPI.nlQuery({
-        query_text: text.trim(), parent_id: replay ? undefined : parent, replay_id: replay, ...choice,
+        query_text: text.trim(), indices: scope, parent_id: replay ? undefined : parent, replay_id: replay, ...choice,
       })
+      if (data.id) {
+        setIndices(undefined)
+        setUseFiltered(true)
+      }
       setResult(data)
       setQuestion(text.trim())
       setSelection(choice)
@@ -150,6 +160,7 @@ export default function AIQuery() {
       setSuggestions(data.suggested_questions || [])
       setQueryText('')
       if (!snapshot) loadHistory()
+      requestAnimationFrame(() => container.current?.scrollTo(0, 0))
     } catch (err) {
       message.error(err instanceof Error ? err.message : '查询失败，请稍后重试')
     } finally {
@@ -160,12 +171,7 @@ export default function AIQuery() {
 
   // ==================== Click Example ====================
 
-  /**
-   * 点示例问题 / 追问建议：只把问题填进输入框并聚焦，不自动发起查询。
-   *
-   * 原实现会立刻 setLoading(true) 并请求，导致「点一下就开始跑」，用户没有
-   * 修改措辞的机会，也容易误触消耗 token。现在必须由用户显式点「开始查询」。
-   */
+  // 首页示例可编辑，结果区的追问直接提交。
   const handleExampleClick = (example: string | { text: string; icon?: string }) => {
     if (loading) return
     const q = typeof example === 'string' ? example : example.text
@@ -210,6 +216,24 @@ export default function AIQuery() {
   const visibleHistory = history.filter(item =>
     (!favoritesOnly || item.favorite) && item.query_text.toLowerCase().includes(historySearch.trim().toLowerCase()))
 
+  const threads = new Map<number, QueryHistory[]>()
+  for (const item of visibleHistory) {
+    const root = item.root_id || item.id
+    if (!threads.has(root)) threads.set(root, [])
+    threads.get(root)!.push(item)
+  }
+  const scoped = useFiltered && indices !== undefined
+  const scopeRows = scoped ? indices.map(i => result?.data[i]) : result?.data || []
+  const validValues = scopeRows.map(r => r?.[result?.chart_config?.key || '']).filter(v => typeof v === 'number')
+  const followups = suggestions.filter(q => {
+    if (!scoped) return true
+    if (/哪个支部最/.test(q)) return new Set(validValues).size > 1
+    if (q.includes('暂无数据')) return validValues.length < scopeRows.length
+    if (q.includes('低于60')) return validValues.some(v => typeof v === 'number' && v < 60)
+    if (q.includes('未完成') && result?.chart_config?.key === '任务完成率%')
+      return scopeRows.some(r => Number(r?.已分配) > Number(r?.已完成))
+    return true
+  })
   // Suggestions shown in the "试试这些问题" block: dynamic after a query,
   // fixed examples before the first query or when no suggestions came back.
   const displayQueries: (string | { text: string })[] =
@@ -242,14 +266,18 @@ export default function AIQuery() {
               style={{ marginTop: 32 }}
             />
           ) : (
-            visibleHistory.map((item) => (
+            Array.from(threads, ([root, items]) => (
+            <div key={root}>
+              {items.length > 1 && <div style={{padding:'8px 16px', color:'var(--c-primary)', background:'var(--c-bg)',fontSize:12}}>
+                连续查询 · {items.length} 条</div>}
+              {items.map((item) => (
               <div
                 key={item.id}
                 className="ai-history-item" aria-current={parent === item.id}
                 onClick={() => handleHistoryClick(item)}
               >
                 <div className="ai-history-item-main">
-                  <b title={item.query_text}>{item.favorite ? '★ ' : ''}{item.query_text}</b>
+                  <b title={item.query_text}>{(item.turn || 1) > 1 && <small>第{item.turn}轮 · </small>}{item.favorite ? '★ ' : ''}{item.query_text}</b>
                   <span>
                     {item.created_at
                       ? new Date(item.created_at + 'Z').toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
@@ -265,6 +293,8 @@ export default function AIQuery() {
                   <DeleteOutlined style={{ fontSize: 12 }} />
                 </button>
               </div>
+              ))}
+            </div>
             ))
           )}
         </div>
@@ -275,7 +305,9 @@ export default function AIQuery() {
         <section className="ai-ask">
           <div className="ai-ask-head">
             <h2>AI 智能查询</h2>
-            <p>用自然语言提问，系统自动生成数据分析、图表与结论</p>
+            {parent && result?.id ? <p style={{color:'#fff'}}>
+              第 {result.turn || 1} 轮　{result.filters?.join(' · ')}　{result.basis}
+            </p> : <p>用自然语言提问，系统自动生成数据分析、图表与结论</p>}
           </div>
 
           <TextArea
@@ -298,9 +330,17 @@ export default function AIQuery() {
               size="large"
               style={{ background: '#fff', color: 'var(--c-primary)', border: 'none', fontWeight: 600 }}
             >
-              {loading ? '分析中…' : '开始查询'}
+              {loading ? '分析中…' : parent ? '继续追问' : '开始查询'}
             </Button>
-            <span className="hint">{parent ? '沿用上次查询条件' : 'Enter 发送 · Shift+Enter 换行'}</span>
+            <span className="hint" style={{color:'white',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+              {parent ? '基于「' + question + '」' : 'Enter 查询 · Shift+Enter 换行'}
+            </span>
+            {indices && <Segmented value={useFiltered ? 'filtered' : 'all'} disabled={loading}
+              onChange={v => setUseFiltered(v === 'filtered')} options={[
+                {label:'筛选结果 ' + indices.length + ' 条',value:'filtered'},
+                {label:'全部结果',value:'all'}]} />}
+            {result?.parent_id && <Button disabled={loading} onClick={() =>
+              handleSubmit(result.parent_question || '', {}, undefined, result.parent_id)}>返回上一步</Button>}
             {parent && <Button disabled={loading} onClick={reset}>新查询</Button>}
           </div>
         </section>
@@ -339,8 +379,8 @@ export default function AIQuery() {
           </div>
         )}
 
-        {!loading && result && (
-          <div className="ai-result" ref={container} style={{overflow:'auto', background:token.colorBgLayout}}>
+        {result && (
+          <div className="ai-result" ref={container} style={{overflow:'auto', display:loading?'none':undefined, background:token.colorBgLayout}}>
             {result.answer_text && (
               <section className="ai-answer">
                 <div className="ai-block-head" style={{ marginBottom: 14 }}>
@@ -364,7 +404,7 @@ export default function AIQuery() {
                         else await container.current?.requestFullscreen()
                       } catch { message.warning('当前浏览器不支持全屏') }
                     }}>切换全屏</Button>
-                    <Button onClick={() => handleSubmit(question, {}, result.id)}>按原条件重查</Button>
+                    {!result.basis?.includes('快照') && <Button onClick={() => handleSubmit(question, {}, result.id)}>按原条件重查</Button>}
                     <Button onClick={() => aiAPI.favorite(result.id!).then(loadHistory).catch(() => message.error('收藏更新失败'))}>
                       {history.find(h => h.id === result.id)?.favorite ? '取消收藏' : '收藏'}
                     </Button>
@@ -374,38 +414,25 @@ export default function AIQuery() {
               </section>
             )}
 
+            {result.id && !!suggestions.length && (
+              <section className="ai-suggest">
+                <div className="ai-suggest-label" style={{color:'var(--c-primary)'}}>
+                  <BulbOutlined />继续追问 · {scoped ? '筛选结果' : '当前结果'} {scopeRows.length} 条
+                </div>
+                <div className="ai-suggest-list">
+                  {followups.map(q => <button key={q} type="button" className="ai-chip"
+                    disabled={loading || !scopeRows.length && scoped} onClick={() => handleSubmit(q)}>{q}</button>)}
+                </div>
+              </section>
+            )}
             {result.chart_config?.board && result.id && (
               <BoardControls config={result.chart_config} onQuery={handleSubmit} />
             )}
             {!!result.data.length && (
-              <QueryData capture={capture} key={result.id} result={result} onQuery={handleSubmit} />
+              <QueryData onScope={setIndices} capture={capture} key={result.id} result={result} onQuery={handleSubmit} />
             )}
             {result.analysis && <section className="ai-answer"><b>数据分析</b><p>{result.analysis}</p>
               {result.advice && <><b>培训建议</b><p>{result.advice}</p></>}</section>}
-            {!!suggestions.length && (
-        <section className="ai-suggest">
-          <div className="ai-suggest-label">
-            <BulbOutlined />
-            {suggestions.length > 0 ? '继续追问' : '试试这些问题'}
-          </div>
-          <div className="ai-suggest-list">
-            {displayQueries.map((q) => {
-              const label = typeof q === 'string' ? q : q.text
-              return (
-                <button
-                  key={label}
-                  type="button"
-                  className="ai-chip"
-                  onClick={() => handleExampleClick(q)}
-                >
-                  {label}
-                </button>
-              )
-            })}
-          </div>
-        </section>
-
-            )}
             {result.source && <section className="ai-answer"><b>统计口径</b><p>{result.source}</p></section>}
           </div>
         )}

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 class NLQueryRequest(BaseModel):
     query_text: str = Field(min_length=1, max_length=500)
+    indices: list[int] | None = Field(default=None, min_length=1, max_length=300)
     parent_id: int | None = None
     replay_id: int | None = None
     user_id: int | None = None
@@ -19,6 +20,11 @@ class QueryViewExport(BaseModel):
 class NLQueryResponse(BaseModel):
     model_config = {"from_attributes": True}
     id: int | None = None
+    parent_id: int | None = None
+    parent_question: str = ""
+    root_id: int | None = None
+    turn: int = 1
+    basis: str = ""
     choices: list[dict] = []
     filters: list[str] = []
     analysis: str = ""

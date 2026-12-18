@@ -1,6 +1,8 @@
 import request from './request'
 
 export interface QueryHistory {
+  root_id?: number
+  turn?: number
   id: number
   query_text: string
   created_at: string
@@ -10,6 +12,11 @@ export interface QueryHistory {
 
 export interface QuerySelection { user_id?: number; org_id?: number }
 export interface QueryResult {
+  root_id?: number
+  parent_id?: number
+  parent_question?: string
+  turn?: number
+  basis?: string
   id?: number
   answer_text: string
   data: Record<string, string | number | null>[]
@@ -35,7 +42,7 @@ export interface QueryResult {
 }
 
 export const aiAPI = {
-  nlQuery: (data: QuerySelection & { query_text: string; parent_id?: number; replay_id?: number }) =>
+  nlQuery: (data: QuerySelection & { query_text: string; indices?: number[]; parent_id?: number; replay_id?: number }) =>
     request.post<unknown, QueryResult>('/ai/nl-query', data),
 
   getRecommendations: () => request.get('/ai/recommendations'),

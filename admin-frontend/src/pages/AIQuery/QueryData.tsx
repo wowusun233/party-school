@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { message, Switch, Button, Descriptions, Empty, Input, Modal, Pagination, Segmented, Select, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { TableOutlined, TrophyOutlined } from '@ant-design/icons'
@@ -42,7 +42,8 @@ function compare(a: Row, b: Row, { key, order }: Sort) {
   return order === 'ascend' ? delta : -delta
 }
 
-export function QueryData({ result, onQuery, capture }: {
+export function QueryData({ result, onQuery, capture, onScope }: {
+  onScope?: (indices: number[] | undefined) => void
   capture?: React.MutableRefObject<(() => string | undefined) | null>
   result: QueryResult
   onQuery: OnQuery
@@ -67,6 +68,11 @@ export function QueryData({ result, onQuery, capture }: {
     (!term || Object.values(row).some(v => String(v ?? '').toLowerCase().includes(term))) &&
     Object.entries(filters).every(([k, values]) => !values.length || values.includes(String(row[k] ?? '暂无数据'))))
   if (sort) rows.sort((a, b) => compare(a, b, sort))
+  const scope = rows.length === data.length ? '' : rows.map(row => data.indexOf(row)).join(',')
+  const filtered = rows.length !== data.length
+  useEffect(() => {
+    onScope?.(filtered ? (scope ? scope.split(',').map(Number) : []) : undefined)
+  }, [onScope, scope, filtered])
   const start = (page - 1) * size
   const visible = rows.slice(start, start + size)
   const range = (start + 1) + '–' + (start + visible.length) + ' / ' + rows.length + ' 条'

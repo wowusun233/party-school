@@ -42,6 +42,8 @@ async def get_nl_query_history(
         {
             "id": log.id,
             "query_text": log.query_text,
+            "root_id": (log.response_data or {}).get("root_id") or log.id,
+            "turn": (log.response_data or {}).get("turn", 1),
             "available": bool((log.query_params or {}).get("verified")),
             "favorite": bool((log.query_params or {}).get("favorite")),
             "is_success": log.is_success,

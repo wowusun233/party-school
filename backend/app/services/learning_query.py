@@ -19,6 +19,7 @@ from app.services.leaderboard_query import BOARD, board_plan, board_result, want
 
 from app.services.chart_recommender import recommend, TYPES
 from app.services.query_series import series
+from app.services import query_followup as followup
 from app.services.learning_metrics import duration
 
 CACHE = {}
@@ -112,11 +113,17 @@ def org_aliases(name):
     return {name, short, short.replace("支部",""), short.translate(str.maketrans("一二三四五六七八九","123456789"))}
 
 
-async def plan(db, user, body):
+async def plan(db, user, body, parent=None):
     q = re.sub(r"\s+", "", body.query_text).replace("支步","支部").replace("完成律","完成率")
     old = {}
     if body.parent_id:
-        old = (await snapshot(db, user, body.parent_id)).query_params["context"].copy()
+        parent = parent or await snapshot(db, user, body.parent_id)
+        old = parent.query_params["context"].copy()
+        old.pop("row_ids", None)
+        old.pop("entity", None)
+        old.pop("source_indices", None)
+        q = re.sub(r"他们|她们|这[两一二三四五六七八九十0-9]+个人|这几个人|这些学员", "这些人", q)
+        q = q.replace("刚才那个支部", "这个支部").replace("这些组织", "所选组织")
     if body.replay_id:
         log = await snapshot(db,user,body.replay_id)
         return dict(log.query_params["context"]), [], log.query_text
@@ -129,9 +136,11 @@ async def plan(db, user, body):
         return old, [], body.query_text
     previous_board = old.get("kind") == BOARD
     if wants_board(q, metric(q), previous_board):
+        if body.indices is not None:
+            raise BadRequestException("切换排行榜需选择全部结果")
         return await board_plan(db, user, body, q, old if previous_board else {}, org_aliases)
     if previous_board:
-        old = {k: old[k] for k in ("members", "org") if old.get(k) is not None}
+        old = {k: old[k] for k in ("members", "org", "group", "selected") if old.get(k) is not None}
     compare = bool(re.search("同比|环比|(?:和|与)上个?月|对比上|上个?月.*比较|和上期|与上期",q))
     try:
         base = re.sub(r"(和|与|对比)上个?月", "", q) if compare else q
@@ -168,13 +177,18 @@ async def plan(db, user, body):
     c["group"] = bool(kind == "人数" or re.search("各.*支部|各组织|哪个支部|支部.*排名|所有支部",q)
                       or old.get("group") and kind not in ("任务","未学","复习") and "学员" not in q)
     if "这些人" in q:
-        if "members" not in old:
+        c["group"] = False
+        if not old.get("members"):
             raise BadRequestException("请先查询具体学员名单")
+        c["cohort"] = old["members"]
+    if old.get("derived") and old.get("members") and not re.search("全校|所有支部|各支部|各组织|全部学员", q):
         c["cohort"] = old["members"]
     if kind == "任务" and old.get("selected") and not re.search("各支部|所有支部|全校", q):
         c["org"] = old["selected"]
     if re.search("该支部|这个支部|该组织",q):
         c["org"] = old.get("selected") or old.get("org")
+        if parent and body.indices and len(body.indices)==1 and parent.query_params["context"].get("entity")=="org":
+            c["org"] = followup.scope(parent.query_params["context"],body.indices)[0]
         if not c["org"]:
             raise BadRequestException("请指定支部名称")
         c["group"] = False
@@ -196,6 +210,33 @@ async def plan(db, user, body):
         c["group"] = False
         c.pop("uid", None)
         c.pop("cohort", None)
+    if parent:
+        ctx = parent.query_params["context"]
+        explicit = matches or body.org_id or re.search("全校|所有支部|全部组织|各支部|各组织", q)
+        if explicit:
+            c.pop("org_ids", None)
+            if not matches and not body.org_id:
+                c.pop("org", None)
+        if "所选组织" in q and ctx.get("entity") != "org":
+            raise BadRequestException("请先查询组织列表")
+        if body.indices is not None or "所选组织" in q or (
+                ctx.get("entity") == "org" and ctx.get("derived") and not explicit):
+            if (explicit or body.user_id) and body.indices is not None:
+                raise BadRequestException("请先切换到全部结果，再指定其他组织")
+            ids = followup.scope(ctx, followup.selected_indices(parent, body.indices))
+            if ctx["entity"] == "org":
+                c.pop("org", None)
+                c["org_ids"] = ids
+                if len(ids) == 1:
+                    c["org"] = ids[0]
+                if kind == "任务":
+                    c["group"] = False
+            else:
+                c["cohort"] = ids
+                c["group"] = False
+        c.pop("derived", None)
+    if "所选组织" in q and kind != "任务":
+        c["group"] = True
     if c["group"] and kind in ("报告", "成长", "异常", "内容", "错题") and "各支部" not in q:
         c["group"] = False
     if c["group"] and kind in ("报告", "成长", "异常", "内容", "错题"):
@@ -211,6 +252,8 @@ async def plan(db, user, body):
         return c, [dict(user_id=p.id,label=f"{p.real_name} · {p.org_name or '未分组'} · #{p.id}") for p in hits[:30]],body.query_text
     if body.user_id or hits:
         c["uid"] = body.user_id or hits[0].id
+        if body.indices is not None and "cohort" in c and c["uid"] not in c["cohort"]:
+            raise BadRequestException("指定学员不在筛选范围内")
         c["group"] = False
         c.pop("cohort",None)
     elif ("他" in q or "她" in q) and not c.get("uid"):
@@ -253,6 +296,8 @@ async def learners(db, c, unfiltered=False):
         Organization, Organization.id == User.org_id).where(eligible_member()).order_by(User.id)
     if c.get("org"):
         stmt = stmt.where(User.org_id == c["org"])
+    if "org_ids" in c:
+        stmt = stmt.where(User.org_id.in_(c["org_ids"]))
     if not unfiltered:
         if c.get("uid"):
             stmt = stmt.where(User.id == c["uid"])
@@ -422,7 +467,36 @@ def ordered(rows,key,low):
 async def run(db,user,body):
     check_admin(user)
     before = time.monotonic()
-    c,choices,q = await plan(db,user,body)
+    parent = await snapshot(db, user, body.parent_id) if body.parent_id else None
+    if body.replay_id and parent:
+        raise BadRequestException("请分别进行追问或重查")
+    if body.indices is not None and not parent:
+        raise BadRequestException("筛选追问需要上一轮查询")
+    if body.replay_id:
+        previous = await snapshot(db, user, body.replay_id)
+        if previous.query_params["context"].get("derived"):
+            raise BadRequestException("快照分析请返回上一步，先重查原始数据")
+    if parent:
+        indices = followup.selected_indices(parent, body.indices)
+        command = re.sub(r"\s+", "", body.query_text)
+        source = parent
+        if re.fullmatch(r"(?:查看|列出)?(?:剩下|其余)的?(?:人|组织|支部)(?:呢)?[？?]?", command):
+            pid = parent.response_data.get("parent_id")
+            if not pid or not parent.query_params["context"].get("derived") or body.indices is not None:
+                raise BadRequestException("请先从同一份结果选出部分人员或组织")
+            source = await snapshot(db,user,pid)
+            excluded = set(followup.scope(parent.query_params["context"],indices))
+            indices = [i for i in parent.query_params["context"].get("source_indices", [])
+                       if source.query_params["context"]["row_ids"][i] not in excluded]
+            command = "显示表格"
+        derived = followup.derive(source, indices, command)
+        if derived:
+            c, result = derived
+            c["derived"] = True
+            c["source_indices"] = indices if source is parent else []
+            return await save_result(db, user, before, body.query_text, c, result, parent,
+                                     f"原结果快照 · {len(indices)} 条")
+    c,choices,q = await plan(db,user,body,parent)
     if choices:
         return dict(answer_text="找到多个匹配项，请选择后继续", choices=choices, data=[])
     kind = c["kind"]
@@ -431,6 +505,9 @@ async def run(db,user,body):
     saved = CACHE.get(cache_key)
     if kind == BOARD:
         result = await board_result(db, user, c)
+        c["entity"] = "org" if c["group"] else "user"
+        c["row_ids"] = ([result["chart_config"]["org_by_rank"][str(r["名次"])] for r in result["data"]]
+                        if c["group"] else c["members"])
     elif saved and before-saved[0]<30 and not body.replay_id:
         result = saved[1].copy()
         c = saved[2].copy()
@@ -440,8 +517,10 @@ async def run(db,user,body):
         if not c.get("bucket"):
             rows = ordered(rows,key,c["low"])
         if c["group"] and rows and (c["low"] or c["high"]) and rows[0][1][key] is not None:
-            c["selected"] = rows[0][0]
-            rows = rows[:1]
+            if sum(r[key] is not None for _,r in rows) >= 2:
+                rows = [(i,r) for i,r in rows if r[key] == rows[0][1][key]]
+                if len(rows)==1:
+                    c["selected"] = rows[0][0]
         if kind=="成长":
             rows=rows[:10]
         if not c.get("bucket") and not c["group"] and kind not in ("内容","错题"):
@@ -467,12 +546,19 @@ async def run(db,user,body):
                 r["变化"]=round(r[key]-v,2) if v is not None and r[key] is not None else None
             label+=f" · {c['compare']} {a} 至 {b}"
         data = [r for _,r in rows[:300]]
+        if data and not c.get("bucket") and (c["group"] or "学员" in data[0]):
+            c["entity"] = "org" if c["group"] else "user"
+            c["row_ids"] = [i for i,_ in rows[:300]]
+            if c["group"] and len(rows)==1:
+                c["selected"] = rows[0][0]
         values = [r[key] for _,r in rows if r[key] is not None]
-        filters = [label,kind]
+        filters = [label, {"完成":"任务完成率","任务":"未完成任务","时长":"学习时长"}.get(kind,kind)]
         if c.get("org"):
             filters.append(await db.scalar(select(Organization.name).where(Organization.id==c["org"])))
         if c.get("uid") in users:
             filters.append(users[c["uid"]].real_name)
+        if c.get("org_ids") and not c.get("org"):
+            filters.append(f"已选 {len(c['org_ids'])} 个组织")
         if "cohort" in c:
             filters.append(f"继承{len(c['cohort'])}人")
         if c["must"]:
@@ -542,10 +628,24 @@ async def run(db,user,body):
                     chart_config=dict(key=key),
                     stats={"有效记录":len(values),"均值":avg(values),"最高":max(values),"最低":min(values)} if values else {},
                     suggested_questions=suggestions)
+        result["suggested_questions"] = followup.suggestions(c,data,key,suggestions)
+        if c["group"] and len(values)<2:
+            result["analysis"] = f"共 {len(rows)} 个组织，{len(values)} 个有有效数据，无法比较高低。"
+            result["stats"] = {"有效记录":len(values)}
         if stamp==_revision:
             if len(CACHE)>=64:
                 CACHE.pop(next(iter(CACHE)))
             CACHE[cache_key]=(before,result,c)
+    basis = "按当前条件统计" if not parent else "继承条件查询明细" if c["kind"]=="任务" else "沿用范围重新统计"
+    return await save_result(db,user,before,q,c,result,parent,basis)
+
+
+async def save_result(db,user,before,q,c,result,parent,basis):
+    previous = parent.response_data if parent else {}
+    result = dict(result, basis=basis, turn=previous.get("turn",0 if not parent else 1)+1,
+                  parent_id=parent.id if parent else None, parent_question=parent.query_text if parent else "",
+                  root_id=(previous.get("root_id") or parent.id) if parent else None)
+    kind = c["kind"]
     result = dict(result, chart_config=recommend(q, result["data"], result["chart_config"], kind, NAMES.values()))
     log=AiNlQueryLog(user_id=user.id,query_text=q,query_params=dict(verified=True,context=c),
                      response_data=result,elapsed_ms=int(1000*(time.monotonic()-before)),is_success=True)

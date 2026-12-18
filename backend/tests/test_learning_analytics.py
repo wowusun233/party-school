@@ -130,6 +130,21 @@ async def check_api():
             exported = await client.post(view_url+"?format=pdf",json={"indices":[0],"png":img})
             assert exported.content.startswith(b"%PDF")
             low = await query("哪个支部最低？",parent_id=r["id"])
+            assert low["turn"] == 2 and low["parent_id"] == r["id"]
+            assert low["data"] == [r["data"][1]] and "快照" in low["basis"]
+            single = await query("哪个支部最高？",parent_id=r["id"],indices=[1])
+            assert "无法比较" in single["answer_text"] and single["data"] == low["data"]
+            assert "哪个支部最高？" not in single["suggested_questions"]
+            assert (await query("按完成率从低到高排序",parent_id=r["id"]))["data"] == r["data"][::-1]
+            assert (await query("完成率低于60%的组织",parent_id=r["id"]))["data"] == low["data"]
+            scoped = await query("列出这些组织未完成的人",parent_id=r["id"],indices=[0])
+            assert scoped["data"] == []
+            for bad in ([-1],[2],[0,0]):
+                assert (await client.post("/ai/nl-query",json=dict(query_text="哪个支部最高？",
+                    parent_id=r["id"],indices=bad))).status_code == 400
+            assert (await query("查看剩下的组织",parent_id=low["id"]))["data"] == r["data"][:1]
+            assert len((await query("这些组织的考试通过率",parent_id=r["id"]))["data"]) == 2
+            assert (await query("为什么这么低？",parent_id=low["id"]))["data"] == low["data"]
             missed = await query("列出这个支部未完成的人",parent_id=low["id"])
             assert [row["学员"] for row in missed["data"]] == ["李四"]
             assert (await query("这些人的学习时长",parent_id=missed["id"]))["data"][0]["学员"] == "李四"
@@ -268,3 +283,17 @@ def test_new_member_period_and_weight_normalization():
             assert exam["score"] == 92 and exam["contribution"] == 31.36
         await engine.dispose()
     asyncio.run(check())
+
+
+def test_snapshot_ties_and_null_values():
+    from types import SimpleNamespace
+    from app.services.query_followup import derive
+    previous = SimpleNamespace(
+        query_params={"context":dict(kind="完成", entity="org", group=True, row_ids=[1,2,3])},
+        response_data={"data":[{"组织":name,"任务完成率%":value} for name,value in
+                               [("甲",0),("乙",0),("丙",None)]], "chart_config":{"key":"任务完成率%"}})
+    context, result = derive(previous,[0,1,2],"哪个支部最低？")
+    assert context["row_ids"] == [1,2] and context["selected"] is None
+    assert "并列" in result["answer_text"] and "哪个支部最高？" not in result["suggested_questions"]
+    assert derive(previous,[0,1,2],"列出暂无数据的组织")[0]["row_ids"] == [3]
+    assert derive(previous,[0,2],"换成表格")[1]["stats"] == {"有效记录":1}
