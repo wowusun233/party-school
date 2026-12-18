@@ -88,6 +88,7 @@ const api = {
   getMyEvaluation: options => get('/ai/evaluation/my-report', undefined, options),
   getEvaluationHistory: () => get('/ai/evaluation/history'),
   deleteEvaluation: (id) => afterLearning(del(`/ai/evaluation/history/${id}`)),
+  loadEvaluation: data => post("/ai/evaluation/me?reuse=true", data),
   generateEvaluation: data => afterLearning(post('/ai/evaluation/me', data)),
   // AI 题目解析：题库有解析则在其基础上深化；后端按题缓存，同一题第二次秒回
   getQuestionAnalysis: (questionId) => post('/ai/question-analysis', { question_id: questionId }),

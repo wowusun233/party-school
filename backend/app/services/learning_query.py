@@ -219,7 +219,7 @@ async def plan(db, user, body):
 
 
 async def learners(db, c, unfiltered=False):
-    stmt = select(User.id, User.real_name, User.org_id, Organization.name.label("org_name")).outerjoin(
+    stmt = select(User.id, User.real_name, User.org_id, User.created_at, Organization.name.label("org_name")).outerjoin(
         Organization, Organization.id == User.org_id).where(eligible_member()).order_by(User.id)
     if c.get("org"):
         stmt = stmt.where(User.org_id == c["org"])

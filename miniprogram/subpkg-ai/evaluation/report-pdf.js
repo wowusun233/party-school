@@ -65,6 +65,35 @@ function chart(ctx, dims) {
   })
 }
 
+function duration(seconds) {
+  const n = Math.floor(Number(seconds) || 0)
+  return [Math.floor(n/3600), Math.floor(n/60)%60, n%60]
+    .map((v,i) => v ? v + [' 小时',' 分',' 秒'][i] : '').filter(Boolean).join(' ') || '0 秒'
+}
+
+function cleanText(value) {
+  return String(value).replace(/内容\s*#\d+/g,'学习内容').replace(/\s*·\s*记录\s*#\d+/g,'')
+    .replace(/\s*#\d+/g,'').replace(/\d+\s*秒/g, s => duration(parseInt(s,10)))
+}
+
+function summarizeSources(rows) {
+  const groups = new Map()
+  for (const row of rows.slice().sort().reverse()) {
+    const value = cleanText(row)
+    const type = (value.replace(/^\d{4}-\d\d-\d\d /,'').match(/^(考试|练习|任务|完成|学习)/) || [,'复习'])[1]
+    if (!groups.has(type)) groups.set(type, [])
+    groups.get(type).push(value)
+  }
+  const examples = []
+  for (let i=0; i<5; i++) {
+    for (const list of groups.values()) {
+      if (list[i] && examples.length < 5) examples.push(list[i])
+    }
+  }
+  return rows.length ? [Array.from(groups, ([key,list]) => key+' '+list.length+' 条').join('　'),
+    ...examples.map(v => v.length > 42 ? v.slice(0,41)+'…' : v)] : []
+}
+
 // 按真实字宽折行，不在 UTF-16 代理对之间截断。
 function layout(ctx, view, firstY) {
   const pages = [[]]
@@ -103,20 +132,67 @@ function layout(ctx, view, firstY) {
     add(title, true)
     items.forEach(item => add(typeof item === 'string' ? item : item && (item.content || item.title || item.category)))
   }
-  section('综合评语', view.comments)
-  section('优先复习', view.weak)
-  section('学习建议', view.suggestions)
-  section('评估依据', view.basis)
-  const evidence = view.evaluation.evidence || {}
-  add(evidence.rule)
-  for (const d of view.details || []) {
-    add(d.name + '　' + (d.score == null ? '暂无数据' : d.score + ' 分') + '　权重 ' + d.weight + '%', true)
-    if (d.status) add(d.status + '　贡献 ' + (d.contribution == null ? '—' : d.contribution))
-    add(d.formula)
-    for (const metric of d.metrics || []) add(metric)
-    add(d.advice)
+  const ev = view.evaluation.evidence || {}
+  const compact = (items, limit) => Array.from(new Set((items || []).map(v =>
+    cleanText(typeof v === 'string' ? v : v.content || v.category || v.title || '').trim())
+    .filter(v => v && v !== '暂无数据'))).slice(0,limit)
+    .map(v => v.length > 120 ? v.slice(0,119)+'…' : v)
+  const facts = ev.seconds == null ? compact(view.basis,4) : [
+    '有效学习 ' + duration(ev.seconds) + '　活跃 ' + ev.active + ' 天　完成 ' + ev.completed + ' 项内容',
+    '练习 ' + ev.practice_count + ' 次　正式考试 ' + ev.exam_count + ' 次' +
+      (ev.eligible_days == null ? '' : '　本期可评估 ' + ev.eligible_days + ' 天')]
+  if (ev.practice_average != null || ev.exam_average != null) facts.push([
+    ev.practice_average != null ? '练习均分 ' + ev.practice_average : '',
+    ev.exam_average != null ? '考试均分 ' + ev.exam_average : ''
+  ].filter(Boolean).join('　'))
+  section('核心学习数据', facts)
+  if (view.insight) add(view.insight)
+  section('综合评语', compact(view.comments,3))
+  const details = view.details || []
+  const examples = summarizeSources(ev.sources || [])
+  const weak = compact((view.weak || []).map(w => w.wrong_count ?
+    w.category + ' · 答错 ' + w.wrong_count + ' 次' : w),3), tips = compact(view.suggestions,5)
+  const scored = details.filter(d => d.score != null)
+  const absent = details.filter(d => d.score == null).map(d => d.name)
+  const remainingRows = scored.length + examples.length + tips.length + weak.length
+  if (scored.length && y + 20 * remainingRows + 185 > 775) {
+    const stretch = Math.min(1.7, (750-firstY)/(y-firstY || 1))
+    pages[0].forEach(row => { row.y = firstY + 20 + (row.y-firstY)*stretch })
+    pages.push([])
+    y = 90
   }
-  section('依据记录', evidence.sources)
+  if (details.length) {
+    add('评分明细',true)
+    for (const d of scored) {
+      add(d.name + '　' + d.score + ' 分　配置 ' + d.weight + '%　实际 ' + d.effective_weight +
+        '%　贡献 ' + d.contribution + ' 分　' + d.status)
+    }
+    if (absent.length) add('缺少数据，未计分：' + absent.join('、'))
+    if (scored.length) add('实际权重按参与计分的配置权重折算，贡献分按未舍入的权重计算。')
+  }
+  section('优先复习', weak)
+  section('改进建议', tips)
+  section('依据记录摘要', examples)
+  if (examples.length) add('完整依据可在小程序中展开查看。')
+  // Keep each section together on ordinary reports, including long category labels.
+  // Reflow the second page if a few wrapped lines would otherwise spill onto a third.
+  if (pages.length > 2) {
+    const rest = pages.slice(1).reduce((rows,page) => rows.concat(page), [])
+    if (rest.length <= 43) {
+      let top = 90
+      pages.splice(1, pages.length - 1, rest)
+      for (const row of rest) {
+        if (row.heading) top += 6
+        row.y = top
+        top += row.heading ? 21 : 17
+      }
+      y = top
+    }
+  }
+  if (pages.length === 2 && pages[1].length) {
+    const scale = Math.min(1.55, 670 / (y - 90))
+    pages[1].forEach(row => { row.y = 90 + (row.y-90)*scale })
+  }
   return pages
 }
 
@@ -142,8 +218,8 @@ async function buildReportPdf(view, canvas, capture) {
       text(ctx, view.missing ? '暂无数据' : view.totalScore + ' 分', 109, 96, 18, blue, true)
       if (!view.missing) text(ctx, view.scoreLevel, 181, 97, 11, blue)
       if (view.period) text(ctx, '评估期  ' + view.period, 542, 97, 10, muted, false, 'right')
-      text(ctx, dims.length >= 3 ? view.radarTitle || '能力雷达图' : '维度得分', 41, 136, 12, blue, true)
-      if (!dims.length) text(ctx, '暂无数据', 126, 136, 10, muted)
+      if (dims.length) text(ctx, dims.length >= 3 ? view.radarTitle || '能力雷达图' : '维度得分', 41, 136, 12, blue, true)
+
       chart(ctx, dims)
     }
     for (const row of pages[i]) {
@@ -205,4 +281,4 @@ function imagePdf(images) {
   return pdf.buffer
 }
 
-module.exports = { buildReportPdf }
+module.exports = { buildReportPdf, duration, cleanText, summarizeSources }

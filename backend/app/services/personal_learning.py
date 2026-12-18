@@ -112,14 +112,17 @@ async def explain(db, user, q, context, resolve, report_id=None):
         lines.append("暂无综合分。")
     else:
         lines.append(f"综合分 {float(score):g} 分。")
-        if len(logs)>1 and logs[1].composite_score is not None:
+        if (len(logs)>1 and logs[1].composite_score is not None
+                and all(r.evaluation_period_start and r.evaluation_period_end for r in logs)
+                and log.evaluation_period_end - log.evaluation_period_start ==
+                    logs[1].evaluation_period_end - logs[1].evaluation_period_start):
             lines.append(f"较上次 {float(score)-float(logs[1].composite_score):+.1f} 分，比较时请留意统计周期和权重。")
     details = {d["name"]:d for d in ev.get("details", [])}
     if details:
         weighted = [d for d in details.values() if d["name"] in dims and d["weight"]]
         lines.append(f"共 {len(weighted)} 个维度计分，有效权重合计 {ev['denominator']}%。缺项不计分。")
-        if re.search("为什么|综合分|评分|怎么算|依据", q):
-            lines.append("各项折算贡献（分）：" + "、".join(f"{d['name']} {d['contribution']}" for d in weighted))
+        if weighted and re.search("为什么|综合分|评分|怎么算|依据|权重|贡献", q):
+            lines.append("各项折算贡献（分）：" + "、".join(f"{d['name']} {d['contribution']}（配置 {d['weight']}%，实际 {100*d['weight']/ev['denominator']:.2f}%）" for d in weighted))
     else:
         lines.append("历史报告未保存完整权重和指标，无法还原当时的计算过程。")
     named = next((name for name in NAMES.values() if name in q), None)

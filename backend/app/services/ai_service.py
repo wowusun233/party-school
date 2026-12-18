@@ -235,10 +235,11 @@ class AIService:
         user_id: int,
         start_date: Optional[date] = None,
         end_date: Optional[date] = None,
+        reuse: bool = False,
     ) -> dict[str, Any]:
         """Generate a comprehensive learning evaluation for a user.
 
-        Default evaluation period: last 3 months.
+        Default evaluation period: last 7 days.
         """
         user = await BaseRepository.get_by_id(db, User, user_id)
         if user is None:
@@ -248,9 +249,9 @@ class AIService:
         if end_date is None:
             end_date = datetime.now(timezone(timedelta(hours=8))).date()
         if start_date is None:
-            start_date = end_date - timedelta(days=89)
+            start_date = end_date - timedelta(days=6)
 
-        from app.services.learning_metrics import collect, evaluate, avg
+        from app.services.learning_metrics import collect, evaluate, avg, duration
         metrics = (await collect(db, [user], start_date, end_date))[user_id]
         weights = await get_eval_weights(db)
         score, dims, ev = evaluate(metrics, weights)
@@ -258,19 +259,33 @@ class AIService:
         from app.services.participation import organization_stats
         previous = (await db.scalars(select(AiEvaluationLog).where(AiEvaluationLog.user_id == user_id)
                     .order_by(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc()))).all()
-        checked, _ = await report_dimensions(db, previous[:1], resolve_dimensions)
-        last = checked[previous[0].id] if previous else {}
+        comparable = next((r for r in previous if r.evaluation_period_start and r.evaluation_period_end
+                           and r.evaluation_period_end - r.evaluation_period_start == end_date - start_date), None)
+        checked, _ = await report_dimensions(db, [comparable] if comparable else [], resolve_dimensions)
+        last = checked[comparable.id] if comparable else {}
         scores = [float(r.composite_score) for r in previous if r.composite_score is not None]
         if score is not None:
             scores.append(score)
         ev.update(best=max(scores, default=None), average=avg(scores), mode="local",
                   **await organization_stats(db, user, start_date, end_date, (score, ev)))
+        # Automatic period switches may reuse an identical snapshot, never a different date range.
+        if reuse:
+            prior = next((r for r in previous if r.evaluation_period_start == start_date
+                          and r.evaluation_period_end == end_date), None)
+            if prior and prior.evidence and all(prior.evidence.get(k) == v for k, v in ev.items()
+                    if k not in {"best", "average", "mode", "details"}) and [
+                        {k:v for k,v in d.items() if k != "delta"} for d in prior.evidence.get("details", [])
+                    ] == ev["details"]:
+                return dict(id=prior.id, composite_score=score, dimensions=dims, comments=prior.comments,
+                            suggestions=prior.suggestions, weak_areas=prior.weak_areas, evidence=prior.evidence,
+                            mode=prior.evidence["mode"], evaluation_date=prior.created_at,
+                            period_start=start_date, period_end=end_date)
         for item in ev["details"]:
             v = last.get(item["name"]) if isinstance(last, dict) else None
             item["delta"] = item["score"]-v if isinstance(v, (int, float)) and item["score"] is not None else None
         weak = [w["category"] for w in ev["weak"]]
         priorities = sorted((d for d in ev["details"] if d["weight"] and d["score"] is not None), key=lambda d:d["score"])
-        comments = f'{ev["sufficiency"]}。期间有效学习 {ev["seconds"]} 秒，完成 {ev["completed"]} 项内容。'
+        comments = f'{ev["sufficiency"]}。期间有效学习 {duration(ev["seconds"])}，完成 {ev["completed"]} 项内容。'
         if dims["知识掌握度"] is None:
             comments += "本期暂无有效练习答题或原题微测记录，暂不判断知识掌握情况。"
         if not metrics["exam_count"]:
@@ -284,7 +299,7 @@ class AIService:
         if priorities and (ev["active"] or ev["practice_count"] or ev["exam_count"]):
             try:
                 result = await asyncio.wait_for(call_evaluation_api(dict(
-                    六维=dims, 薄弱分类=weak, 数据充分度=ev["sufficiency"], 依据=[d["metrics"] for d in priorities]
+                    评估周期=f"{start_date} 至 {end_date}", 有效天数=ev["eligible_days"], 六维=dims, 薄弱分类=weak, 数据充分度=ev["sufficiency"], 依据=[d["metrics"] for d in priorities]
                 )), timeout=15)
                 model = result["evaluation"]
                 # Model selects and orders evidence-backed actions, never supplies numbers.

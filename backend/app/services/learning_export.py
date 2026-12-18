@@ -29,22 +29,45 @@ def excel(rows):
 def report_lines(report):
     ev = report.get("evidence") or {}
     yield f"{report.get('period_start')} 至 {report.get('period_end')}  ·  综合分 {report.get('composite_score') if report.get('composite_score') is not None else '暂无数据'}"
-    yield report.get("comments")
-    if ev.get("sufficiency"):
-        yield f"{ev['sufficiency']} · 参与评分 {ev.get('scored_dimensions', sum(1 for d in ev.get('details', []) if d.get('weight') and d.get('score') is not None))} 维"
-    if ev.get("organization_note"):
-        yield ev["organization_note"]
-    yield ev.get("rule","历史报告未记录权重快照")
+    import re
+    from itertools import zip_longest
+    from app.services.learning_metrics import duration
+
+    def clean(text):
+        text = re.sub(r"内容\s*#\d+", "学习内容", text)
+        text = re.sub(r"\s*·\s*记录\s*#\d+|\s*#\d+", "", text)
+        return re.sub(r"(\d+)\s*秒", lambda m: duration(m[1]), text)
+
+    if "seconds" in ev:
+        yield f"有效学习 {duration(ev['seconds'])} · 活跃 {ev.get('active',0)} 天 · 完成 {ev.get('completed',0)} 项 · 练习 {ev.get('practice_count',0)} 次 · 考试 {ev.get('exam_count',0)} 次"
+    yield clean(report.get("comments") or "")[:300]
+    details = {d["name"]: d for d in ev.get("details", [])}
+    divisor = sum(d["weight"] for d in details.values() if d["score"] is not None)
+    missing = []
     for name, value in report["dimensions"].items():
-        yield f"{name}  {value if value is not None else '暂无数据'}"
-        for d in ev.get("details", []):
-            if d["name"] == name:
-                yield f"权重 {d['weight']}%  贡献 {d['contribution'] if d['contribution'] is not None else '—'}  {d['status']}"
-                yield d["formula"]
-                yield from d["metrics"]
-                yield d["advice"]
-    yield from report.get("suggestions", [])
-    yield from ev.get("sources", [])
+        if value is None:
+            missing.append(name)
+            continue
+        line = f"{name}  {value} 分"
+        d = details.get(name)
+        if d and divisor and d["score"] is not None:
+            line += f" · 配置 {d['weight']}% · 实际 {100*d['weight']/divisor:.2f}% · 贡献 {d['contribution']} 分 · {d['status']}"
+        yield line
+    if missing:
+        yield "缺少数据，未计分：" + "、".join(missing)
+    if ev.get("weak"):
+        yield "优先复习：" + "、".join(w["category"] for w in ev["weak"][:3])[:100]
+    for tip in list(dict.fromkeys(report.get("suggestions") or []))[:5]:
+        yield "建议 · " + clean(tip)[:100]
+    groups = {}
+    for row in sorted(ev.get("sources") or [], reverse=True):
+        label = re.match(r"(?:\d{4}-\d\d-\d\d )?(学习|完成|任务|练习|考试)", row)
+        groups.setdefault(label[1] if label else "复习", []).append(clean(row))
+    if groups:
+        yield "依据摘要 · " + "、".join(f"{k} {len(v)} 条" for k,v in groups.items())
+        examples = (row for batch in zip_longest(*groups.values()) for row in batch if row)
+        for _, row in zip(range(5), examples):
+            yield row if len(row) <= 45 else row[:44] + "…"
 
 
 def pdf(title, lines):

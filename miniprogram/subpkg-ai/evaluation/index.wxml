@@ -79,11 +79,11 @@
     </view>
 
     <view class="card score-facts" wx:if="{{details.length}}">
-      <view class="card-title">评分详情 · 有效权重 {{evaluation.evidence.denominator}}%</view>
+      <view class="card-title">评分详情 · 计分项配置合计 {{evaluation.evidence.denominator}}%</view>
       <view>{{evaluation.evidence.rule}}</view>
       <view wx:for="{{details}}" wx:key="name" class="fact-block" bindtap="toggleDetail" data-name="{{item.name}}" role="button">
         <view class="fact-row">{{item.name}}　{{item.score==null?'暂无数据':item.score+'分'}} {{item.delta!=null?'较上次 '+(item.delta>0?'+':'')+item.delta:''}} {{detail===item.name?'收起 ▴':'详情 ▾'}}</view>
-        <view>权重 {{item.weight}}% · 贡献 {{item.contribution==null?'—':item.contribution}} · {{item.status}}</view>
+        <view>配置权重 {{item.weight}}% · 实际权重 {{item.effective_weight}}%</view><view>贡献 {{item.contribution==null?'—':item.contribution+' 分'}} · {{item.status}}</view>
         <block wx:if="{{detail===item.name}}">
           <view>{{item.formula}}</view>
           <view wx:for="{{item.metrics}}" wx:for-item="metric" wx:key="*this">{{metric}}</view>

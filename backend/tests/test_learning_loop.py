@@ -26,7 +26,7 @@ async def _check_loop():
         now = review._now()
         old = now - timedelta(days=4)
         db.add_all([
-            m.User(id=1, username="tester", password_hash="unused", real_name="测试"),
+            m.User(id=1, username="tester", created_at=now-timedelta(days=90), password_hash="unused", real_name="测试"),
             m.QuestionCategory(id=1, name="纪律"),
             m.QuestionCategory(id=2, name="历史"),
             m.Test(id=1, title="练习", test_type="practice"),

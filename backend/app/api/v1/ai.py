@@ -147,12 +147,13 @@ async def get_recommendations(
 
 @router.post("/evaluation/me", response_model=EvaluationResponse)
 async def trigger_my_evaluation(
+    reuse: bool = False,
     body: EvaluationRequest | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     """Trigger an AI evaluation for the current user. Any authenticated user."""
-    result = await ai_service.generate_evaluation(db, current_user.id, body and body.start_date, body and body.end_date)
+    result = await ai_service.generate_evaluation(db, current_user.id, body and body.start_date, body and body.end_date, reuse=reuse)
     return result
 
 

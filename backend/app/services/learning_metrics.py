@@ -112,7 +112,7 @@ async def collect(db, people, start, end):
                  .join(Test, Result.test_id == Test.id).where(*scored_result())
                  .order_by(Result.submit_time, Result.id),
                  Result.user_id, Result.submit_time)
-    await gather("answers", select(Result.user_id, Answer.question_id, Answer.result_id,
+    await gather("answers", select(Result.user_id, Result.submit_time, Answer.question_id, Answer.result_id,
                  Answer.is_correct, QuestionCategory.name, Question.difficulty, Question.stem)
                  .select_from(Answer).join(Result, Result.id == Answer.result_id)
                  .join(Question, Answer.question_id == Question.id)
@@ -136,7 +136,29 @@ async def collect(db, people, start, end):
                    or_(Task.end_date >= start, Task.end_date.is_(None))).order_by(Task.id)):
         if t.start_date or local_day(t.created_at) <= end:
             tasks[t.org_id].setdefault(t.id, (t, set()))[1].add(t.content_id)
-    return {p.id: summarize(buckets[p.id], tasks[p.org_id], start, end) for p in people}
+    results = {}
+    for p in people:
+        created = getattr(p, "created_at", None)
+        first = max(start, local_day(created)) if created else start
+        bucket = buckets[p.id]
+        if first > end:
+            results[p.id] = summarize(defaultdict(list), {}, end, end)
+            results[p.id]["days"] = 0
+            continue
+        if first > start:
+            for key, field in (("heart", "created_at"), ("results", "submit_time"),
+                               ("answers", "submit_time"), ("reviews", "reviewed_at")):
+                bucket[key] = [row for row in bucket[key] if local_day(getattr(row, field)) >= first]
+        assigned = {tid: pair for tid, pair in tasks[p.org_id].items()
+                    if not pair[0].end_date or pair[0].end_date >= first}
+        results[p.id] = summarize(bucket, assigned, first, end)
+    return results
+
+
+def duration(seconds):
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    return " ".join(f"{n} {unit}" for n, unit in ((hours, "小时"), (minutes, "分"), (secs, "秒")) if n) or "0 秒"
 
 
 def summarize(b, tasks, start, end):
@@ -160,10 +182,10 @@ def summarize(b, tasks, start, end):
                 done.add(r.content_id)
                 if r.category_id:
                     fields.add(r.category_id)
-                records.append(f"{d} 完成《{r.title}》 · 记录 #{r.id}")
+                records.append(f"{d} 完成《{r.title}》")
     for (d, cid), n in sorted(seconds.items()):
-        label = titles[cid].title if cid in titles else f"内容 #{cid}"
-        records.append(f"{d} 学习《{label}》 {n} 秒")
+        label = titles[cid].title if cid in titles else "学习内容"
+        records.append(f"{d} 学习《{label}》 {duration(n)}")
     viewed = done | {cid for _, cid in seconds}
     for cid in sorted(viewed):
         if cid in titles and titles[cid].content_type == "article":
@@ -175,7 +197,7 @@ def summarize(b, tasks, start, end):
         late = bool(t.end_date and (finish or end) > t.end_date)
         task_rows.append(dict(id=tid, title=t.title, must=t.is_mandatory, done=bool(finish),
                               percent=round(100*len(required & dates.keys())/len(required)), late=late, due=str(t.end_date or ""), timed=bool(t.end_date and (finish or end > t.end_date))))
-        records.append(f"任务 #{tid} {t.title} · {finish or '未完成'}{'（逾期）' if late else ''}")
+        records.append(f"任务 {t.title} · {finish or '未完成'}{'（逾期）' if late else ''}")
     practice, exams, passed, result_types = [], [], [], {}
     best = {}
     flags = defaultdict(list)
@@ -194,7 +216,7 @@ def summarize(b, tasks, start, end):
         score = pct(float(r.total_score), float(r.max_score))
         (exams if formal else practice).append(score)
         result_types[r.id] = formal
-        records.append(f"{local_day(r.submit_time)} {'考试' if formal else '练习'} #{r.id} {r.title} · {score} 分")
+        records.append(f"{local_day(r.submit_time)} {'考试' if formal else '练习'} {r.title} · {score} 分")
     application = []
     wrong, groups, questions, seen = Counter(), defaultdict(list), {}, set()
     for a in b["answers"]:
@@ -225,7 +247,7 @@ def summarize(b, tasks, start, end):
             (variants if variant else quiz).setdefault(r.question_id, r.correct)
             if not variant:
                 fixes[r.source_id] = r.correct
-            label = ("变式题" if variant else "原题微测") + f" #{r.question_id} " + ("正确" if r.correct else "错误")
+            label = ("变式题" if variant else "原题微测") + " " + ("正确" if r.correct else "错误")
         records.append(f"{d} {label} · 应复习 {local_day(r.due_at)}")
     pending = {r.id: local_day(r.due_at) for r in b["pending"]}
     pending.update({r.item_id: local_day(r.due_at) for r in b["late"]})
@@ -233,7 +255,7 @@ def summarize(b, tasks, start, end):
     punctual.extend(False for d in overdue if d >= start)
     for rid, d in sorted(pending.items()):
         if d < end:
-            records.append(f"复习项 #{rid} · {d} 到期未完成")
+            records.append(f"复习项 · {d} 到期未完成")
     ordered = sorted((d - start).days for d in active)
     gaps = [right - left - 1 for left, right in zip([-1] + ordered, ordered + [days])]
     streak = run = 0
@@ -321,13 +343,14 @@ def evaluate(m, weights):
               rate("变式首答", 25, m["variants"]), rate("应用（高难练习首答）", 25, m["application"]))
     denominator = sum(d["weight"] for d in details if d["score"] is not None)
     for d in details:
+        d["effective_weight"] = round(100*d["weight"]/denominator, 2) if denominator and d["score"] is not None else 0
         d["contribution"] = round(d["score"]*d["weight"]/denominator, 2) if denominator and d["score"] is not None else None
     score = round(sum(d["score"]*d["weight"] for d in details if d["score"] is not None)/denominator, 1) if denominator else None
     grade = ("暂无数据" if score is None else "优秀" if score >= 90 else "良好" if score >= 80
              else "合格" if score >= 60 else "待提升")
     evidence = {k: m[k] for k in ("seconds", "completed", "records", "completion_rate", "practice_count",
         "practice_average", "exam_count", "exam_average", "weak", "mastered_count", "sources", "active", "overdue")}
-    evidence.update(version=2, weights=weights, details=details, denominator=denominator, grade=grade,
+    evidence.update(version=2, eligible_days=days, weights=weights, details=details, denominator=denominator, grade=grade,
                     scored_dimensions=sum(d["score"] is not None and d["weight"] > 0 for d in details),
                     sufficiency="暂无有效数据" if not denominator else "样本不足" if any(
                         d["weight"] and d["status"] == "样本不足" for d in details)

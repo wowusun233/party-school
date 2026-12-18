@@ -65,7 +65,7 @@ async def check_api():
         start = end - timedelta(days=6)
         lo, hi = bounds(start, end)
         admin, other, first, second, empty = [
-            m.User(id=i, username=f"u{i}", real_name=name, password_hash="unused",
+            m.User(id=i, username=f"u{i}", created_at=lo, real_name=name, password_hash="unused",
                    org_id=org, role="admin" if i < 3 else "member")
             for i, (name, org) in enumerate([("管理甲", None), ("管理乙", None), ("张三", 1),
                                              ("李四", 2), ("张三", None)], 1)]
@@ -189,7 +189,7 @@ def test_formal_exam_visibility_and_snapshot():
             lo, _ = bounds(start, today())
             legacy = m.AiEvaluationLog(user_id=1, evaluation_period_start=start, evaluation_period_end=today(),
                                        created_at=lo+timedelta(days=2), dimensions={"考试表现力":0,"学习投入度":8})
-            db.add_all([m.User(id=1, username="zero", real_name="零分学员", password_hash="unused"),
+            db.add_all([m.User(id=1, username="zero", created_at=lo, real_name="零分学员", password_hash="unused"),
                         m.Test(id=1,title="练习",test_type="practice"),
                         m.Test(id=2,title="正式",test_type="formal_exam"), legacy])
             for i, paper, day, status in [(1,1,1,"graded"), (2,2,1,"in_progress"),
@@ -211,5 +211,35 @@ def test_formal_exam_visibility_and_snapshot():
                 assert admin["dimensions"] == by_id[rid]["dimensions"]
                 assert ("考试表现力" in admin["dimensions"]) == (rid == after["id"])
             assert legacy.dimensions["考试表现力"] == 0
+        await engine.dispose()
+    asyncio.run(check())
+
+def test_new_member_period_and_weight_normalization():
+    from app.services.learning_metrics import evaluate, collect
+
+    async def check():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as conn:
+            await conn.run_sync(database.Base.metadata.create_all)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            end = today()
+            joined = bounds(end-timedelta(days=1),end)[0]
+            user = m.User(id=1, username="new", real_name="新学员", password_hash="unused", created_at=joined)
+            db.add(user)
+            await db.commit()
+            report = await ai_service.generate_evaluation(db,1)
+            assert report["period_start"] == end-timedelta(days=6)
+            assert report["evidence"]["eligible_days"] == 2
+            assert report["dimensions"]["考试表现力"] is report["dimensions"]["知识掌握度"] is None
+            assert report["composite_score"] is None
+            again = await ai_service.generate_evaluation(db,1,reuse=True)
+            assert again["id"] == report["id"]
+            facts = (await collect(db,[user],end-timedelta(days=89),end))[1]
+            assert facts["days"] == facts["gap"] == 2
+            facts.update(active=1, exams=[92], exam_average=92, exam_count=1)
+            _,_,ev = evaluate(facts,dict(zip(NAMES,[20,30,20,15,9,6])))
+            exam = next(d for d in ev["details"] if d["name"]=="考试表现力")
+            assert ev["denominator"] == 44 and exam["effective_weight"] == 34.09
+            assert exam["score"] == 92 and exam["contribution"] == 31.36
         await engine.dispose()
     asyncio.run(check())

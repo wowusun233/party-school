@@ -37,14 +37,14 @@ test('各页使用内嵌图像，无外部字体依赖，二进制流与交叉�
   const data = await buildReportPdf(view, fakeCanvas(), () => jpg)
   const pdf = Buffer.from(data).toString('latin1')
   assert.ok(pdf.startsWith('%PDF-') && pdf.endsWith('%%EOF\n'))
-  assert.match(pdf, /\/Count 3 /)
+  assert.match(pdf, /\/Count 1 /)
   assert.doesNotMatch(pdf, /STSong|\/Font/)
-  assert.equal(pdf.match(/\/DCTDecode/g).length, 3)
+  assert.equal(pdf.match(/\/DCTDecode/g).length, 1)
   assert.ok(Buffer.from(data).includes(Buffer.from(jpg)))
   const xref = Number(pdf.match(/startxref\n(\d+)/)[1])
   assert.equal(pdf.slice(xref, xref + 4), 'xref')
   const offsets = [...pdf.matchAll(/^(\d{10}) 00000 n /gm)]
-  assert.equal(offsets.length, 11)
+  assert.equal(offsets.length, 5)
   offsets.forEach(([_, pos], i) => assert.ok(pdf.slice(Number(pos)).startsWith((i + 1) + ' 0 obj')))
   await assert.rejects(buildReportPdf(view, fakeCanvas(), () => new ArrayBuffer(0)), /生成失败/)
 })
@@ -94,7 +94,7 @@ async function simulate(statusCode, records, switchAccount = false) {
 test('验证归属后导出当前报告并清理每页临时文件', async () => {
   const result = await simulate(200, [view.evaluation])
   assert.ok(Buffer.from(result.data).includes(Buffer.from('/Subtype /Image')))
-  assert.equal(result.removed, 3)
+  assert.equal(result.removed, 1)
   assert.match(result.opened, /\.pdf$/)
   assert.equal(result.path, result.opened)
 })
@@ -104,4 +104,41 @@ test('拒绝授权、报告不存在或切换账号时禁止写文件', async ()
     assert.equal(result.opened, undefined)
     assert.equal(result.path, undefined)
   }
+})
+
+test('大样本分类摘要、时长、缺项与两页上限', async () => {
+  const {duration, summarizeSources} = require('../subpkg-ai/evaluation/report-pdf')
+  assert.equal(duration(1014),'16 分 54 秒')
+  const sources = Array(47).fill('2026-12-18 学习《内容 #27》 1014 秒').concat('任务 #12 每日阅读','2026-12-18 完成《阅读》 · 记录 #106')
+  const summary = summarizeSources(sources)
+  assert.equal(summary.length,6)
+  assert.match(summary[0],/学习 47 条/)
+  assert.doesNotMatch(summary.join(''),/#/)
+  const canvas = fakeCanvas()
+  const pdf = await buildReportPdf({...view, evaluation:{evidence:{sources}},
+    details:view.dimensions.map(d=>({...d,score:d.percent,weight:15,effective_weight:20,contribution:10,status:'可评估'})),
+    suggestions:Array.from({length:6},(_,i)=>i+'建议'.repeat(100)),weak:['甲','乙','丙']},canvas,()=>jpg)
+  assert.match(Buffer.from(pdf).toString('latin1'), /\/Count 2 /)
+})
+
+test('进入默认七天，快速切换时晚返回的三十天报告不能覆盖九十天', async () => {
+  const api = require('../services/api')
+  const target = {...page,data:{...page.data},setData(v){Object.assign(this.data,v)}}
+  let delayed
+  const days=[]
+  api.loadEvaluation = async ({start_date,end_date}) => {
+    const n = 1+(Date.parse(end_date)-Date.parse(start_date))/86400000
+    days.push(n)
+    if(n===30) await new Promise(resolve=>{delayed=resolve})
+    return {id:n,period_start:start_date,period_end:end_date,dimensions:{},composite_score:n}
+  }
+  api.getEvaluationHistory=async()=>({evaluations:[]})
+  await target.loadLatestEvaluation()
+  assert.equal(target.data.totalScore,7)
+  const pending=target.chooseRange({detail:{value:'1'}})
+  await target.chooseRange({detail:{value:'2'}})
+  delayed()
+  await pending
+  assert.deepEqual(days,[7,30,90])
+  assert.equal(target.data.totalScore,90)
 })

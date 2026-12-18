@@ -3,7 +3,7 @@ const { askTutor, related, beijingTime } = require('../../utils/study-links')
 const api = require('../../services/api')
 const { displayReport, prepareReports, examCount } = require('../report-dimensions')
 const userStore = require('../../stores/userStore')
-const { buildReportPdf } = require('./report-pdf')
+const { buildReportPdf, cleanText, duration } = require('./report-pdf')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 
@@ -14,7 +14,7 @@ Page({
   behaviors: [require('../../behaviors/care-mode')],
   data: {
     evaluation: null,
-    ranges: ['近7天','近30天','近90天','自定义'], range: 2,
+    ranges: ['近7天','近30天','近90天','自定义'], range: 0,
     start: '', end: '', detail: '', showSources: false,
     loading: false,
     error: '',
@@ -49,23 +49,46 @@ Page({
     this.loadLatestEvaluation()
   },
 
-  async loadLatestEvaluation() {
+  periodDates() {
+    const {range,start,end} = this.data
+    const day = n => new Date(Date.now()+8*3600000-n*86400000).toISOString().slice(0,10)
+    if (range === 3) return start && end && start <= end && end <= day(0)
+      ? {start_date:start, end_date:end} : null
+    return {start_date:day([6,29,89][range]), end_date:day(0)}
+  },
+
+  async loadLatestEvaluation(force = false) {
+    const request = this._request = (this._request || 0) + 1
+    const dates = this.periodDates()
+    if (!this._reportId && !dates) {
+      this.setData({loading:false, evaluation:null, error:'请选择有效日期范围', speakParts:[], speakText:''})
+      return
+    }
     const owner = this._account = userStore.generation
-    this.setData({ loading: true, error: '', isHistoryView: !!this._reportId })
+    const current = () => !this._closed && owner === userStore.generation && request === this._request
+    this._chartVersion = (this._chartVersion || 0) + 1
+    this.setData({ loading:true, evaluation:null, speakParts:[], speakText:'', error:'', isHistoryView:!!this._reportId })
     try {
+      const report = this._reportId ? null : await (force === true ? api.generateEvaluation : api.loadEvaluation)(dates)
+      if (!current()) return
+      if (!this._reportId && (!report || report.period_start !== dates.start_date || report.period_end !== dates.end_date))
+        throw new Error('报告周期不匹配')
       const res = await api.getEvaluationHistory()
+      if (!current()) return
       const rows = res.evaluations || []
       const index = this._reportId ? rows.findIndex(r => r.id === this._reportId) : 0
-      if (index < 0 || !rows[index]) {
+      if (!report && (index < 0 || !rows[index])) {
         this.setData({ evaluation: null, loading: false, speakParts: [],
           error: index < 0 ? '这份报告已删除，请返回历史列表' : '' })
         return
       }
-      const subset = rows.slice(index, index + 6)
+      const subset = report ? [report, ...rows.filter(r => r.id < report.id &&
+        (!r.period_start || Date.parse(r.period_end)-Date.parse(r.period_start) ===
+          Date.parse(report.period_end)-Date.parse(report.period_start))).slice(0,5)] : rows.slice(index,index+6)
       const checked = await prepareReports(subset.slice(0, 2))
-      if (!this._closed && owner === userStore.generation) this.renderEvaluation(checked[0], checked.concat(subset.slice(2)))
+      if (current()) this.renderEvaluation(checked[0], checked.concat(subset.slice(2)))
     } catch (e) {
-      this.setData({ loading: false, error: '加载评估报告失败，请稍后重试' })
+      if (current()) this.setData({ loading: false, error: '加载评估报告失败，请稍后重试' })
     }
   },
 
@@ -86,7 +109,11 @@ Page({
     const trend = reports.filter(r=>scoreOf(r) != null).reverse().map(r => ({
       id: r.id, date: beijingTime(r.evaluation_date).slice(5, 10), score: scoreOf(r)
     }))
-    const evidence = evalData.evidence
+    const evidence = evalData.evidence && {...evalData.evidence}
+    if (evidence) {
+      evidence.sources = (evidence.sources || []).map(cleanText)
+      evalData = {...evalData, evidence}
+    }
     const weak = evidence && evidence.weak ? evidence.weak :
       (evalData.weak_areas || []).map(w => typeof w === 'string' ? { category: w } : w).filter(w => w && w.category)
     const basis = evidence ? [
@@ -100,7 +127,7 @@ Page({
     const period = evalData.period_start && evalData.period_end ? evalData.period_start + ' 至 ' + evalData.period_end : ''
 
     const dimensions = this.parseBarData(evalData.dimensions || evalData.details || evalData.scores || [])
-    const comments = this.parseTextData(evalData.comments || evalData.overall_assessment || evalData.summary || '')
+    const comments = this.parseTextData(evalData.comments || evalData.overall_assessment || evalData.summary || '').map(cleanText)
     const suggestions = this.parseListData(evalData.suggestions || evalData.recommendations || evalData.advice || [])
 
     // Calculate gauge angle (180 degrees max, from -180 to 0)
@@ -110,14 +137,21 @@ Page({
     // so binding {{getScoreColor(...)}} would render empty.
     const scoreColor = this.getScoreColor(totalScore)
     const scoreLevel = evidence && evidence.grade || (missing ? '暂无数据' : this.getScoreLevel(totalScore))
-    const details = evidence && evidence.details || []
+    const raw = evidence && evidence.details || []
+    const sum = raw.reduce((n,d) => n + (d.score == null ? 0 : d.weight), 0)
+    const details = raw.map(d => ({...d, effective_weight: d.effective_weight != null ? d.effective_weight : d.score == null || !sum ? 0 :
+      Number((100*d.weight/sum).toFixed(2))}))
     if (evidence && evidence.organization_note) basis.push(evidence.organization_note)
     if (details.length) {
+      if (evidence.eligible_days != null) basis.push('注册后本期可评估 ' + evidence.eligible_days + ' 天')
       basis.push('本次参与评分 ' + details.filter(d => d.weight && d.score != null).length + ' 个维度')
-      basis.push('有效学习 ' + evidence.seconds + ' 秒，活跃 ' + evidence.active + ' 天，' + evidence.sufficiency)
-      basis.push('个人最高 ' + (evidence.best == null ? '暂无数据' : evidence.best) + '，历史均分 ' +
-        (evidence.average == null ? '暂无数据' : evidence.average) + '，同期同组织其他学员均分 ' +
-        (evidence.peer_average == null ? '暂无数据' : evidence.peer_average + '（' + evidence.peer_count + '人）'))
+      basis.push('有效学习 ' + duration(evidence.seconds) + '，活跃 ' + evidence.active + ' 天，' + evidence.sufficiency)
+      const comparisons = []
+      if (evidence.best != null) comparisons.push('个人最高 ' + evidence.best)
+      if (evidence.average != null) comparisons.push('历史均分 ' + evidence.average)
+      if (evidence.peer_average != null) comparisons.push('同期同组织其他学员均分 ' +
+        evidence.peer_average + '（' + evidence.peer_count + '人）')
+      if (comparisons.length) basis.push(comparisons.join('，'))
     }
 
     const sorted = dimensions.filter(d => !details.length || details.some(item => item.name === d.name && item.weight && item.score != null)).sort((a, b) => b.percent - a.percent)
@@ -156,7 +190,7 @@ Page({
             ? '改进建议：' + suggestions.map((s) => s.title || s.content || s).join('；') + '。'
             : ''
         },
-        ...details.map(d=>({text:d.name + (d.score==null?'暂无数据':d.score+'分') + '，权重百分之' + d.weight + '。' + d.metrics.join('。') + '。' + d.advice}))
+        ...details.map(d=>({text:d.name + (d.score==null?'暂无数据':d.score+'分') + '，实际权重百分之' + d.effective_weight + '。' + d.metrics.join('。') + '。' + d.advice}))
       ],
       // 关怀模式:播报文案(comments 是段落数组,join 成整段)
       speakText: missing ? '暂无综合分。' + comments.join('') : speak.evaluationText({
@@ -240,8 +274,8 @@ Page({
     return '待提升'
   },
 
-  chooseRange(e) { this.setData({ range: Number(e.detail.value) }) },
-  chooseDate(e) { this.setData({ [e.currentTarget.dataset.key]: e.detail.value }) },
+  chooseRange(e) { this.setData({ range: Number(e.detail.value) }); return this.loadLatestEvaluation() },
+  chooseDate(e) { this.setData({ [e.currentTarget.dataset.key]: e.detail.value }); return this.loadLatestEvaluation() },
   toggleDetail(e) {
     const name = e.currentTarget.dataset.name
     this.setData({detail:this.data.detail===name?'':name})
@@ -254,10 +288,10 @@ Page({
 
   async exportReport() {
     if (this._exporting) return
-    const view = this.data
+    const view = {...this.data}
     const report = view.evaluation
     const generation = this._reportGeneration
-    const current = () => !this._closed && generation === userStore.generation && credentials.getAccess()
+    const current = () => !this._closed && generation === userStore.generation && this.data.evaluation === report && credentials.getAccess()
     const notify = title => wx.showToast({ title, icon: 'none' })
     if (!current()) return notify('请登录后重新打开报告')
     if (!report || view.loading) return notify('请先加载评估报告')
@@ -327,26 +361,14 @@ Page({
     }
   },
   onGenerateReport() {
-    const {range,start,end} = this.data
-    const day = n=>new Date(Date.now()+8*3600000-n*86400000).toISOString().slice(0,10)
-    const dates = range===3 ? {start_date:start,end_date:end} : {start_date:day([6,29,89][range]),end_date:day(0)}
-    if (!dates.start_date || !dates.end_date || dates.start_date>dates.end_date || dates.end_date>day(0))
-      return wx.showToast({title:'请选择有效日期范围',icon:'none'})
+    const dates = this.periodDates()
+    if (!dates) return wx.showToast({title:'请选择有效日期范围',icon:'none'})
     wx.showModal({
       title: '生成评估报告',
       content: dates.start_date+' 至 '+dates.end_date+'（北京时间），确定生成评估报告吗？',
       success: async (res) => {
         if (res.confirm) {
-          try {
-            wx.showLoading({ title: 'AI评估中...', mask: true })
-            await api.generateEvaluation(dates)
-            wx.hideLoading()
-            wx.showToast({ title: '报告生成成功', icon: 'success' })
-            this.loadLatestEvaluation()
-          } catch (e) {
-            wx.hideLoading()
-            wx.showToast({ title: '生成失败，请重试', icon: 'none' })
-          }
+          await this.loadLatestEvaluation(true)
         }
       }
     })
@@ -371,7 +393,7 @@ Page({
     const task = e.currentTarget.dataset.plan
       ? '请制定可执行的七天学习计划，每天列出学习主题、时长和复习任务。'
       : '请解读这份评估，指出最应提升的两点和今天可以做的事。'
-    askTutor({ reportId: d.evaluation.id, text: task })
+    askTutor({ reportId: d.evaluation.id, text: task + " 评估周期：" + d.period })
   },
 
   // 原生 canvas 在部分微信环境会浮到固定导航栏之上。画布始终位于屏幕外，

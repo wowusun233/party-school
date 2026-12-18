@@ -68,11 +68,11 @@ async def scenario():
         start = end - timedelta(days=89)
         lo, _ = bounds(end, end)
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        users = [m.User(id=i, username=f"member{i}", real_name=f"同学{i}", password_hash="unused",
+        users = [m.User(id=i, username=f"member{i}", created_at=lo-timedelta(days=90), real_name=f"同学{i}", password_hash="unused",
                         org_id=1 if i < 6 else 2, status="inactive" if i==5 else "active",
                         role="admin" if i==4 else "branch_secretary" if i==3 else "member") for i in range(1,7)]
         db.add_all(users)
-        db.add(m.Organization(id=1,name="示例测试支部",org_type="branch",org_code="DEMO-BRANCH"))
+        db.add(m.Organization(id=1,name="智科251",org_type="branch",org_code="251"))
         for i in (1,2,3):
             db.add(m.LearningContent(id=i,title=f"学习资料{i}",body_text="字"*10000,content_type="article",
                                      is_public=True,status="published"))
@@ -104,7 +104,7 @@ async def scenario():
         from app.services.statistics_service import get_overview, get_exam_stats
         from app.services.learning_query import run
         from app.schemas.ai import NLQueryRequest
-        result = await run(db, users[3], NLQueryRequest(query_text="示例测试支部有多少人"))
+        result = await run(db, users[3], NLQueryRequest(query_text="智科251有多少人"))
         assert result["data"][0]["人数"] == 3
         assert (await get_overview(db, 1))["avg_score"] == 0
         assert (await get_overview(db, 2))["avg_score"] is None

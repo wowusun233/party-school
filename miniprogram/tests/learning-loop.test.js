@@ -46,6 +46,7 @@ test('百分制低分、趋势顺序、历史删除及报告跳转', async () =>
   await tick()
   h.onItemTap(tap({ index: 0 }))
   assert.match(url, /id=8$/)
+  api.loadEvaluation = async dates => ({...rows[0],period_start:dates.start_date,period_end:dates.end_date})
   await p.loadLatestEvaluation()
   assert.deepEqual(p.data.trend.map(r => r.score), [1, 8])
   assert.equal(p.data.comparison, '较上次提升 7 分')
