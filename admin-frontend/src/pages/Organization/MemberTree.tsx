@@ -11,11 +11,13 @@ import './members.css'
 type Transfer = { source: Org; member: Member }
 const pageSize = 60
 
-function GroupMembers({ org, onDrag, onOpen, cols }: {
+function GroupMembers({ org, onDrag, onOpen, onAddSecretary, canDrag, cols }: {
   cols: number
   org: Org
   onDrag: (item?: Transfer) => void
   onOpen: (item: Transfer) => void
+  onAddSecretary?: (org: Org) => void
+  canDrag: boolean
 }) {
   const [keyword, setKeyword] = useState('')
   const [members, setMembers] = useState<Member[]>([])
@@ -58,6 +60,10 @@ function GroupMembers({ org, onDrag, onOpen, cols }: {
   return <>
     <div className="map-group-head">
       <strong>直属成员</strong>
+      {onAddSecretary && (
+        <button type="button" className="member-add" title={'为「' + org.name + '」创建支部书记账号'}
+          onClick={() => onAddSecretary(org)}>＋书记账号</button>
+      )}
       {org.member_count > cols * 3 || keyword
         ? <Input size="small" allowClear prefix={<SearchOutlined />}
           placeholder="姓名或账号" aria-label={'搜索' + org.name + '成员'} value={keyword}
@@ -74,11 +80,13 @@ function GroupMembers({ org, onDrag, onOpen, cols }: {
         const inactive = m.status === 'inactive'
         const description = [m.real_name, m.username, ROLE_MAP[m.role] || m.role,
           inactive ? '已停用' : '在用'].join(' · ')
-        return <button type="button" key={m.id} draggable
+        return <button type="button" key={m.id} draggable={canDrag}
           className={'member-tag' + (inactive ? ' inactive' : '')}
-          title={description + '。点击查看档案，拖到其他组织可调动'} aria-label={'查看档案 ' + description}
+          title={description + (canDrag ? '。点击查看档案，拖到其他组织可调动' : '。点击查看档案')}
+          aria-label={'查看档案 ' + description}
           onClick={() => onOpen({ source: org, member: m })}
           onDragStart={event => {
+            if (!canDrag) return
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', String(m.id))
             onDrag({ source: org, member: m })
@@ -99,7 +107,7 @@ function GroupMembers({ org, onDrag, onOpen, cols }: {
   </>
 }
 
-export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () => Promise<void> }) {
+export default function MemberTree({ tree, reload, canManage = true }: { tree: Org[]; reload: () => Promise<void>; canManage?: boolean }) {
   const ids = useMemo(() => {
     function collect(list: Org[]): number[] {
       return list.flatMap(org => [org.id, ...collect(org.children || [])])
@@ -121,6 +129,9 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
   const [draggingOrg, setDraggingOrg] = useState<Org>()
   const [movingOrg, setMovingOrg] = useState<{ source: Org; target: Org }>()
   const [savingOrg, setSavingOrg] = useState(false)
+  const [creatingFor, setCreatingFor] = useState<Org>()
+  const [secretaryForm] = Form.useForm()
+  const [savingSecretary, setSavingSecretary] = useState(false)
 
   function drag(item?: Transfer) {
     setDragging(item)
@@ -166,23 +177,50 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
     } finally { setProfileLoading(false) }
   }
 
+  async function createSecretary() {
+    if (!creatingFor || savingSecretary) return
+    let values: any
+    try { values = await secretaryForm.validateFields() } catch { return }
+    setSavingSecretary(true)
+    try {
+      await userAPI.create({
+        username: values.username.trim(),
+        password: values.password,
+        real_name: values.real_name.trim(),
+        org_id: creatingFor.id,
+        role: 'branch_secretary',
+        phone: values.phone?.trim() || null,
+      })
+      message.success('已为「' + creatingFor.name + '」创建书记账号：' + values.real_name.trim() + '（' + values.username.trim() + '）')
+      setCreatingFor(undefined)
+      secretaryForm.resetFields()
+      await reload()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '创建失败')
+    } finally { setSavingSecretary(false) }
+  }
+
   async function saveProfile() {
     if (!editing || savingProfile) return
     let values: any
     try { values = await profileForm.validateFields() } catch { return }
     setSavingProfile(true)
     try {
-      await userAPI.update(editing.member.id, {
+      const payload: any = {
         real_name: values.real_name,
         phone: values.phone?.trim() || null,
         email: values.email?.trim() || null,
         gender: values.gender,
-        role: values.role,
-        status: values.status,
-        org_id: values.org_id,
         party_join_date: values.party_join_date ? values.party_join_date.format('YYYY-MM-DD') : null,
         remark: values.remark?.trim() || null,
-      })
+      }
+      // 只有管理员/超管能改角色、状态与所属组织
+      if (canManage) {
+        payload.role = values.role
+        payload.status = values.status
+        payload.org_id = values.org_id
+      }
+      await userAPI.update(editing.member.id, payload)
       message.success(editing.member.real_name + ' 的档案已保存')
       setEditing(undefined)
       await reload()
@@ -206,11 +244,11 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
 
   if (!tree.length) return <Empty description="暂无组织数据" />
   return <>
-    <MapCanvas graph={graph} active={over ?? active} expanded={opened.length > 0}
+    <MapCanvas graph={graph} active={over ?? active} expanded={opened.length > 0} canManage={canManage}
       toggle={() => setOpened(opened.length ? [] : ids)}>
       {graph.nodes.map(({ org, box, group, tone }) => {
-        const valid = !!dragging && dragging.source.id !== org.id
-        const validOrg = !!draggingOrg && draggingOrg.id !== org.id && !blockedOrg.has(org.id)
+        const valid = canManage && !!dragging && dragging.source.id !== org.id
+        const validOrg = canManage && !!draggingOrg && draggingOrg.id !== org.id && !blockedOrg.has(org.id)
         const parent = !!org.children?.length
         const cols = parent ? 1 : Math.min(3, Math.max(1, org.member_count))
         const dropProps = {
@@ -236,10 +274,11 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           'data-over': over === org.id,
         }
         return <Fragment key={org.id}>
-          <button className="org-target" {...dropProps} style={place(box)} draggable
-            title={org.name + ' · ' + org.org_code + '。拖动到其他组织可调整上级'}
+          <button className="org-target" {...dropProps} style={place(box)} draggable={canManage}
+            title={org.name + ' · ' + org.org_code + (canManage ? '。拖动到其他组织可调整上级' : '')}
             aria-expanded={!!group}
             onDragStart={e => {
+              if (!canManage) return
               e.stopPropagation()
               e.dataTransfer.effectAllowed = 'move'
               e.dataTransfer.setData('text/plain', 'org:' + org.id)
@@ -260,7 +299,9 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           </button>
           {group && <section className="map-group" {...dropProps} style={place(group)} aria-label={org.name + '成员'}>
             <i className={'map-port ' + (parent ? 'top' : 'left')} />
-            <GroupMembers key={org.id + '-' + org.member_count} org={org} cols={cols} onDrag={drag} onOpen={openProfile} />
+            <GroupMembers key={org.id + '-' + org.member_count} org={org} cols={cols} onDrag={drag}
+              onOpen={openProfile} canDrag={canManage}
+              onAddSecretary={canManage ? (target: Org) => { secretaryForm.resetFields(); setCreatingFor(target) } : undefined} />
           </section>}
         </Fragment>
       })}
@@ -319,7 +360,7 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
             <Row gutter={16}>
               <Col span={12}>
                 <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
-                  <Select>
+                  <Select disabled={!canManage}>
                     {Object.entries(ROLE_MAP).map(([key, label]) => (
                       <Select.Option key={key} value={key}>{label}</Select.Option>
                     ))}
@@ -328,7 +369,7 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
               </Col>
               <Col span={12}>
                 <Form.Item name="status" label="状态">
-                  <Select>
+                  <Select disabled={!canManage}>
                     <Select.Option value="active">正常</Select.Option>
                     <Select.Option value="inactive">停用</Select.Option>
                   </Select>
@@ -338,7 +379,7 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
             <Row gutter={16}>
               <Col span={12}>
                 <Form.Item name="org_id" label="所属组织" rules={[{ required: true, message: '请选择所属组织' }]}>
-                  <Select showSearch optionFilterProp="label" placeholder="选择组织"
+                  <Select showSearch optionFilterProp="label" placeholder="选择组织" disabled={!canManage}
                     options={orgs.map(o => ({ value: o.id, label: o.name + ' · ' + o.org_code }))} />
                 </Form.Item>
               </Col>
@@ -377,6 +418,43 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
             ? (orgs.find(o => o.id === movingOrg.source.parent_id)?.name || '原上级组织') : '无（顶级）'}」
           调整为「{movingOrg.target.name}」。</p>
         <p>组织下的成员和子组织会一起保留；支部书记的管理范围会随组织变更。</p>
+      </>}
+    </Modal>
+
+    {/* 为组织创建支部书记账号：仅超管/管理员可见 */}
+    <Modal open={!!creatingFor} title={creatingFor ? '为「' + creatingFor.name + '」创建书记账号' : '创建书记账号'}
+      okText="创建账号" cancelText="取消" confirmLoading={savingSecretary}
+      onCancel={() => { if (!savingSecretary) { setCreatingFor(undefined); secretaryForm.resetFields() } }}
+      onOk={createSecretary}>
+      {creatingFor && <>
+        <p>账号角色为「支部书记」，所属组织为「{creatingFor.name}」；创建后可用该账号从管理后台的
+          「支部书记入口」登录，管理范围限本组织（含下级）数据。</p>
+        <Form form={secretaryForm} layout="vertical">
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item name="real_name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
+                <Input maxLength={20} placeholder="例如：张书记" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="username" label="登录账号" rules={[{ required: true, message: '请输入登录账号' }]}>
+                <Input maxLength={32} placeholder="例如：shuji_1" />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item name="password" label="初始密码" rules={[{ required: true, message: '请输入初始密码' }, { min: 6, message: '密码至少 6 位' }]}>
+                <Input.Password maxLength={32} placeholder="至少 6 位，密码需自行修改" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="phone" label="手机号（可选）" rules={[{ pattern: /^1[3-9]\d{9}$/, message: '请输入有效的手机号' }]}>
+                <Input maxLength={11} placeholder="可留空" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Form>
       </>}
     </Modal>
   </>

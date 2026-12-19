@@ -8,7 +8,13 @@ from app.schemas.common import MessageResponse, PaginatedResponse, PaginationPar
 from app.schemas.organization import (
     OrgMember, MemberTransfer, OrgCreate, OrgResponse, OrgStatisticsResponse, OrgTreeResponse, OrgUpdate,
 )
+from app.core.exceptions import ForbiddenException
 from app.services import org_service
+
+
+def _role(user) -> str:
+    r = getattr(user, "role", "")
+    return r.value if hasattr(r, "value") else str(r)
 
 router = APIRouter(prefix="/orgs", tags=["组织管理"])
 
@@ -37,16 +43,28 @@ async def get_org_tree(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_panel_user),
 ):
-    """Return the full org tree (nested roots with children)."""
-    return await org_service.get_org_tree(db, all_accounts=current_user.role in ("super_admin", "admin"))
+    """Return the org tree. branch_secretary 只返回本组织为根的子树。"""
+    tree = await org_service.get_org_tree(
+        db, all_accounts=_role(current_user) in ("super_admin", "admin")
+    )
+    if _role(current_user) == "branch_secretary":
+        org_id = getattr(current_user, "org_id", None)
+        if not org_id:
+            return []
+        return org_service.filter_tree_by_org(tree, org_id)
+    return tree
 
 
 @router.get("/{org_id}", response_model=OrgResponse)
 async def get_organization(
     org_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    current_user=Depends(get_panel_user),
 ):
+    if _role(current_user) == "branch_secretary" and not await org_service.org_in_subtree(
+        db, getattr(current_user, "org_id", None), org_id
+    ):
+        raise ForbiddenException("无权查看其他组织的资料")
     result = await org_service.get_org(db, org_id)
     return result
 
@@ -95,8 +113,12 @@ async def get_org_statistics(
 @router.get("/{org_id}/members", response_model=PaginatedResponse[OrgMember])
 async def list_members(
     org_id: int, keyword: str = "", params: PaginationParams = Depends(),
-    db: AsyncSession = Depends(get_db), _admin=Depends(get_panel_admin),
+    db: AsyncSession = Depends(get_db), current_user=Depends(get_panel_user),
 ):
+    if _role(current_user) == "branch_secretary" and not await org_service.org_in_subtree(
+        db, getattr(current_user, "org_id", None), org_id
+    ):
+        raise ForbiddenException("无权查看其他组织的成员")
     return await org_service.list_members(db, org_id, keyword.strip(), params)
 
 

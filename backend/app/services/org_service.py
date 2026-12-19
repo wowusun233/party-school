@@ -34,6 +34,33 @@ async def get_orgs(
     )
 
 
+def filter_tree_by_org(tree: list[dict], org_id: int) -> list[dict]:
+    """只保留以 org_id 为根的子树（找不到返回空列表）。"""
+    for node in tree or []:
+        if node.get("id") == org_id:
+            return [node]
+        found = filter_tree_by_org(node.get("children") or [], org_id)
+        if found:
+            return found
+    return []
+
+
+async def org_in_subtree(db: AsyncSession, root_org_id: Optional[int], target_org_id: Optional[int]) -> bool:
+    """target 是否就是 root，或位于 root 的下级组织中。"""
+    if root_org_id is None or target_org_id is None:
+        return False
+    cursor: Optional[int] = target_org_id
+    seen: set[int] = set()
+    while cursor is not None and cursor not in seen:
+        if cursor == root_org_id:
+            return True
+        seen.add(cursor)
+        cursor = (
+            await db.execute(select(Organization.parent_id).where(Organization.id == cursor))
+        ).scalar()
+    return False
+
+
 async def get_org_tree(db: AsyncSession, *, all_accounts: bool = False) -> list[dict]:
     """Return the full org tree (roots with nested children) as dicts."""
     # Fetch all orgs with member counts

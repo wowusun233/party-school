@@ -28,6 +28,7 @@ import { orgAPI } from '../../services/organization'
 import { ORG_TYPE_MAP } from '../../utils/constants'
 import PageHeader from '../../components/PageHeader'
 import MemberTree from './MemberTree'
+import { useAuthStore } from '../../stores/authStore'
 import StatusPill from '../../components/StatusPill'
 
 interface OrgRecord {
@@ -103,7 +104,7 @@ export default function Organization() {
   const [loading, setLoading] = useState(false)
   const [treeData, setTreeData] = useState<OrgRecord[]>([])
   const [flatList, setFlatList] = useState<OrgRecord[]>([])
-  const [viewMode, setViewMode] = useState<'table' | 'tree'>('table')
+  const [viewMode, setViewMode] = useState<'table' | 'tree'>('tree')
   const [modalVisible, setModalVisible] = useState(false)
   const [editingRecord, setEditingRecord] = useState<OrgRecord | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -117,6 +118,8 @@ export default function Organization() {
   const [treeSelectNodes, setTreeSelectNodes] = useState<DataNode[]>([])
 
   const [form] = Form.useForm<FormValues>()
+  const authUser = useAuthStore((s) => s.user)
+  const canManageOrg = authUser?.role === 'super_admin' || authUser?.role === 'admin'
 
   // ─── Data Loading ───────────────────────────────
   const loadData = useCallback(async () => {
@@ -281,11 +284,11 @@ export default function Organization() {
       align: 'center',
       sorter: (a, b) => (a.member_count || 0) - (b.member_count || 0),
     },
-    {
+    ...(canManageOrg ? [{
       title: '操作',
       key: 'actions',
       width: 150,
-      fixed: 'right',
+      fixed: 'right' as const,
       render: (_: any, record: OrgRecord) => (
         <Space size="small">
           <Button
@@ -309,7 +312,7 @@ export default function Organization() {
           </Popconfirm>
         </Space>
       ),
-    },
+    }] : []),
   ]
 
   // ─── Render ──────────────────────────────────────
@@ -332,9 +335,11 @@ export default function Organization() {
             <Button icon={<ReloadOutlined />} onClick={loadData}>
               刷新
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-              新增组织
-            </Button>
+            {canManageOrg && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+                新增组织
+              </Button>
+            )}
           </>
         }
       />
@@ -379,7 +384,7 @@ export default function Organization() {
       {/* ── Tree View ───────────────────────────── */}
       {viewMode === 'tree' && (
         <div className="table-card">
-          {loading && !treeData.length ? <Spin /> : <MemberTree tree={treeData} reload={loadData} />}
+          {loading && !treeData.length ? <Spin /> : <MemberTree tree={treeData} reload={loadData} canManage={canManageOrg} />}
         </div>
       )}
 

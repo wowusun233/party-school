@@ -17,6 +17,11 @@ from app.schemas.user import (
 )
 from app.services import user_service
 
+
+def _role(user) -> str:
+    r = getattr(user, "role", "")
+    return r.value if hasattr(r, "value") else str(r)
+
 router = APIRouter(prefix="/users", tags=["人员管理"])
 
 
@@ -55,17 +60,24 @@ async def get_user(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """Get a single user by ID. 本人或管理员可读；其他情况返回 403。"""
+    """Get a single user by ID. 本人/管理员可读；支部书记可读本支部（含下级）成员。"""
     # 返回体里有手机号/邮箱/角色/组织，不能让任意登录用户遍历 id 拿到别人的资料
     from app.core.exceptions import ForbiddenException  # noqa: PLC0415
 
-    if user_id != current_user.id and current_user.role not in (
-        UserRole.super_admin,
-        UserRole.admin,
-    ):
-        raise ForbiddenException("无权查看其他党员的信息")
     result = await user_service.get_user(db, user_id)
-    return result
+    if user_id == current_user.id:
+        return result
+    role = _role(current_user)
+    if role in ("super_admin", "admin"):
+        return result
+    if role == "branch_secretary":
+        from app.services import org_service  # noqa: PLC0415
+
+        if await org_service.org_in_subtree(
+            db, getattr(current_user, "org_id", None), getattr(result, "org_id", None)
+        ):
+            return result
+    raise ForbiddenException("无权查看其他党员的信息")
 
 
 @router.put("/{user_id}", response_model=UserResponse)
@@ -73,9 +85,35 @@ async def update_user(
     user_id: int,
     body: UserUpdate,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(require_role("super_admin", "admin")),
+    current_user=Depends(get_current_admin),
 ):
-    """Update an existing user. super_admin / admin only."""
+    """Update an existing user.
+
+    super_admin / admin 可改全部字段；支部书记只能改本支部（含下级）成员的基础档案，
+    不能修改角色、状态、组织归属或密码。
+    """
+    from app.core.exceptions import ForbiddenException  # noqa: PLC0415
+
+    if _role(current_user) == "branch_secretary":
+        from app.services import org_service  # noqa: PLC0415
+
+        target = await user_service.get_user(db, user_id)
+        target_role = _role(target)
+        if not await org_service.org_in_subtree(
+            db, getattr(current_user, "org_id", None), getattr(target, "org_id", None)
+        ):
+            raise ForbiddenException("无权修改其他组织的成员档案")
+        if target_role in ("super_admin", "admin"):
+            raise ForbiddenException("无权修改管理员账号")
+        if body.role is not None and _role(body) != target_role:
+            raise ForbiddenException("支部书记不能修改成员角色")
+        if body.status is not None and _role(body) != _role(target):
+            raise ForbiddenException("支部书记不能停用或启用成员账号")
+        if body.org_id is not None and body.org_id != getattr(target, "org_id", None):
+            raise ForbiddenException("支部书记不能调整成员的组织归属")
+        if body.password is not None and body.password.strip():
+            raise ForbiddenException("支部书记不能修改成员密码")
+
     result = await user_service.update_user(db, user_id, body)
     return result
 

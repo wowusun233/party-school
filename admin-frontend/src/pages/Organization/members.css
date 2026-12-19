@@ -117,3 +117,10 @@
 }
 .profile-head b { display: block; font-size: 16px; }
 .profile-head small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.map-group-head .member-add {
+  margin-left: 8px; padding: 2px 10px; border: 1px solid var(--accent, #255da4);
+  border-radius: 999px; background: #fff; color: var(--accent, #255da4);
+  font-size: 12px; cursor: pointer; line-height: 20px; white-space: nowrap;
+}
+.map-group-head .member-add:hover { background: #eaf2ff; }

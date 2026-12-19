@@ -96,12 +96,13 @@ export function place(box: Box) {
   return { left: box.x, top: box.y, width: box.w, height: box.h }
 }
 
-export function MapCanvas({ graph, children, active, toggle, expanded }: {
+export function MapCanvas({ graph, children, active, toggle, expanded, canManage = true }: {
   graph: ReturnType<typeof layout>
   children: ReactNode
   active?: number
   toggle: () => void
   expanded: boolean
+  canManage?: boolean
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const pan = useRef<{ x: number; y: number; left: number; top: number } | undefined>(undefined)
@@ -169,6 +170,8 @@ export function MapCanvas({ graph, children, active, toggle, expanded }: {
         </div>
       </div>
     </div>
-    <div className="map-help">点击成员查看档案　·　拖动成员到目标组织调动　·　拖动组织到另一个组织上调整上级　·　拖动空白处平移</div>
+    <div className="map-help">{canManage
+      ? '点击成员查看档案　·　拖动成员到目标组织调动　·　拖动组织到另一个组织上调整上级　·　拖动空白处平移'
+      : '点击成员查看档案　·　数据范围：本组织（含下级组织）　·　拖动空白处平移'}</div>
   </div>
 }

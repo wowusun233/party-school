@@ -49,7 +49,7 @@ export default function App() {
       />
       <Route path="/" element={<BasicLayout />}>
         <Route index element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-        <Route path="organization" element={<PrivateRoute roles={['super_admin', 'admin']}><Organization /></PrivateRoute>} />
+        <Route path="organization" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><Organization /></PrivateRoute>} />
         <Route path="personnel" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><Personnel /></PrivateRoute>} />
         <Route path="content" element={<PrivateRoute roles={['super_admin', 'admin']}><Content /></PrivateRoute>} />
         <Route path="tasks" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><Tasks /></PrivateRoute>} />
