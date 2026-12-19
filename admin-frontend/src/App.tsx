@@ -57,7 +57,7 @@ export default function App() {
         <Route path="exam-papers" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><ExamPapers /></PrivateRoute>} />
         <Route path="tests" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><Tests /></PrivateRoute>} />
         <Route path="statistics" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><Statistics /></PrivateRoute>} />
-        <Route path="ai-query" element={<PrivateRoute roles={['super_admin', 'admin']}><AIQuery /></PrivateRoute>} />
+        <Route path="ai-query" element={<PrivateRoute roles={['super_admin', 'admin', 'branch_secretary']}><AIQuery /></PrivateRoute>} />
       </Route>
     </Routes>
   )

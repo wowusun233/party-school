@@ -11,11 +11,12 @@ import { useAuthStore } from '../../stores/authStore'
 const { useToken } = theme
 
 const CHART_STYLE = {
+  confine: true,
   backgroundColor: '#FFFFFF',
   borderColor: '#E4E9F0',
   borderWidth: 1,
   textStyle: { color: '#1F2937', fontSize: 12 },
-  extraCssText: 'box-shadow:0 8px 24px rgba(15,35,60,.10);border-radius:8px;',
+  extraCssText: 'box-shadow:0 8px 24px rgba(15,35,60,.10);border-radius:8px;max-width:min(80vw,340px);white-space:normal;overflow-wrap:anywhere;',
 }
 
 /** 统计卡栅格内，指标卡高度随列数变化，图表高度按视口自适应 */
@@ -47,10 +48,17 @@ export default function Dashboard() {
   const learningStats = learningState.data
   const hasCompletion = overview?.completion_rate != null && overview.learning_record_count !== 0
   const chartHeight = useChartHeight(300)
+  const branches = learningStats?.completion_by_org ?? []
+  const visibleRows = Math.floor((chartHeight - 36) / 30)
+  const scrollBranches = branches.length > visibleRows
 
   /* 完成率条形图：低于 60% 的支部标赭金，提示需重点跟进 */
   const barOption = {
-    grid: { left: 0, right: 46, top: 8, bottom: 0, containLabel: true },
+    grid: { left: 0, right: scrollBranches ? 76 : 56, top: 8, bottom: 0, containLabel: true },
+    dataZoom: scrollBranches ? [{
+      type: 'slider', yAxisIndex: 0, startValue: 0, endValue: visibleRows - 1,
+      right: 0, width: 14, zoomLock: true, showDetail: false, showDataShadow: false,
+    }] : [],
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
@@ -62,22 +70,22 @@ export default function Dashboard() {
       max: 100,
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#8A93A0', fontSize: 11, formatter: '{value}%' },
+      axisLabel: { color: '#536b82', fontSize: 12, formatter: '{value}%', hideOverlap: true },
       splitLine: { lineStyle: { color: '#EFF3F7' } },
     },
     yAxis: {
       type: 'category',
       inverse: true,
-      data: learningStats?.completion_by_org?.map((o) => o.org_name) || [],
+      data: branches.map((o) => o.org_name),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#6B7280', fontSize: 12 },
+      axisLabel: { color: '#395570', fontSize: 12, width: chartHeight < 250 ? 72 : 132, overflow: 'truncate' },
     },
     series: [
       {
         type: 'bar',
         barWidth: 15,
-        data: (learningStats?.completion_by_org || []).map((o) => ({
+        data: branches.map((o) => ({
           value: o.rate,
           itemStyle: { color: o.rate < 60 ? token.colorWarning : token.colorPrimary },
         })),
@@ -109,13 +117,14 @@ export default function Dashboard() {
       data: learningStats?.daily_active?.map((d) => d.date) || [],
       axisLine: { lineStyle: { color: '#EFF3F7' } },
       axisTick: { show: false },
-      axisLabel: { color: '#8A93A0', fontSize: 11 },
+      axisLabel: { color: '#536b82', fontSize: 12, hideOverlap: true, formatter: (date: string) => date.replace(/^\d{4}-/, '') },
     },
     yAxis: {
       type: 'value',
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#8A93A0', fontSize: 11 },
+      minInterval: 1,
+      axisLabel: { color: '#536b82', fontSize: 12 },
       splitLine: { lineStyle: { color: '#EFF3F7' } },
     },
     series: [
@@ -150,13 +159,13 @@ export default function Dashboard() {
     {
       key: 'total_users',
       label: '总成员数',
-      hint: '数据库党员总量',
+      hint: isAdmin ? '全校成员' : '授权组织成员',
       value: overview?.total_users ?? '—',
       accent: 'blue' as const,
     },
     {
       key: 'active_users',
-      label: '本月活跃学员',
+      label: '活跃学员',
       hint: '近 30 天有学习记录',
       value: overview?.active_users ?? '—',
       accent: 'sky' as const,
@@ -184,7 +193,7 @@ export default function Dashboard() {
       <PageHeader
         eyebrow="Dashboard / 数据总览"
         title="今日学习概况"
-        subtitle="汇总全校党员学习进度、活跃情况与考试结果，数据每 30 秒自动刷新。"
+        subtitle={isAdmin ? "汇总全校学习进度、活跃情况和考试结果，每 30 秒刷新。" : "查看授权组织的学习进度、活跃情况和考试结果，每 30 秒刷新。"}
       />
 
       {overviewState.failed && <MetricFailure title="仪表盘指标加载失败" retry={overviewState.retry} />}
@@ -212,53 +221,20 @@ export default function Dashboard() {
         <MetricFailure title="学习趋势加载失败，以上仪表盘指标不受影响" retry={learningState.retry} />
       </div>}
       {/* 图表：管理员看完成率分布，支部书记只看活跃趋势 */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: isAdmin ? '1fr 1fr' : '1fr',
-          gap: 16,
-          marginTop: 16,
-        }}
-      >
+      <div className="overview-charts">
         {isAdmin && (
-          <section className="card-flat" style={{ padding: 24 }}>
-            <div style={{ marginBottom: 20 }}>
-              <h2
-                style={{
-                  fontSize: 15,
-                  fontWeight: 600,
-                  color: 'var(--c-text-heading)',
-                  letterSpacing: '0.01em',
-                }}
-              >
-                各支部学习完成率
-              </h2>
-              <p style={{ fontSize: 12, color: 'var(--c-text-faint)', marginTop: 5 }}>
-                按支部统计学习记录中已完成的比例；不等于必修任务完成率
-              </p>
-            </div>
+          <section className="card-flat">
+            <h2>各支部学习完成率</h2>
+            <p>按已完成的学习记录占比统计，低于 60% 以金色标示。{scrollBranches && '拖动右侧滑块查看更多支部。'}</p>
             <MetricPanel loading={learningState.loading} failed={learningState.failed}
-              hasRows={!!learningStats?.completion_by_org?.length} empty="暂无支部学习记录" height={chartHeight}>
-              <ReactECharts option={barOption} style={{ height: chartHeight }} />
+              hasRows={branches.length > 0} empty="暂无支部学习记录" height={chartHeight}>
+              <ReactECharts option={barOption} replaceMerge={['dataZoom']} style={{ height: chartHeight }} />
             </MetricPanel>
           </section>
         )}
-        <section className="card-flat" style={{ padding: 24 }}>
-          <div style={{ marginBottom: 20 }}>
-            <h2
-              style={{
-                fontSize: 15,
-                fontWeight: 600,
-                color: 'var(--c-text-heading)',
-                letterSpacing: '0.01em',
-              }}
-            >
-              近 30 天活跃学员趋势
-            </h2>
-            <p style={{ fontSize: 12, color: 'var(--c-text-faint)', marginTop: 5 }}>
-              每日产生学习行为的去重人数
-            </p>
-          </div>
+        <section className="card-flat">
+          <h2>近 30 天活跃学员趋势</h2>
+          <p>每日产生学习行为的去重人数</p>
           <MetricPanel loading={learningState.loading} failed={learningState.failed}
             hasRows={!!learningStats?.daily_active?.length} empty="近 30 天暂无有效学习记录" height={chartHeight}>
             <ReactECharts option={lineOption} style={{ height: chartHeight }} />
