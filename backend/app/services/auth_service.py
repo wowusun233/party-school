@@ -27,9 +27,15 @@ async def authenticate(
     Raises ``UnauthorizedException`` when the username does not exist or
     the password does not match.
     """
+    from sqlalchemy import or_
     from sqlalchemy.orm import selectinload
+    # 支持「用户名」或「手机号」登录：微信端账号用户名为 wx_xxx，管理员给其设密码后
+    # 可直接用手机号从管理后台登录，两边仍是同一条账号记录（不会产生重复账号）。
+    login_id = (username or "").strip()
     result = await db.execute(
-        select(User).where(User.username == username).options(selectinload(User.organization))
+        select(User)
+        .where(or_(User.username == login_id, User.phone == login_id))
+        .options(selectinload(User.organization))
     )
     user = result.scalar_one_or_none()
 

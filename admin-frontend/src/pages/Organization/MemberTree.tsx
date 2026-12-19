@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { Col, DatePicker, Empty, Form, Input, Modal, Row, Select, Spin, message } from 'antd'
+import { Col, DatePicker, Empty, Form, Input, Modal, Radio, Row, Select, Spin, message } from 'antd'
 import dayjs from 'dayjs'
 import { ApartmentOutlined, BankOutlined, HolderOutlined, MinusOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { orgAPI, type Member } from '../../services/organization'
@@ -132,6 +132,8 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
   const [creatingFor, setCreatingFor] = useState<Org>()
   const [secretaryForm] = Form.useForm()
   const [savingSecretary, setSavingSecretary] = useState(false)
+  const [duplicates, setDuplicates] = useState<any[]>([])
+  const [reuseExisting, setReuseExisting] = useState(true)
 
   function drag(item?: Transfer) {
     setDragging(item)
@@ -177,23 +179,62 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
     } finally { setProfileLoading(false) }
   }
 
+  async function findDuplicates(name: string): Promise<any[]> {
+    const kw = (name || '').trim()
+    if (!creatingFor || !kw) { setDuplicates([]); return [] }
+    try {
+      const res: any = await userAPI.getList({ keyword: kw, org_id: creatingFor.id, page: 1, page_size: 20 })
+      const items = ((res?.items || []) as any[]).filter(
+        (u: any) => (u.real_name || '').trim() === kw && u.role !== 'super_admin' && u.role !== 'admin'
+      )
+      setDuplicates(items)
+      setReuseExisting(items.length > 0)
+      if (items.length > 0 && items[0].phone && !secretaryForm.getFieldValue('phone')) {
+        secretaryForm.setFieldsValue({ phone: items[0].phone })
+      }
+      return items
+    } catch { return [] }
+  }
+
   async function createSecretary() {
     if (!creatingFor || savingSecretary) return
     let values: any
     try { values = await secretaryForm.validateFields() } catch { return }
     setSavingSecretary(true)
     try {
-      await userAPI.create({
-        username: values.username.trim(),
-        password: values.password,
-        real_name: values.real_name.trim(),
-        org_id: creatingFor.id,
-        role: 'branch_secretary',
-        phone: values.phone?.trim() || null,
-      })
-      message.success('已为「' + creatingFor.name + '」创建书记账号：' + values.real_name.trim() + '（' + values.username.trim() + '）')
+      const name = (values.real_name || '').trim()
+      let matches = duplicates
+      let fresh = false
+      if (!matches.length) { matches = await findDuplicates(name); fresh = true }
+      const shouldReuse = matches.length > 0 && (fresh ? true : reuseExisting)
+      const phone = (values.phone || '').trim() || (matches[0]?.phone || '')
+      if (shouldReuse) {
+        const target = matches[0]
+        if (!phone) {
+          message.warning('请填写手机号：复用原账号后，需要用手机号 + 密码登录管理后台')
+          return
+        }
+        await userAPI.update(target.id, {
+          role: 'branch_secretary',
+          password: values.password,
+          phone,
+        })
+        message.success('已将「' + target.real_name + '」设为支部书记：复用原账号，登录账号为手机号 ' + phone)
+      } else {
+        await userAPI.create({
+          username: values.username.trim(),
+          password: values.password,
+          real_name: name,
+          org_id: creatingFor.id,
+          role: 'branch_secretary',
+          phone: values.phone?.trim() || null,
+        })
+        message.success('已为「' + creatingFor.name + '」创建书记账号：' + name + '（' + values.username.trim() + '）')
+      }
       setCreatingFor(undefined)
       secretaryForm.resetFields()
+      setDuplicates([])
+      setReuseExisting(true)
       await reload()
     } catch (e) {
       message.error(e instanceof Error ? e.message : '创建失败')
@@ -424,7 +465,7 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
     {/* 为组织创建支部书记账号：仅超管/管理员可见 */}
     <Modal open={!!creatingFor} title={creatingFor ? '为「' + creatingFor.name + '」创建书记账号' : '创建书记账号'}
       okText="创建账号" cancelText="取消" confirmLoading={savingSecretary}
-      onCancel={() => { if (!savingSecretary) { setCreatingFor(undefined); secretaryForm.resetFields() } }}
+      onCancel={() => { if (!savingSecretary) { setCreatingFor(undefined); secretaryForm.resetFields(); setDuplicates([]); setReuseExisting(true) } }}
       onOk={createSecretary}>
       {creatingFor && <>
         <p>账号角色为「支部书记」，所属组织为「{creatingFor.name}」；创建后可用该账号从管理后台的
@@ -433,15 +474,34 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="real_name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
-                <Input maxLength={20} placeholder="例如：张书记" />
+                <Input maxLength={20} placeholder="例如：何尧军"
+                  onBlur={e => { void findDuplicates(e.target.value) }} />
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item name="username" label="登录账号" rules={[{ required: true, message: '请输入登录账号' }]}>
-                <Input maxLength={32} placeholder="例如：shuji_1" />
-              </Form.Item>
-            </Col>
+            {!(duplicates.length > 0 && reuseExisting) && (
+              <Col span={12}>
+                <Form.Item name="username" label="登录账号" rules={[{ required: true, message: '请输入登录账号' }]}>
+                  <Input maxLength={32} placeholder="例如：shuji_1" />
+                </Form.Item>
+              </Col>
+            )}
           </Row>
+
+          {duplicates.length > 0 && (
+            <div className="secretary-dup">
+              <div>
+                该组织里已有同名成员：
+                {duplicates.map(d => d.real_name + '（账号 ' + d.username + (d.phone ? '，手机 ' + d.phone : '') + '，' + (ROLE_MAP[d.role] || d.role) + '）').join('、')}
+              </div>
+              <Radio.Group value={reuseExisting} onChange={e => setReuseExisting(e.target.value)}>
+                <Radio value={true}>复用原账号设为支部书记（推荐，不新建账号）</Radio>
+                <Radio value={false}>仍然新建一个账号（会出现同名两个账号）</Radio>
+              </Radio.Group>
+              {reuseExisting && (
+                <small>复用后：角色改为支部书记，保留微信端登录；管理后台用「手机号 + 下面的初始密码」登录。</small>
+              )}
+            </div>
+          )}
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item name="password" label="初始密码" rules={[{ required: true, message: '请输入初始密码' }, { min: 6, message: '密码至少 6 位' }]}>
