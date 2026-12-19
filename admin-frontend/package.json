@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:assistant": "vite --config assistant.vite.ts",
+    "test:assistant": "node --test --test-isolation=none tests/*.test.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint ."
