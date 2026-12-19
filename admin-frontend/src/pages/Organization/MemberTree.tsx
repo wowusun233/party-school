@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { Empty, Input, Modal, Select, Spin, message } from 'antd'
+import { Col, DatePicker, Empty, Form, Input, Modal, Row, Select, Spin, message } from 'antd'
+import dayjs from 'dayjs'
 import { ApartmentOutlined, BankOutlined, HolderOutlined, MinusOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { orgAPI, type Member } from '../../services/organization'
+import { userAPI } from '../../services/user'
 import { ORG_TYPE_MAP, ROLE_MAP } from '../../utils/constants'
 import { layout, MapCanvas, place, type Org } from './OrgMap'
 import './members.css'
@@ -9,11 +11,11 @@ import './members.css'
 type Transfer = { source: Org; member: Member }
 const pageSize = 60
 
-function GroupMembers({ org, onDrag, onMove, cols }: {
+function GroupMembers({ org, onDrag, onOpen, cols }: {
   cols: number
   org: Org
   onDrag: (item?: Transfer) => void
-  onMove: (item: Transfer) => void
+  onOpen: (item: Transfer) => void
 }) {
   const [keyword, setKeyword] = useState('')
   const [members, setMembers] = useState<Member[]>([])
@@ -74,8 +76,8 @@ function GroupMembers({ org, onDrag, onMove, cols }: {
           inactive ? '已停用' : '在用'].join(' · ')
         return <button type="button" key={m.id} draggable
           className={'member-tag' + (inactive ? ' inactive' : '')}
-          title={description + '。拖到其他组织或点击调动'} aria-label={'调动 ' + description}
-          onClick={() => onMove({ source: org, member: m })}
+          title={description + '。点击查看档案，拖到其他组织可调动'} aria-label={'查看档案 ' + description}
+          onClick={() => onOpen({ source: org, member: m })}
           onDragStart={event => {
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', String(m.id))
@@ -112,6 +114,13 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
   const [moving, setMoving] = useState<Transfer>()
   const [target, setTarget] = useState<number>()
   const [saving, setSaving] = useState(false)
+  const [editing, setEditing] = useState<Transfer>()
+  const [profileLoading, setProfileLoading] = useState(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileForm] = Form.useForm()
+  const [draggingOrg, setDraggingOrg] = useState<Org>()
+  const [movingOrg, setMovingOrg] = useState<{ source: Org; target: Org }>()
+  const [savingOrg, setSavingOrg] = useState(false)
 
   function drag(item?: Transfer) {
     setDragging(item)
@@ -124,7 +133,63 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
   }
 
   const orgs = graph.nodes.map(node => node.org)
+  const blockedOrg = draggingOrg ? descendantsOf(draggingOrg) : new Set<number>()
   const destination = orgs.find(org => org.id === target)
+
+  function descendantsOf(org: Org): Set<number> {
+    const ids = new Set<number>()
+    const walk = (o: Org) => (o.children || []).forEach(c => { ids.add(c.id); walk(c) })
+    walk(org)
+    return ids
+  }
+
+  async function openProfile(item: Transfer) {
+    setEditing(item)
+    setProfileLoading(true)
+    profileForm.resetFields()
+    try {
+      const user: any = await userAPI.getById(item.member.id)
+      profileForm.setFieldsValue({
+        real_name: user.real_name,
+        phone: user.phone || '',
+        email: user.email || '',
+        gender: user.gender,
+        role: user.role,
+        status: user.status,
+        org_id: user.org_id,
+        party_join_date: user.party_join_date ? dayjs(user.party_join_date) : null,
+        remark: user.remark || '',
+      })
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '加载成员档案失败')
+      setEditing(undefined)
+    } finally { setProfileLoading(false) }
+  }
+
+  async function saveProfile() {
+    if (!editing || savingProfile) return
+    let values: any
+    try { values = await profileForm.validateFields() } catch { return }
+    setSavingProfile(true)
+    try {
+      await userAPI.update(editing.member.id, {
+        real_name: values.real_name,
+        phone: values.phone?.trim() || null,
+        email: values.email?.trim() || null,
+        gender: values.gender,
+        role: values.role,
+        status: values.status,
+        org_id: values.org_id,
+        party_join_date: values.party_join_date ? values.party_join_date.format('YYYY-MM-DD') : null,
+        remark: values.remark?.trim() || null,
+      })
+      message.success(editing.member.real_name + ' 的档案已保存')
+      setEditing(undefined)
+      await reload()
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '保存失败')
+    } finally { setSavingProfile(false) }
+  }
 
   async function transfer() {
     if (!moving || !destination || saving || destination.id === moving.source.id) return
@@ -144,12 +209,13 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
     <MapCanvas graph={graph} active={over ?? active} expanded={opened.length > 0}
       toggle={() => setOpened(opened.length ? [] : ids)}>
       {graph.nodes.map(({ org, box, group, tone }) => {
-        const valid = dragging && dragging.source.id !== org.id
+        const valid = !!dragging && dragging.source.id !== org.id
+        const validOrg = !!draggingOrg && draggingOrg.id !== org.id && !blockedOrg.has(org.id)
         const parent = !!org.children?.length
         const cols = parent ? 1 : Math.min(3, Math.max(1, org.member_count))
         const dropProps = {
           onDragOver: (e: React.DragEvent) => {
-            if (!valid) return
+            if (!valid && !validOrg) return
             e.preventDefault()
             e.dataTransfer.dropEffect = 'move'
             setOver(org.id)
@@ -159,8 +225,10 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           },
           onDrop: (e: React.DragEvent) => {
             e.preventDefault()
-            if (valid) choose(dragging, org.id)
+            if (draggingOrg && validOrg) setMovingOrg({ source: draggingOrg, target: org })
+            else if (dragging && valid) choose(dragging, org.id)
             drag()
+            setDraggingOrg(undefined)
           },
           onMouseEnter: () => setActive(org.id),
           onMouseLeave: () => setActive(undefined),
@@ -168,8 +236,17 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           'data-over': over === org.id,
         }
         return <Fragment key={org.id}>
-          <button className="org-target" {...dropProps} style={place(box)}
-            title={org.name + ' · ' + org.org_code} aria-expanded={!!group}
+          <button className="org-target" {...dropProps} style={place(box)} draggable
+            title={org.name + ' · ' + org.org_code + '。拖动到其他组织可调整上级'}
+            aria-expanded={!!group}
+            onDragStart={e => {
+              e.stopPropagation()
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', 'org:' + org.id)
+              drag()
+              setDraggingOrg(org)
+            }}
+            onDragEnd={() => { setDraggingOrg(undefined); setOver(undefined) }}
             onClick={() => setOpened(keys => group ? keys.filter(k => k !== org.id) : [...keys, org.id])}>
             <span className="org-symbol">{org.org_type === 'party_committee' ? <BankOutlined /> : <ApartmentOutlined />}</span>
             <span className="org-info">
@@ -183,7 +260,7 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           </button>
           {group && <section className="map-group" {...dropProps} style={place(group)} aria-label={org.name + '成员'}>
             <i className={'map-port ' + (parent ? 'top' : 'left')} />
-            <GroupMembers key={org.id + '-' + org.member_count} org={org} cols={cols} onDrag={drag} onMove={choose} />
+            <GroupMembers key={org.id + '-' + org.member_count} org={org} cols={cols} onDrag={drag} onOpen={openProfile} />
           </section>}
         </Fragment>
       })}
@@ -197,6 +274,109 @@ export default function MemberTree({ tree, reload }: { tree: Org[]; reload: () =
           showSearch optionFilterProp="label" value={target} onChange={setTarget}
           options={orgs.filter(o => o.id !== moving.source.id).map(o => ({ value: o.id, label: o.name + ' · ' + o.org_code }))} />
         <p>调动保留成员角色和学习记录。{moving.member.role === 'branch_secretary' && '支部书记的管理范围将随组织变更。'}</p>
+      </>}
+    </Modal>
+
+    {/* 成员档案：点击成员卡片打开 */}
+    <Modal open={!!editing} title="成员档案" width={640} okText="保存" cancelText="取消"
+      confirmLoading={savingProfile} maskClosable={!savingProfile}
+      onCancel={() => { if (!savingProfile) setEditing(undefined) }} onOk={saveProfile}>
+      {editing && <>
+        <div className="profile-head">
+          <span className="member-initial big">{Array.from(editing.member.real_name)[0]}</span>
+          <div>
+            <b>{editing.member.real_name}</b>
+            <small>账号：{editing.member.username} · 点击保存后生效，可在此修改所属组织</small>
+          </div>
+        </div>
+        {profileLoading
+          ? <div style={{ textAlign: 'center', padding: 28 }}><Spin /></div>
+          : <Form form={profileForm} layout="vertical">
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="real_name" label="姓名" rules={[{ required: true, message: '请输入姓名' }]}>
+                  <Input maxLength={20} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="phone" label="手机号" rules={[{ pattern: /^1[3-9]\d{9}$/, message: '请输入有效的手机号' }]}>
+                  <Input maxLength={11} />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="gender" label="性别">
+                  <Select options={[{ value: 'male', label: '男' }, { value: 'female', label: '女' }]} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="email" label="邮箱" rules={[{ type: 'email', message: '请输入有效的邮箱地址' }]}>
+                  <Input maxLength={60} />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="role" label="角色" rules={[{ required: true, message: '请选择角色' }]}>
+                  <Select>
+                    {Object.entries(ROLE_MAP).map(([key, label]) => (
+                      <Select.Option key={key} value={key}>{label}</Select.Option>
+                    ))}
+                  </Select>
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="status" label="状态">
+                  <Select>
+                    <Select.Option value="active">正常</Select.Option>
+                    <Select.Option value="inactive">停用</Select.Option>
+                  </Select>
+                </Form.Item>
+              </Col>
+            </Row>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="org_id" label="所属组织" rules={[{ required: true, message: '请选择所属组织' }]}>
+                  <Select showSearch optionFilterProp="label" placeholder="选择组织"
+                    options={orgs.map(o => ({ value: o.id, label: o.name + ' · ' + o.org_code }))} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="party_join_date" label="入党时间">
+                  <DatePicker style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Form.Item name="remark" label="备注">
+              <Input.TextArea rows={2} maxLength={200} showCount placeholder="可填写岗位、联系方式等" />
+            </Form.Item>
+          </Form>}
+      </>}
+    </Modal>
+
+    {/* 确认调整组织：拖动组织卡片到另一个组织上 */}
+    <Modal open={!!movingOrg} title="确认调整组织" okText="确认调整" cancelText="取消"
+      confirmLoading={savingOrg}
+      onCancel={() => { if (!savingOrg) setMovingOrg(undefined) }}
+      onOk={async () => {
+        if (!movingOrg || savingOrg) return
+        setSavingOrg(true)
+        try {
+          await orgAPI.update(movingOrg.source.id, { parent_id: movingOrg.target.id })
+          message.success('已将「' + movingOrg.source.name + '」调整到「' + movingOrg.target.name + '」之下')
+          setMovingOrg(undefined)
+          await reload()
+        } catch (e) {
+          message.error(e instanceof Error ? e.message : '调整失败')
+        } finally { setSavingOrg(false) }
+      }}>
+      {movingOrg && <>
+        <p>将「{movingOrg.source.name}」的上级组织由
+          「{movingOrg.source.parent_id != null
+            ? (orgs.find(o => o.id === movingOrg.source.parent_id)?.name || '原上级组织') : '无（顶级）'}」
+          调整为「{movingOrg.target.name}」。</p>
+        <p>组织下的成员和子组织会一起保留；支部书记的管理范围会随组织变更。</p>
       </>}
     </Modal>
   </>

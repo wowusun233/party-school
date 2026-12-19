@@ -106,3 +106,14 @@
 .member-more, .member-empty { background: none; color: var(--muted); border: 0; }
 .org-map .org-target:hover, .member-tag:hover { border-color: var(--accent); }
 .org-map [data-over="true"] { border: 2px dashed var(--accent); background: #fff; box-shadow: 0 0 0 5px rgba(var(--rgb),.16); }
+
+.org-map .org-target { cursor: grab; }
+.org-map .org-target:active { cursor: grabbing; }
+.profile-head { display: flex; align-items: center; gap: 12px; padding: 4px 0 14px; }
+.profile-head .member-initial.big {
+  width: 44px; height: 44px; line-height: 44px; font-size: 18px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #e8f1ff; color: #255da4; font-weight: 600; flex: 0 0 auto;
+}
+.profile-head b { display: block; font-size: 16px; }
+.profile-head small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }

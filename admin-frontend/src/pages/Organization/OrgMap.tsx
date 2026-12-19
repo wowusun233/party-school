@@ -169,6 +169,6 @@ export function MapCanvas({ graph, children, active, toggle, expanded }: {
         </div>
       </div>
     </div>
-    <div className="map-help">点击组织展开成员　·　拖动成员到目标组织　·　拖动空白处平移</div>
+    <div className="map-help">点击成员查看档案　·　拖动成员到目标组织调动　·　拖动组织到另一个组织上调整上级　·　拖动空白处平移</div>
   </div>
 }

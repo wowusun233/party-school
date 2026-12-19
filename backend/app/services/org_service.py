@@ -176,22 +176,54 @@ async def update_org(
     if data.sort_order is not None:
         values["sort_order"] = data.sort_order
 
-    # If parent changes, recalc level
+    # If parent changes, recalc level（并防止把组织挂到自己的下级）
+    parent_changed = False
+    new_level = org.level
     if data.parent_id is not None and data.parent_id != org.parent_id:
         if data.parent_id != 0:  # 0 means set to None / root
+            if data.parent_id == org.id:
+                raise BadRequestException("不能把组织设为自己的上级")
             parent = await BaseRepository.get_by_id(db, Organization, data.parent_id)
             if parent is None:
                 raise BadRequestException("上级组织不存在")
+            # 防环：沿新上级向上找，遇到自己说明目标是自己的下级
+            cursor = parent
+            seen: set[int] = set()
+            while cursor is not None and cursor.id not in seen:
+                if cursor.id == org.id:
+                    raise BadRequestException("不能把组织移到自己的下级组织下")
+                seen.add(cursor.id)
+                cursor = (
+                    await BaseRepository.get_by_id(db, Organization, cursor.parent_id)
+                    if cursor.parent_id is not None else None
+                )
             values["parent_id"] = data.parent_id
             values["level"] = parent.level + 1
         else:
             values["parent_id"] = None
             values["level"] = 1
+        parent_changed = True
+        new_level = values["level"]
 
     if not values:
         return org
 
-    return await BaseRepository.update(db, org, values)
+    updated = await BaseRepository.update(db, org, values)
+
+    # 下级组织的 level 跟着变
+    if parent_changed:
+        queue: list[tuple[int, int]] = [(updated.id, new_level)]
+        while queue:
+            pid, level = queue.pop(0)
+            children = (
+                await db.execute(select(Organization).where(Organization.parent_id == pid))
+            ).scalars().all()
+            for child in children:
+                child.level = level + 1
+                queue.append((child.id, level + 1))
+        await db.commit()
+
+    return updated
 
 
 async def delete_org(db: AsyncSession, org_id: int) -> dict:
