@@ -1,0 +1,31 @@
+.voice-check, .voice-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  justify-content: center;
+}
+.voice-feedback {
+  flex: 1 0 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 10px 12px;
+  color: #143e5b;
+  background: #f3f9ff;
+  border-radius: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.voice-feedback .voice-countdown {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #9b2929;
+}
+.voice-feedback .voice-note {
+  color: #385670;
+  font-size: 13px;
+}
+#ai-voice-trigger:focus {
+  outline: 3px solid #ffdc86;
+  outline-offset: 3px;
+}

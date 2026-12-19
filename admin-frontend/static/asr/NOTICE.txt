@@ -1,0 +1,4 @@
+vosk-browser 0.0.8 (Apache-2.0), https://github.com/ccoreilly/vosk-browser
+Vosk vosk-model-small-cn-0.22 (Apache-2.0), Alpha Cephei, https://alphacephei.com/vosk/models
+The Chinese language model is repacked under model/ in cn.tar.gz.
+License: https://www.apache.org/licenses/LICENSE-2.0

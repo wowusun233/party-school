@@ -9,6 +9,7 @@ const apiTarget = process.env.VITE_LOCAL_EVAL === 'true'
   : 'https://shuzhi-dx.cn'
 
 export default defineConfig({
+  publicDir: 'static',
   plugins: [react()],
   resolve: {
     alias: {
