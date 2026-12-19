@@ -1,21 +1,21 @@
-/* 我的复习 —— 沿用全站视觉：纸底 / 白卡 / 朱红点缀 / 印章标签 */
+/* 我的复习 —— 蓝白主色（与答题页一致）：白卡 / 蓝色点缀 / 暖色印章标签；语音相关仍保留红色契约 */
 
 .summary-card, .review-summary, .future-panel {
   padding: 28rpx; background: #fff; border: 1rpx solid #E9DFCC; border-radius: 22rpx; margin-bottom: 22rpx;
 }
 .progress-head, .review-stats, .review-tabs { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .progress-head { color: #3C3127; font-weight: 600; font-size: 30rpx; }
-.progress-count { font-size: 36rpx; color: #A32A29; }
-.progress-line { height: 14rpx; border-radius: 12rpx; background: #EFE7D9; margin: 22rpx 0; overflow: hidden; }
-.progress-fill { height: 100%; background: #BD3934; border-radius: 12rpx; }
+.progress-count { font-size: 36rpx; color: #1677FF; }
+.progress-line { height: 14rpx; border-radius: 12rpx; background: #E8F1FF; margin: 22rpx 0; overflow: hidden; }
+.progress-fill { height: 100%; background: #1677FF; border-radius: 12rpx; }
 .review-stats, .tip { font-size: 25rpx; color: #6C6051; line-height: 1.75; }
 .review-stats text { font-weight: bold; color: #392B1E; }
-.review-summary { background: #FFF7E4; font-size: 28rpx; color: #684A27; line-height: 1.8; }
+.review-summary { background: #E8F1FF; font-size: 28rpx; color: #31527E; line-height: 1.8; }
 .review-tab { font-size: 28rpx; color: #665844; padding: 14rpx 4rpx; border-bottom: 4rpx solid transparent; }
-.review-tab.active { border-color: #A32A29; color: #A32A29; font-weight: bold; }
+.review-tab.active { border-color: #1677FF; color: #1677FF; font-weight: bold; }
 .tip { margin: 18rpx 0; }
-.start-review { color: white; background: #AE332F; border-radius: 44rpx; text-align: center; font-size: 31rpx; font-weight: 600; padding: 22rpx; margin-bottom: 18rpx; }
-.review-filter { padding: 18rpx 0; color: #A32A29; font-size: 28rpx; }
+.start-review { color: white; background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%); border-radius: 44rpx; text-align: center; font-size: 31rpx; font-weight: 600; padding: 22rpx; margin-bottom: 18rpx; }
+.review-filter { padding: 18rpx 0; color: #1677FF; font-size: 28rpx; }
 .future-panel { margin-top: 24rpx; }
 .future-item { margin-top: 16rpx; border-top: 1rpx solid #EEE4D4; font-size: 28rpx; line-height: 1.65; }
 
@@ -44,7 +44,7 @@
 .state-btn {
   margin-top: 24rpx;
   font-size: 26rpx;
-  color: #D94234;
+  color: #1677FF;
 }
 
 /* ── 分组 ─────────────────────────────── */
@@ -64,7 +64,7 @@
   color: #24211C;
   letter-spacing: 2rpx;
   padding-left: 14rpx;
-  border-left: 4rpx solid #D94234;
+  border-left: 4rpx solid #1677FF;
   line-height: 1.15;
 }
 
@@ -110,13 +110,13 @@
 }
 
 .dot.done {
-  background: #D94234;
-  border-color: #D94234;
+  background: #1677FF;
+  border-color: #1677FF;
 }
 
 .dot.now {
   background: #FFFFFF;
-  border-color: #D94234;
+  border-color: #1677FF;
   border-width: 3rpx;
 }
 
@@ -164,7 +164,7 @@
 
 .btn.primary {
   color: #FFFFFF;
-  background: linear-gradient(135deg, #E18D8A 0%, #D94234 55%, #D73829 100%);
+  background: linear-gradient(135deg, #6FAEFF 0%, #1677FF 55%, #0F5FD7 100%);
 }
 
 .btn.ghost {
@@ -196,7 +196,7 @@
   width: 100%;
   max-height: 82vh;
   overflow-y: auto;
-  background: #FCF8EF;
+  background: #F4F9FE;
   border-radius: 16rpx 16rpx 0 0;
   padding: 30rpx 30rpx 40rpx;
   padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
@@ -246,8 +246,8 @@
 }
 
 .option.on {
-  border-color: #D94234;
-  background: rgba(217, 66, 52, 0.05);
+  border-color: #1677FF;
+  background: rgba(22, 119, 255, 0.06);
 }
 
 .option.right {
@@ -257,7 +257,7 @@
 
 .option-key {
   font-size: 28rpx;
-  color: #D94234;
+  color: #1677FF;
   margin-right: 16rpx;
   font-family: 'Times New Roman', Georgia, serif;
 }
@@ -288,7 +288,7 @@
 }
 
 .result-line.bad {
-  color: #D94234;
+  color: #1677FF;
 }
 
 .result-line.dim {
