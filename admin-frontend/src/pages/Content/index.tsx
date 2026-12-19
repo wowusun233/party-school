@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc'
 import timezone from 'dayjs/plugin/timezone'
@@ -98,7 +98,15 @@ const contentTypeToneMap: Record<string, PillTone> = {
   video: 'green',
 }
 
-export default function Content() {
+type ContentProps = { collectTopic?: string; initialCreate?: 'article' | 'video' }
+
+const DEFAULT_SOURCES = [
+  { key: '12371', name: '共产党员网' },
+  { key: 'qstheory', name: '求是网' },
+  { key: 'people_dangjian', name: '人民网 · 党建' },
+]
+
+export default function Content({ collectTopic, initialCreate }: ContentProps = {}) {
   // ---- Data ----
   const [data, setData] = useState<ContentItem[]>([])
   const [loading, setLoading] = useState(false)
@@ -112,13 +120,13 @@ export default function Content() {
   const [activeTab, setActiveTab] = useState<string>('all')
 
   // Modal
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(!!initialCreate)
   const [editingItem, setEditingItem] = useState<ContentItem | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [detectLoading, setDetectLoading] = useState(false)
   const [form] = Form.useForm()
   const cover = Form.useWatch('cover_image_url', form)
-  const [formContentType, setFormContentType] = useState<'article' | 'video'>('article')
+  const [formContentType, setFormContentType] = useState<'article' | 'video'>(initialCreate ?? 'article')
 
   // Options
   const [categories, setCategories] = useState<CategoryOption[]>([])
@@ -304,13 +312,16 @@ export default function Content() {
   ]
 
   // ---- AI 智能采集 ----
-  const [aiOpen, setAiOpen] = useState(false)
-  const [aiKeyword, setAiKeyword] = useState('')
-  const [aiSources, setAiSources] = useState<string[]>(['12371', 'qstheory', 'people_dangjian'])
+  const [aiOpen, setAiOpen] = useState(collectTopic !== undefined)
+  const [aiKeyword, setAiKeyword] = useState(collectTopic || '')
+  const [aiSources, setAiSources] = useState(() => DEFAULT_SOURCES.map(item => item.key))
   const [aiSourceList, setAiSourceList] = useState<{ key: string; name: string }[]>([])
+  const loadingSources = useRef(false)
+  const searchVersion = useRef(0)
   const [aiLoading, setAiLoading] = useState(false)
   const [aiItems, setAiItems] = useState<any[]>([])
   const [aiSearched, setAiSearched] = useState(false)
+  const [emptyMessage, setEmptyMessage] = useState('')
   // 多选:存下标数组(同一次检索内列表顺序稳定)
   const [aiPicked, setAiPicked] = useState<number[]>([])
   const [aiFilling, setAiFilling] = useState(false)
@@ -329,44 +340,62 @@ export default function Content() {
   // 同理:message / modal 也要从 App 上下文取(静态方法不消费 ConfigProvider)
   const { message: appMessage, modal: appModal } = App.useApp()
 
-  const openAiModal = async () => {
-    setAiOpen(true)
+  const aiLocked = aiImporting || aiFilling
+
+  const clearSearch = () => {
+    searchVersion.current++
+    setAiLoading(false)
+    setAiPreviewing(-1)
     setAiItems([])
     setAiSearched(false)
     setAiPicked([])
-    if (aiSourceList.length === 0) {
-      try {
-        const res: any = await collectAPI.getSources()
-        setAiSourceList((res?.items || res || []) as any)
-      } catch {
-        // 取不到就用默认几个
-      }
-    }
   }
 
+  const closeAiModal = () => {
+    if (aiLocked) return
+    clearSearch()
+    setAiOpen(false)
+  }
+
+  useEffect(() => {
+    if (!aiOpen || aiSourceList.length || loadingSources.current) return
+    loadingSources.current = true
+    collectAPI.getSources().then((res: any) => {
+      const items = res?.items ?? res
+      if (Array.isArray(items)) setAiSourceList(items)
+    }).catch(() => {
+      // 来源接口暂时不可用时仍显示三个默认来源。
+    }).finally(() => { loadingSources.current = false })
+  }, [aiOpen, aiSourceList.length])
+
+  useEffect(() => () => { searchVersion.current++ }, [])
+
   const handleAiSearch = async () => {
+    if (aiLoading || aiLocked) return
     const kw = aiKeyword.trim()
-    if (!kw) {
-      message.warning('请先输入主题关键词')
-      return
-    }
+    if (!kw) return appMessage.warning('请先输入主题关键词')
+    if (Array.from(kw).length > 40) return appMessage.warning('主题关键词请控制在 40 字以内')
+    if (!aiSources.length) return appMessage.warning('请至少选择一个采集来源')
+    clearSearch()
+    const version = searchVersion.current
     setAiLoading(true)
-    setAiPicked([])
     try {
       const res: any = await collectAPI.search({ keyword: kw, sources: aiSources })
+      if (version !== searchVersion.current) return
       const items = res?.items || []
       setAiItems(items)
+      setEmptyMessage(res?.message || '未检索到相关内容，换个关键词或来源试试')
       setAiSearched(true)
-      if (items.length === 0) message.info(res?.message || '未检索到相关内容')
     } catch (err: any) {
-      message.error('检索失败: ' + (err?.message || '未知错误'))
+      if (version === searchVersion.current) appMessage.error('检索失败：' + (err?.message || '请重试'))
     } finally {
-      setAiLoading(false)
+      if (version === searchVersion.current) setAiLoading(false)
     }
   }
 
   /** 切换某条选中状态(点卡片或勾选框都走这里) */
   const toggleAiPick = (idx: number) => {
+    if (aiLocked) return
     setAiPicked((prev) =>
       prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
     )
@@ -378,9 +407,11 @@ export default function Content() {
 
   /** 预览正文:抓取原站正文并展示(带抓取中反馈);顺带把字数记到卡片上 */
   const handleAiPreview = async (item: any, idx: number) => {
+    const version = searchVersion.current
     setAiPreviewing(idx)
     try {
       const res: any = item.preview ?? await collectAPI.preview({ url: item.url, source_key: item.source_key })
+      if (version !== searchVersion.current) return
       setAiPreviewData({ title: item.title, ...res })
       setAiPreviewOpen(true)
       // 抓到字数后回写到列表项,卡片底部就能显示"正文 N 字"
@@ -392,9 +423,9 @@ export default function Content() {
         )
       }
     } catch (err: any) {
-      appMessage.error(err?.message || '正文抓取失败')
+      if (version === searchVersion.current) appMessage.error(err?.message || '正文抓取失败')
     } finally {
-      setAiPreviewing(-1)
+      if (version === searchVersion.current) setAiPreviewing(-1)
     }
   }
 
@@ -827,7 +858,7 @@ export default function Content() {
           ]}
         />
         <div className="filter-spacer" />
-        <Button icon={<ThunderboltOutlined />} onClick={openAiModal}>
+        <Button icon={<ThunderboltOutlined />} onClick={() => { clearSearch(); setAiOpen(true) }}>
           AI 智能采集
         </Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
@@ -877,7 +908,7 @@ export default function Content() {
         width={720}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" initialValues={{ content_type: 'article', is_public: true }}>
+        <Form form={form} layout="vertical" initialValues={{ content_type: formContentType, is_public: true }}>
           <Form.Item
             name="title"
             label="标题"
@@ -1129,10 +1160,13 @@ export default function Content() {
           </span>
         }
         open={aiOpen}
-        onCancel={() => setAiOpen(false)}
+        onCancel={closeAiModal}
+        closable={!aiLocked}
+        maskClosable={!aiLocked}
+        keyboard={!aiLocked}
         width={920}
         footer={
-          <div style={{ display: 'flex', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <span style={{ marginRight: 'auto', fontSize: 12.5, color: '#8A94A6' }}>
               {aiImporting ? (
                 <>
@@ -1148,13 +1182,13 @@ export default function Content() {
                 </>
               )}
             </span>
-            <Space>
-              <Button onClick={() => setAiOpen(false)} disabled={aiImporting}>
+            <Space wrap>
+              <Button onClick={closeAiModal} disabled={aiLocked}>
                 取消
               </Button>
               {/* 单条时可走原来的表单流程(能先改标题、看正文再存) */}
               <Button
-                disabled={aiPicked.length !== 1 || aiImporting}
+                disabled={aiPicked.length !== 1 || aiLocked || aiPreviewing >= 0}
                 loading={aiFilling}
                 onClick={handleAiFill}
               >
@@ -1162,7 +1196,7 @@ export default function Content() {
               </Button>
               <Button
                 type="primary"
-                disabled={aiPicked.length === 0 || aiImporting}
+                disabled={aiPicked.length === 0 || aiLocked || aiPreviewing >= 0}
                 loading={aiImporting}
                 onClick={handleAiBatchImport}
               >
@@ -1179,9 +1213,12 @@ export default function Content() {
             </div>
             <Input
               placeholder="例如：党的二十大精神、党史学习、党章"
+              aria-label="采集主题关键词"
+              count={{ max: 40, show: true, strategy: value => Array.from(value).length }}
               value={aiKeyword}
-              onChange={(e) => setAiKeyword(e.target.value)}
-              onPressEnter={handleAiSearch}
+              disabled={aiLocked || aiLoading}
+              onChange={(e) => { clearSearch(); setAiKeyword(e.target.value) }}
+              onPressEnter={e => { if (!e.nativeEvent.isComposing) void handleAiSearch() }}
               allowClear
             />
           </div>
@@ -1196,14 +1233,16 @@ export default function Content() {
             <Select
               mode="multiple"
               style={{ width: '100%' }}
-              placeholder="选择来源（默认求是网、人民网、新华网）"
+              aria-label="采集来源"
+              placeholder="请至少选择一个采集来源"
+              disabled={aiLocked || aiLoading}
               value={aiSources}
-              onChange={(v) => setAiSources(v as string[])}
-              options={aiSourceList.map((s) => ({ label: s.name, value: s.key }))}
+              onChange={(v) => { clearSearch(); setAiSources(v) }}
+              options={(aiSourceList.length ? aiSourceList : DEFAULT_SOURCES).map(s => ({ label: s.name, value: s.key }))}
             />
           </div>
 
-          <Button type="primary" loading={aiLoading} onClick={handleAiSearch} style={{ marginBottom: 8 }}>
+          <Button type="primary" loading={aiLoading} disabled={aiLocked} onClick={handleAiSearch} style={{ marginBottom: 8 }}>
             智能检索
           </Button>
           <span style={{ marginLeft: 12, fontSize: 12, color: '#8A94A6' }}>
@@ -1217,12 +1256,12 @@ export default function Content() {
                   <>
                     <Tag color="blue" style={{ marginRight: 8 }}>AI 已排序</Tag>
                     检索到 <b style={{ color: '#1F2329' }}>{aiItems.length}</b> 条，已按相关性排序并生成摘要
-                    <a onClick={toggleAiPickAll} style={{ marginLeft: 12, fontSize: 12.5 }}>
+                    <Button type="link" disabled={aiLocked} onClick={toggleAiPickAll}>
                       {allAiPicked ? '取消全选' : '全选'}
-                    </a>
+                    </Button>
                   </>
                 ) : (
-                  '未检索到相关内容，换个关键词或来源试试'
+                  emptyMessage
                 )}
               </div>
 
@@ -1240,7 +1279,8 @@ export default function Content() {
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <Checkbox checked={aiPicked.includes(idx)} onClick={(e) => e.stopPropagation()} onChange={() => toggleAiPick(idx)} />
+                      <Checkbox aria-label={'选择' + item.title} checked={aiPicked.includes(idx)} disabled={aiLocked}
+                        onClick={(e) => e.stopPropagation()} onChange={() => toggleAiPick(idx)} />
                       <span style={{ fontSize: 14, fontWeight: 600, flex: 1 }}>{item.title}</span>
                       {item.preview?.cover_image_url && <Tag color="green">已提取封面</Tag>}
                       {item.relevance > 0 && (
@@ -1272,14 +1312,14 @@ export default function Content() {
                       </div>
                     )}
                     <div style={{ marginTop: 10, display: 'flex', gap: 16, alignItems: 'center' }}>
-                      <a
+                      <Button type="link" disabled={aiLocked || aiPreviewing >= 0}
                         onClick={(e) => {
                           e.stopPropagation()
                           if (aiPreviewing < 0) handleAiPreview(item, idx)
                         }}
                       >
                         {aiPreviewing === idx ? '抓取中…' : '预览正文'}
-                      </a>
+                      </Button>
                       <a href={item.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
                         查看原文 ↗
                       </a>

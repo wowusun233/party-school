@@ -97,7 +97,14 @@ const DIFFICULTY_LABEL: Record<string, string> = {
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D']
 
-export default function QuestionBank() {
+const NEW_QUESTION = {
+  score: 1,
+  question_type: undefined,
+  difficulty: 'easy',
+  options: OPTION_LABELS.map(key => ({ key, text: '' })),
+}
+
+export default function QuestionBank({ initialAction }: { initialAction?: 'new' | 'import' | 'recognize' } = {}) {
   const { modal } = App.useApp()
 
   const [loading, setLoading] = useState(false)
@@ -113,7 +120,7 @@ export default function QuestionBank() {
   const [categories, setCategories] = useState<QuestionCategory[]>([])
 
   // Modal state
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(initialAction === 'new')
   const [editingRecord, setEditingRecord] = useState<Question | null>(null)
   const [modalLoading, setModalLoading] = useState(false)
   const [form] = Form.useForm()
@@ -122,12 +129,12 @@ export default function QuestionBank() {
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
 
   // Batch import modal
-  const [importModalOpen, setImportModalOpen] = useState(false)
+  const [importModalOpen, setImportModalOpen] = useState(initialAction === 'import')
   const [importFile, setImportFile] = useState<File | null>(null)
   const [importLoading, setImportLoading] = useState(false)
 
   // AI 智能识别（Word → 题目）
-  const [aiModalOpen, setAiModalOpen] = useState(false)
+  const [aiModalOpen, setAiModalOpen] = useState(initialAction === 'recognize')
   const [aiFile, setAiFile] = useState<File | null>(null)
   const [aiParsing, setAiParsing] = useState(false)
   const [aiQuestions, setAiQuestions] = useState<any[]>([])
@@ -192,17 +199,7 @@ export default function QuestionBank() {
   const handleAdd = () => {
     setEditingRecord(null)
     form.resetFields()
-    form.setFieldsValue({
-      score: 1,
-      question_type: undefined,
-      difficulty: 'easy',
-      options: [
-        { key: 'A', text: '' },
-        { key: 'B', text: '' },
-        { key: 'C', text: '' },
-        { key: 'D', text: '' },
-      ],
-    })
+    form.setFieldsValue(NEW_QUESTION)
     setModalOpen(true)
   }
 
@@ -672,7 +669,7 @@ export default function QuestionBank() {
         width={800}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
+        <Form form={form} layout="vertical" style={{ marginTop: 16 }} initialValues={editingRecord ? undefined : NEW_QUESTION}>
           <Row gutter={16}>
             <Col span={8}>
               <Form.Item

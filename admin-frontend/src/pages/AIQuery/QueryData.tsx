@@ -11,18 +11,21 @@ type OnQuery = (text: string, choice?: QuerySelection) => void
 type Sort = { key: string; order: 'ascend' | 'descend' }
 const periods: Record<string, string> = { day: '今日', week: '本周', month: '本月', all: '总榜' }
 
-export function BoardControls({ config, onQuery }: {
+export function BoardControls({ config, onQuery, personalOnly = false }: {
   config: NonNullable<QueryResult['chart_config']>
   onQuery: OnQuery
+  personalOnly?: boolean
 }) {
   return (
     <section className="ai-answer board-tools">
-      <div className="ai-block-head"><TrophyOutlined />小程序排行榜</div>
-      <Segmented aria-label="榜单类型" value={config.board}
+      <div className="ai-block-head"><TrophyOutlined />{personalOnly ? '授权范围内的个人榜' : '小程序排行榜'}</div>
+      {!personalOnly && <Segmented aria-label="榜单类型" value={config.board}
         options={[{ label: '个人榜', value: 'personal' }, { label: '支部榜', value: 'org' }]}
-        onChange={value => onQuery(value === 'org' ? '查看支部榜' : '查看全部个人榜')} />
+        onChange={value => onQuery(value === 'org' ? '查看支部榜' : '查看全部个人榜')} />}
       {config.scoped &&
-        <Button onClick={() => onQuery('查看全部个人榜')}>返回全部个人榜</Button>}
+        <Button onClick={() => onQuery(personalOnly ? '查看本支部个人榜' : '查看全部个人榜')}>
+          {personalOnly ? '查看本支部个人榜' : '返回全部个人榜'}
+        </Button>}
       <Segmented aria-label="统计周期" value={config.period}
         options={Object.entries(periods).map(([value, label]) => ({ value, label }))}
         onChange={value => onQuery(value === 'all' ? '查看总榜' : '查看' + periods[value] + '积分榜')} />

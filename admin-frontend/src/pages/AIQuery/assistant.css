@@ -1,0 +1,180 @@
+/* The workspace header may wrap when larger type is enabled. Keep the page
+   scrollable and make only the history column sticky on wide screens. */
+.ai-page {
+  height: auto;
+  min-height: 0;
+  align-items: flex-start;
+  gap: 20px;
+}
+.ai-page .ai-history {
+  position: sticky;
+  top: calc(var(--topbar-h) + 18px);
+  flex: 0 0 clamp(240px, 22%, 300px);
+  max-height: 75vh;
+  min-height: 450px;
+  background: #f8fbfe;
+  box-shadow: 0 6px 24px #16395c08;
+}
+.ai-page .ai-history-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 14px 16px;
+  background: #e6f0fa;
+}
+.ai-history-head .ant-btn-link { padding-inline: 0; }
+.ai-page .ai-history-head h3 { font-size: 16px; }
+.ai-history-search { padding: 14px 12px 4px; }
+.ai-history-retry { padding: 8px; }
+.ai-page .ai-history-item { align-items: center; padding: 6px 8px; }
+.ai-page .ai-history-item-main {
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.ai-page .ai-history-item-main b { font-size: 14px; }
+.ai-page .ai-history-item-main span { font-size: 12px; }
+.ai-page .ai-history-del { opacity: 1; padding: 7px; color: #577088; }
+.ai-page .ai-history-del:hover { color: #a02827; background: #fff0ed; }
+.ai-page .ai-main {
+  width: 100%;
+  overflow: visible;
+  container: assistant / inline-size;
+}
+.ai-main .ai-ask {
+  background: radial-gradient(ellipse at 105% 0%, #2d797f, transparent 56%),
+    linear-gradient(112deg, #173f69, #25628f);
+  box-shadow: 0 8px 20px #1847731a;
+  padding: clamp(16px, 3cqi, 28px);
+}
+.ai-ask .ai-ask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.ai-ask-head > div { flex: 1 1 220px; }
+.ai-ask-head img { object-fit: contain; }
+.ai-ask .ai-ask-head h2 { font: 600 23px/1.3 var(--font-sans, sans-serif); }
+.ai-ask .ai-ask-head p { color: #f0f8ff; font-size: 14px; line-height: 1.6; }
+.ai-org {
+  border: 1px solid #ffffff55;
+  padding: 4px 12px;
+  border-radius: 16px;
+  color: #fff;
+  background: #10365d4d;
+}
+.ai-ask textarea.ai-ask-input { color: #142e47; font-size: 16px !important; }
+.ai-ask textarea.ai-ask-input:focus { box-shadow: 0 0 0 3px #9cd8ff; }
+.ai-ask textarea.ai-ask-input::placeholder { color: #64788e; }
+.ai-ask .ai-length { margin: 6px 0 0; color: #fff1c8; text-align: right; }
+.ai-ask .ai-ask-foot, .ai-context { flex-wrap: wrap; gap: 10px; }
+.ai-ask .ai-ask-foot .hint {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: #eaf6ff;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ai-ask-foot > .ant-btn-primary {
+  min-width: 106px;
+  color: #153d60;
+  background: #ffe1a1;
+  border-color: #ffe1a1;
+  font-weight: 600;
+}
+.ai-ask-foot > .ant-btn-primary:not(:disabled):hover { background: #ffedc5; color: #153d60; }
+.ai-ask-foot > .ant-btn-primary:disabled { background: #cee1f0; color: #45627e; }
+.ai-page .ai-ask button:focus-visible { outline-color: #ffe1a1; }
+.ai-context { display: flex; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.ai-starters {
+  border: 1px solid var(--c-border);
+  padding: 18px;
+  border-radius: var(--r-card);
+  background: #f8fbfeec;
+}
+.ai-starters h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 16px;
+  color: var(--c-text-heading);
+  margin-bottom: 14px;
+}
+.ai-starters h3 small { font-weight: 400; color: var(--c-text-muted); }
+.ai-starter-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ai-starter-grid section {
+  --tint: #e0edfc;
+  --ink: #20558a;
+  background: #fff;
+  border: 1px solid #dce8f2;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.ai-starter-grid section:nth-child(2) { --ink: #1a655a; --tint: #dff2ed; }
+.ai-starter-grid section:nth-child(3) { --ink: #544390; --tint: #edeafc; }
+.ai-starter-grid h4, .ai-starter-grid button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 14px;
+  line-height: 1.5;
+}
+.ai-starter-grid h4 { background: var(--tint); color: var(--ink); font-size: 15px; }
+.ai-starter-grid button {
+  text-align: left;
+  background: transparent;
+  color: #24425d;
+  width: 100%;
+  font-family: inherit;
+  font-size: 14px;
+  justify-content: space-between;
+  border: 0;
+  cursor: pointer;
+}
+.ai-starter-grid button + button { border-top: 1px solid #eaf0f5; }
+.ai-starter-grid button .anticon { color: var(--ink); transform: rotate(45deg); }
+.ai-starter-grid button:enabled:hover { color: var(--ink); background: var(--tint); }
+.ai-starter-grid button:focus-visible { outline-offset: -4px; }
+.ai-page button:disabled { cursor: not-allowed; }
+.ai-page .ai-result { min-width: 0; overflow-wrap: anywhere; scroll-margin-top: 110px; }
+.ai-page .ai-result:fullscreen { overflow: auto; background: #eff5fb; }
+.ai-page .ai-answer, .ai-page .ai-suggest { background: #f9fcff; min-width: 0; }
+.ai-page .ai-chip {
+  height: auto;
+  min-height: 36px;
+  padding-block: 5px;
+  text-align: left;
+  font-size: 14px;
+  color: #254e70;
+  background: #e3f0fa;
+}
+@media (max-width: 1180px) {
+  .ai-page { flex-direction: column-reverse; }
+  .ai-page .ai-history { position: static; flex: 0 0 auto; min-height: 0; max-height: 360px; }
+}
+@container assistant (max-width: 760px) {
+  .ai-starter-grid { grid-template-columns: minmax(0, 1fr); }
+  .ai-ask .ai-ask-foot .hint { display: none; }
+  .ai-ask .ai-ask-foot { justify-content: flex-start; }
+  .ai-ask-foot > .ant-btn-primary { margin-left: auto; min-width: 0; }
+}
+@container assistant (max-width: 480px) {
+  .ai-ask .ai-ask-head img { display: none; }
+  .ai-starters, .ai-page .ai-answer, .ai-page .ai-suggest { padding: 12px; }
+  .ai-ask-foot > .ant-btn { flex: 1 0 auto; padding-inline: 10px; }
+  .ai-context .ant-segmented-group, .board-tools .ant-segmented-group { flex-wrap: wrap; }
+}

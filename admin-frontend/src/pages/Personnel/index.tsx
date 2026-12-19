@@ -141,7 +141,9 @@ const STATUS_MAP: Record<string, { label: string; color: string }> = {
 // ─── Page Component ─────────────────────────────────
 const { useToken } = theme
 
-export default function Personnel({ embedded = false }: { embedded?: boolean } = {}) {
+type PersonnelProps = { embedded?: boolean; initialAction?: 'newPerson' | 'importPeople' }
+
+export default function Personnel({ embedded = false, initialAction }: PersonnelProps = {}) {
   // ─── Auth ─────────────────────────────────────────
   const { token } = useToken()
   const user = useAuthStore((s) => s.user)
@@ -160,10 +162,10 @@ export default function Personnel({ embedded = false }: { embedded?: boolean } =
     page: 1,
     page_size: 10,
   })
-  const [modalVisible, setModalVisible] = useState(false)
+  const [modalVisible, setModalVisible] = useState(isAdmin && initialAction === 'newPerson')
   const [editingRecord, setEditingRecord] = useState<UserRecord | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [importModalVisible, setImportModalVisible] = useState(false)
+  const [importModalVisible, setImportModalVisible] = useState(isAdmin && initialAction === 'importPeople')
   const [uploading, setUploading] = useState(false)
   const [fileList, setFileList] = useState<UploadFile[]>([])
 
@@ -702,7 +704,7 @@ export default function Personnel({ embedded = false }: { embedded?: boolean } =
           form={form}
           layout="vertical"
           style={{ marginTop: 16 }}
-          initialValues={DEFAULT_FORM_VALUES}
+          initialValues={{ ...DEFAULT_FORM_VALUES, org_id: user?.org_id ?? null }}
         >
           <Row gutter={16}>
             <Col span={12}>

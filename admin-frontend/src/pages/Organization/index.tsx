@@ -101,13 +101,24 @@ function buildTreeSelectNodes(tree: OrgRecord[]): DataNode[] {
   }))
 }
 
-export default function Organization() {
+type OrganizationProps = {
+  initialTab?: 'org' | 'people'
+  initialAction?: 'newOrg' | 'newPerson' | 'importPeople'
+}
+
+export default function Organization({ initialTab = 'org', initialAction }: OrganizationProps = {}) {
   // ─── State ───────────────────────────────────────
+  const authUser = useAuthStore((s) => s.user)
+  const canManageOrg = authUser?.role === 'super_admin' || authUser?.role === 'admin'
+  const [tab, setTab] = useState(initialTab)
+  const [personAction, setPersonAction] = useState(
+    canManageOrg && initialAction !== 'newOrg' ? initialAction : undefined,
+  )
   const [loading, setLoading] = useState(false)
   const [treeData, setTreeData] = useState<OrgRecord[]>([])
   const [flatList, setFlatList] = useState<OrgRecord[]>([])
   const [viewMode, setViewMode] = useState<'table' | 'tree'>('tree')
-  const [modalVisible, setModalVisible] = useState(false)
+  const [modalVisible, setModalVisible] = useState(canManageOrg && initialAction === 'newOrg')
   const [editingRecord, setEditingRecord] = useState<OrgRecord | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [searchParams, setSearchParams] = useState<SearchParams>({
@@ -120,9 +131,6 @@ export default function Organization() {
   const [treeSelectNodes, setTreeSelectNodes] = useState<DataNode[]>([])
 
   const [form] = Form.useForm<FormValues>()
-  const authUser = useAuthStore((s) => s.user)
-  const canManageOrg = authUser?.role === 'super_admin' || authUser?.role === 'admin'
-  const [tab, setTab] = useState<'org' | 'people'>('org')
 
   // ─── Data Loading ───────────────────────────────
   const loadData = useCallback(async () => {
@@ -324,7 +332,9 @@ export default function Organization() {
       <PageHeader
         eyebrow="Organization / 组织与人员"
         title={tab === 'org' ? '组织架构' : '人员管理'}
-        subtitle={tab === 'org'
+        subtitle={!canManageOrg
+          ? '仅显示授权组织及其下级的成员，可查看和修改人员基础资料。'
+          : tab === 'org'
           ? '维护党委与各支部的层级关系、组织编码与成员归属；右键组织或成员可查看更多操作。'
           : '管理党员与支部书记的账号、组织归属与学习权限。'}
         actions={tab === 'org' ? (
@@ -351,7 +361,11 @@ export default function Organization() {
 
       <Tabs
         activeKey={tab}
-        onChange={(k) => setTab(k as 'org' | 'people')}
+        onChange={(k) => {
+          // 从助手进入时只执行一次，切回人员页不应重开导入或新增弹窗。
+          setPersonAction(undefined)
+          setTab(k as 'org' | 'people')
+        }}
         items={[
           { key: 'org', label: '组织管理' },
           { key: 'people', label: '人员管理' },
@@ -450,7 +464,7 @@ export default function Organization() {
       )}
       </>)}
 
-      {tab === 'people' && <Personnel embedded />}
+      {tab === 'people' && <Personnel embedded initialAction={personAction} />}
 
       {/* ── Create / Edit Modal ────────────────── */}
       <Modal

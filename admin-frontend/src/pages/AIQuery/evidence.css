@@ -1,0 +1,60 @@
+.plan-review .ant-modal-content { background:#eef5fa; padding:22px; border-radius:20px }
+.plan-review .ant-modal-header { background:transparent; margin-bottom:16px }
+.plan-review .ant-modal-body { max-height:65vh; overflow:auto; padding-right:5px; overscroll-behavior:contain }
+.plan-review .ant-modal-footer { border-top:1px solid #cdddea; padding-top:14px }
+.plan-review .plan-content { display:flex; flex-direction:column; gap:12px; color:#23435e; line-height:1.65 }
+.plan-review .plan-content p { margin:0 }
+.basis { background:#f9fcfe; border-radius:13px; padding:16px; border:1px solid #c5d9e9; color:#23435e; min-width:0; font-variant-numeric:tabular-nums }
+.basis header { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px }
+.basis header strong { font-size:1.1em }
+.basis .basis-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; margin:12px 0 }
+.basis-kpis>div { background:#e2effb; padding:10px 13px; border-radius:10px; color:#2c526f }
+.basis-kpis>div:nth-child(2) { background:#def1eb; color:#225951 }
+.basis-kpis>div:nth-child(3) { background:#f8edd5; color:#784c16 }
+.basis-kpis>div b { display:block; font-size:1.32em; margin-top:4px }
+.plan-review .basis p,.basis .ant-alert { margin:9px 0 }
+.basis-table { overflow:auto; max-height:320px; margin-top:10px; border-radius:9px; border:1px solid #d2e2ee }
+.basis-filter { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px }
+.basis-filter .ant-input-affix-wrapper { flex:1 1 180px }
+.basis-filter [role="status"] { font-size:.95em; color:#30536e }
+.basis-table .ant-checkbox-wrapper { min-width:36px; min-height:36px; align-items:center; justify-content:center }
+.basis-table table { width:100%; min-width:560px; border-spacing:0; text-align:left; line-height:1.55 }
+.basis-table caption { text-align:left; padding:9px; background:#e8f2f8; caption-side:top; font-weight:600 }
+.basis-table th { position:sticky; top:0; background:#d9e8f4; z-index:1; white-space:nowrap }
+.basis-table th,.basis-table td { padding:9px 11px; border-bottom:1px solid #dbe8f1 }
+.basis-table td { overflow-wrap:anywhere }
+.basis-table td:nth-last-child(-n+2) { white-space:nowrap }
+.basis-table tr[data-picked=true] { background:#e8f5ef; color:#174f48 }
+.basis-table tr[data-picked=true] td:first-child { border-left:3px solid #228578 }
+.basis-table em { display:inline-block; font-size:.88em; margin-left:7px; padding:1px 6px; color:#854807; background:#ffebc5; border-radius:5px; font-style:normal }
+.basis-table small { margin-left:6px; white-space:nowrap; font-size:.9em }
+.basis-meter { min-width:112px; height:7px; border-radius:5px; margin:5px 0; background:#cedde8; overflow:hidden }
+.basis-meter div { height:100%; border-radius:5px }
+@media(max-width:680px) { .basis .basis-kpis { grid-template-columns:repeat(2,minmax(0,1fr)) } .plan-review .ant-modal-content,.basis { padding:10px } }
+.basis-chart { margin:12px 0; padding:12px 15px; border:1px solid #cbddea; border-radius:12px; background:#f0f6fb; max-height:360px; overflow:auto }
+.basis-chart figcaption { font-weight:600; color:#183f61 }
+.basis-legend,.basis-bar { display:flex; align-items:center; gap:12px; margin:8px 0 }
+.basis-legend { flex-wrap:wrap; font-size:.94em }
+.basis-legend span::before { content:""; display:inline-block; width:11px; height:11px; margin-right:5px; border-radius:3px }
+.basis-bar>span { width:32%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.basis-bar>b { min-width:140px; text-align:right }
+.basis-bar>div,.basis-timing { display:flex; flex:1; border-radius:6px; overflow:hidden; background:#d8e4ec; min-height:1.65em }
+.basis-bar i { text-align:center; font-style:normal; color:white }
+.basis-legend span:nth-child(1)::before,.basis-bar i:nth-child(1) { background:#217b75 }
+.basis-legend span:nth-child(2)::before,.basis-bar i:nth-child(2) { background:#f0bc66; color:#55330a }
+.basis-legend span:nth-child(3)::before,.basis-bar i:nth-child(3) { background:#597da4 }
+.basis-timing { margin:10px 0; background:#bddbec; min-height:14px }
+.basis-timing>div { background:#246799 }
+.basis-chart small { font-size:.92em; color:#455f73 }
+@media(max-width:650px) { .basis-bar { flex-wrap:wrap; gap:5px } .basis-bar>span { width:100%; white-space:normal } .basis-bar>b { min-width:90px } }
+.basis-work { display:grid; grid-template-columns:minmax(310px, 34fr) minmax(0,66fr); align-items:start; gap:14px }
+.basis-form { min-width:0; display:flex; flex-direction:column; gap:12px; padding:16px; background:#e1edf7; border:1px solid #c3d9ea; border-radius:13px }
+.basis-form h3 { overflow-wrap:anywhere }
+.basis-form .ant-select { width:100% }
+.basis-form .ant-picker-input input { font-size:.94em }
+.basis-form .ant-picker-range { flex-wrap:wrap; row-gap:8px }
+.basis-form .ant-picker-range .ant-picker-input { flex:1 0 120px }
+.basis-bar i:nth-child(3),.basis-legend span:nth-child(3)::before { background:#43688b }
+@media(min-width:1060px) { .basis-form { position:sticky; top:0 } }
+@media(max-width:1059px) { .basis-work { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:700px) { .plan-review .ant-modal-body { max-height:55vh } }
