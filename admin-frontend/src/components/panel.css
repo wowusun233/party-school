@@ -1,0 +1,156 @@
+.panel-mode-picker .ant-modal-title {
+  font-size: 21px;
+  padding-right: 24px;
+}
+.panel-mode-picker p {
+  margin: 8px 0 18px;
+  font-size: 16px;
+  line-height: 1.65;
+  color: #425a71;
+}
+.panel-mode-picker button[data-size] {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 16px;
+  text-align: left;
+  font: 16px/1.5 var(--font-sans);
+  cursor: pointer;
+  background: #f5f9fd;
+  color: #183f64;
+  border: 1px solid #b9cee0;
+  border-radius: 12px;
+}
+.panel-mode-picker button[data-size] strong { font-size: 18px }
+.panel-mode-picker button[data-size="care"] strong { font-size: 21px }
+.panel-mode-picker button[data-size] .anticon { grid-area: 1 / 2 / 3 / 3 }
+.panel-mode-picker button[data-size]:hover { border-color: #246399; background: #e6f2fd }
+.panel-mode-picker .ant-modal-close { min-height: 44px; min-width: 44px; top: 10px; right: 10px }
+.panel-mode-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+.panel-mode-controls [role="status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.panel-size {
+  position: relative;
+  display: flex;
+  font-size: var(--care-size);
+  width: 6.3em;
+  max-width: 100%;
+}
+.panel-size select {
+  appearance: none;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 1.45em 4px .55em;
+  border: 1px solid #96b6d4;
+  border-radius: var(--r-ctrl);
+  color: #194f80;
+  background: #f1f7ff;
+  font: 500 1em/1.55 var(--font-sans);
+  cursor: pointer;
+}
+.panel-size select:hover { border-color: #246399 }
+.panel-size .anticon {
+  position: absolute;
+  top: 50%;
+  right: .65em;
+  transform: translateY(-50%);
+  font-size: .68em;
+  color: #194f80;
+  pointer-events: none;
+}
+.panel-mode-picker button:focus-visible,
+body[data-care^="large"] :is(button, select, input, textarea, a, [tabindex]):focus-visible {
+  outline: 3px solid #154c81;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px white;
+}
+
+/* 弹窗和下拉菜单挂载到 body。只放大文本与控件，保留图标和统计数字的尺寸。 */
+body[data-care^="large"] :is(
+  .ant-btn, .ant-input, .ant-input-number-input, .ant-select-selector, .ant-select-item,
+  .ant-table-cell, .ant-form-item-label label, .ant-form-item-explain, .ant-radio-wrapper,
+  .ant-checkbox-wrapper, .ant-picker input, .ant-tabs-tab, .ant-tag, .ant-pagination,
+  .ant-modal-content, .ant-modal-title, .ant-drawer-title, .ant-drawer-body, .ant-alert,
+  .ant-message-notice-content, .ant-dropdown-menu-title-content, .ant-card-body, .ant-card-head-title,
+  .ant-statistic-title, .stat-card-label, .stat-card-label i, .pill, .filter-count, .cell-progress > span,
+  .nav-pill, .topbar-user-meta b, .topbar-brand-text b, .subbar, .page-subtitle, .overview-charts h2, .content-inner p, .content-inner label,
+  .voice-feedback, .voice-feedback .voice-note, .ai-context, .ai-history-search .ant-input-affix-wrapper,
+  .query-chart-modes button, .query-explanation, .query-fields > span[aria-live], .ai-page .ant-segmented-item-label,
+  .ai-starter-grid button, .ai-starter-grid h4, .ai-starters h3, .ai-starters h3 small, .ai-org, .ai-answer,
+  .ai-history-head h3, .ai-history-item-main > *, .ai-empty b, .ai-empty span, .ai-ask-foot .hint,
+  .ai-ask textarea.ai-ask-input, .ai-chip, .ai-suggest-label, .ai-block-head, .plan-content,
+  .todo-panel-head > *, .todo-item-body > *, .method-card-body > *
+) {
+  font-size: var(--care-size) !important;
+  line-height: 1.55 !important;
+}
+body[data-care^="large"] :is(.topbar-user-meta span, .topbar-brand-text span, .beian-footer, .page-eyebrow) {
+  font-size: calc(var(--care-size) - 2px);
+}
+
+body[data-care^="large"] :is(
+  .ant-btn, .ant-picker, .ant-input:not(.ant-input-affix-wrapper > input), .ant-input-affix-wrapper,
+  .ant-input-number-input, .ant-select, .ant-select-item, .ant-dropdown-menu-item, .ant-modal-close,
+  .ant-radio-wrapper, .ant-checkbox-wrapper, .nav-pill, .topbar-user, .icon-btn, .subbar, .ai-chip
+) { min-height: 44px }
+body[data-care^="large"] :is(.ant-btn-icon-only, .icon-btn, .ant-modal-close) { min-width: 44px }
+body[data-care^="large"] :is(.ant-btn, .ai-chip, .ant-form-item-label label, .pill) {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+body[data-care^="large"] :is(.ant-checkbox-wrapper, .ant-radio-wrapper) { align-items: center }
+body[data-care^="large"] :is(.ant-table-content, .subbar) { overflow-x: auto }
+body[data-care^="large"] .ant-pagination :is(.ant-pagination-item, .ant-pagination-prev, .ant-pagination-next) {
+  min-width: 44px;
+  min-height: 44px;
+  line-height: 42px;
+}
+body[data-care^="large"] .ant-modal-title { padding-right: 36px }
+body[data-care^="large"] .ant-modal-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+body[data-care^="large"] .ant-modal-footer .ant-btn { margin-inline-start: 0 }
+body[data-care^="large"] :is(.todo-item-body span, .ai-history-item-main b, .ai-history-item-main span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body[data-care^="large"] :is(.ai-block-head, .ai-page .ant-segmented-group) { flex-wrap: wrap }
+body[data-care^="large"] .ai-page .ant-segmented-item-label { padding-block: 4px; min-height: 44px }
+body[data-care^="large"] .board-tools .ant-select { width: min(100%, calc(var(--care-size) * 8)) }
+body[data-care^="large"] .ai-starter-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--care-size) * 17)), 1fr));
+}
+body[data-care^="large"] .ai-starter-grid button:focus-visible { outline-offset: -4px }
+body[data-care^="large"] .ai-org { overflow-wrap: anywhere }
+body[data-care^="large"] .ai-history-del { opacity: 1; min-width: 44px; min-height: 44px }
+
+@media (max-width: 600px) {
+  body[data-care^="large"] .panel-mode-controls :is(.ant-btn, .panel-size) { flex: auto }
+  body[data-care^="large"] .panel-mode-controls .ant-btn { padding-inline: 8px }
+  body[data-care^="large"] .ant-modal-content { padding: 16px }
+  body[data-care^="large"] .ant-modal-footer > .ant-btn { flex: 1 1 auto }
+}
+
+.plan-content { display:grid; gap:14px; margin-top:16px; overflow-wrap:anywhere }
+.plan-content ol { padding-left:24px; max-height:230px; overflow:auto }
+.plan-content li { padding:5px 0; border-bottom:1px solid #e8eef6 }
