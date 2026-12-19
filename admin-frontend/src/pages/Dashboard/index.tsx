@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Skeleton, theme } from 'antd'
 import ReactECharts from 'echarts-for-react'
+import { activitySeries } from '../Statistics/chartData'
 import PageHeader from '../../components/PageHeader'
 import StatCard from '../../components/StatCard'
 import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
@@ -49,6 +50,7 @@ export default function Dashboard() {
   const hasCompletion = overview?.completion_rate != null && overview.learning_record_count !== 0
   const chartHeight = useChartHeight(300)
   const branches = learningStats?.completion_by_org ?? []
+  const activity = activitySeries(learningStats?.daily_active ?? [], 30)
   const visibleRows = Math.floor((chartHeight - 36) / 30)
   const scrollBranches = branches.length > visibleRows
 
@@ -114,7 +116,7 @@ export default function Dashboard() {
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: learningStats?.daily_active?.map((d) => d.date) || [],
+      data: activity.map(d => d.date),
       axisLine: { lineStyle: { color: '#EFF3F7' } },
       axisTick: { show: false },
       axisLabel: { color: '#536b82', fontSize: 12, hideOverlap: true, formatter: (date: string) => date.replace(/^\d{4}-/, '') },
@@ -133,8 +135,8 @@ export default function Dashboard() {
         smooth: 0.36,
         symbol: 'circle',
         symbolSize: 5.5,
-        showSymbol: learningStats?.daily_active?.length === 1,
-        data: learningStats?.daily_active?.map((d) => d.count) || [],
+        showSymbol: false,
+        data: activity.map(d => d.count),
         lineStyle: { color: token.colorPrimary, width: 2.2 },
         itemStyle: { color: token.colorPrimary, borderColor: '#fff', borderWidth: 2 },
         areaStyle: {
@@ -158,15 +160,15 @@ export default function Dashboard() {
   const statCards = [
     {
       key: 'total_users',
-      label: '总成员数',
-      hint: isAdmin ? '全校成员' : '授权组织成员',
+      label: '在用学员',
+      hint: isAdmin ? '全校在用学员' : '本支部直属学员',
       value: overview?.total_users ?? '—',
       accent: 'blue' as const,
     },
     {
       key: 'active_users',
       label: '活跃学员',
-      hint: '近 30 天有学习记录',
+      hint: '近 30 天有学习时长',
       value: overview?.active_users ?? '—',
       accent: 'sky' as const,
     },
@@ -193,7 +195,7 @@ export default function Dashboard() {
       <PageHeader
         eyebrow="Dashboard / 数据总览"
         title="今日学习概况"
-        subtitle={isAdmin ? "汇总全校学习进度、活跃情况和考试结果，每 30 秒刷新。" : "查看授权组织的学习进度、活跃情况和考试结果，每 30 秒刷新。"}
+        subtitle={isAdmin ? "汇总全校学习进度、活跃情况和考试结果，每 30 秒刷新。" : "查看本支部直属学员的学习进度、活跃情况和考试结果，每 30 秒刷新。"}
       />
 
       {overviewState.failed && <MetricFailure title="仪表盘指标加载失败" retry={overviewState.retry} />}

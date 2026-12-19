@@ -1,0 +1,180 @@
+.student-list,
+.student-history {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.student-toolbar,
+.student-record-title,
+.student-timeline,
+.student-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.student-toolbar {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.student-toolbar h2 {
+  margin: 0;
+  color: var(--c-text-heading);
+  font-size: 1.2em;
+  font-weight: 600;
+}
+
+.student-toolbar .ant-input-search,
+.student-toolbar > .ant-input-affix-wrapper {
+  width: min(100%, max(300px, 15 * var(--care-size, 13px)));
+  min-width: 0;
+}
+
+.student-toolbar .ant-select {
+  width: min(100%, max(140px, 7 * var(--care-size, 13px)));
+}
+
+.student-note,
+.student-timeline {
+  color: var(--c-text-muted);
+}
+
+.student-list .ant-card-body > .student-note {
+  margin: 0 0 16px;
+}
+
+.student-list .ant-table-cell {
+  overflow-wrap: anywhere;
+}
+
+.student-list .student-name.ant-btn-link {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  border: 0;
+  white-space: normal;
+  text-align: left;
+  font-weight: 600;
+}
+
+.student-numbers {
+  justify-content: space-between;
+}
+
+.student-numbers b,
+.student-score b {
+  color: var(--c-primary);
+}
+
+.student-drawer .ant-drawer-title {
+  overflow-wrap: anywhere;
+}
+
+.student-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px 20px;
+  margin: 12px 0;
+  background: var(--c-primary-soft);
+  border-radius: var(--r-card);
+}
+
+.student-summary dt {
+  color: var(--c-primary-dark);
+  font-weight: 400;
+  margin-bottom: 6px;
+}
+
+.student-summary dd {
+  margin: 0;
+  color: var(--c-text-heading);
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+.student-history .ant-tabs {
+  font-size: inherit;
+  margin-top: 8px;
+}
+
+.student-records {
+  list-style: none;
+  padding: 0;
+  margin-bottom: 16px;
+}
+
+.student-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12em, 23%);
+  gap: 16px;
+  align-items: center;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.student-record-title {
+  gap: 6px;
+  color: var(--c-text-heading);
+  margin-bottom: 4px;
+}
+
+.student-record-title .ant-tag {
+  margin: 0;
+}
+
+.student-timeline {
+  gap: 2px 14px;
+  margin-top: 4px;
+}
+
+.student-score {
+  font-size: 1.08em;
+  margin-top: 4px;
+}
+
+.student-history .ant-pagination {
+  justify-content: flex-end;
+}
+
+body[data-care^="large"] .student-list .ant-table-content > table {
+  min-width: calc(var(--care-size) * 64) !important;
+}
+
+body[data-care^="large"] .student-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body[data-care^="large"] .student-record {
+  grid-template-columns: 1fr;
+}
+
+@media (max-width: 740px) {
+  .student-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+  }
+
+  .student-record {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .student-list .ant-card-body,
+  .student-drawer .ant-drawer-body {
+    padding: 14px;
+  }
+
+  .student-list .ant-table-cell-fix-right {
+    position: static !important;
+  }
+}
+
+@media (max-width: 520px) {
+  body[data-care^="large"] .student-summary {
+    grid-template-columns: 1fr;
+  }
+}

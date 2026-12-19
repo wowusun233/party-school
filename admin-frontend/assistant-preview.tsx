@@ -12,6 +12,9 @@ import School from './src/App'
 import { VoiceCheck } from './src/pages/AIQuery/Voice'
 import './assistant-preview.css'
 import dayjs from 'dayjs'
+import { previewStatistics } from './assistant-statistics'
+
+document.documentElement.dataset.preview = 'true'
 
 const groups=[
   {id:1,name:'25级学生党支部',org_code:'A01',org_type:'branch',parent_id:null},
@@ -28,15 +31,32 @@ const now=dayjs().startOf('day')
 const stamp=(days:number,hour=9)=>now.add(days,'day').hour(hour).format('YYYY-MM-DDTHH:mm:ss')
 const articles=['中国共产党章程学习要点','基层党组织的基本职责','专题学习与社会实践','党员的权利和义务','组织生活会学习指南','志愿服务案例选读'].map((name,i)=>({id:i+1,name,count:[8,4,0,2,1,1][i],readers:[14,7,0,18,3,20][i]}))
 const questions=['党的根本宗旨是什么？','党的组织原则是什么？','入党誓词包含哪些内容？','党员的基本义务有哪些？','如何开展批评与自我批评？','党员教育有哪些基本方式？'].map((name,i)=>({id:i+1,name,count:[9,6,4,2,1,0][i],attempts:[16,10,12,4,11,0][i]}))
-const sheet={id:10,title:'党章基础知识测验',duration_minutes:30,status:'published',created_by:user.id,created_at:stamp(-3),question_count:4,total_score:20,
+const sheet={id:10,title:'党章基础知识测验',duration_minutes:30,status:'published',created_by:user.id,created_at:stamp(-75),question_count:4,total_score:20,
   questions:questions.slice(0,4).map(q=>({question_id:q.id,stem:q.name,score:5,question_type:'single_choice'})),pass_score:12}
+const everyOrg=groups.map(g=>({assignee_type:'org',assignee_id:g.id}))
+const demoExam={status:'ended',test_type:'formal_exam',created_by:user.id,max_attempts:2,paper_id:sheet.id,paper_title:sheet.title,assignments:everyOrg}
 const db:any={
   orgs:groups,
-  contents:articles.map(a=>({id:a.id,title:a.name,content_type:'article',status:'published',body:'本地示例正文，供学习内容管理预览。',created_at:stamp(-9),published_at:stamp(-8),view_count:a.readers,tags:[]})),
+  contents:articles.map(a=>({id:a.id,title:a.name,content_type:'article',status:'published',is_public:true,body:'本地示例正文，供学习内容管理预览。',created_at:stamp(-35),published_at:stamp(-31),view_count:33+a.readers,tags:[]})),
   questions:questions.map(q=>({id:q.id,stem:q.name,status:'active',score:5,difficulty:'easy',question_type:'single_choice',options:{A:'示例选项一',B:'示例选项二'},answer:'A',created_at:stamp(-7)})),
-  users:Array.from({length:33},(_,i)=>{const org=groups[i<26?0:i<29?1:2];return {id:100+i,username:'demo'+(i+1),real_name:'示例学员 '+(i+1),role:'member',status:'active',org_id:org.id,org_name:org.name,created_at:stamp(-30)}}),
-  tasks:[{id:11,title:'党章专题阅读',org_id:1,org_name:groups[0].name,assigned_by:user.id,status:'active',start_date:stamp(-2).slice(0,10),end_date:stamp(5).slice(0,10),content_items:[{content_id:1,title:articles[0].name,content_type:'article'}],is_mandatory:true,created_at:stamp(-2)}],
-  tests:[{id:12,title:'支部专题测验',status:'published',test_type:'formal_exam',created_by:user.id,created_at:stamp(-1),max_attempts:1,start_time:stamp(1,10),end_time:stamp(1,11),paper_id:10,paper_title:sheet.title,assignments:[{assignee_type:'org',assignee_id:1}]}],
+  users:Array.from({length:33},(_,i)=>{const org=groups[i<26?0:i<29?1:2];return {id:100+i,username:'demo'+(i+1),real_name:'示例学员 '+(i+1),role:'member',status:'active',org_id:org.id,org_name:org.name,created_at:stamp(-80)}}),
+  tasks:[...groups.map((org,i)=>({
+    id:11+i,title:['党章专题阅读','基层组织建设专题','党员义务专题'][i],org_id:org.id,org_name:org.name,
+    assigned_by:user.id,status:'active',start_date:stamp(-30).slice(0,10),end_date:stamp(5).slice(0,10),
+    content_items:articles.slice(i,i+3).map(a=>({content_id:a.id,title:a.name,content_type:'article'})),
+    is_mandatory:true,created_at:stamp(-30)
+  })),{
+    id:14,title:'志愿服务拓展阅读',org_id:1,org_name:groups[0].name,
+    assigned_by:user.id,status:'active',start_date:stamp(-30).slice(0,10),end_date:stamp(5).slice(0,10),
+    content_items:[{content_id:6,title:articles[5].name,content_type:'article'}],is_mandatory:false,created_at:stamp(-30)
+  }],
+  tests:[
+    {...demoExam,id:12,title:'支部专题测验',status:'published',created_at:stamp(-1),max_attempts:1,start_time:stamp(1,10),end_time:stamp(1,11),assignments:everyOrg.slice(0,1)},
+    {...demoExam,id:13,title:'党章学习阶段考核',status:'published',created_at:stamp(-5),start_time:stamp(-3),end_time:stamp(2,18)},
+    {...demoExam,id:14,title:'党章基础专项练习',test_type:'practice',created_at:stamp(-12),start_time:stamp(-10),end_time:stamp(-4,18),assignments:[]},
+    {...demoExam,id:15,title:'党员权利义务测验',created_at:stamp(-36),start_time:stamp(-33),end_time:stamp(-32,18)},
+    {...demoExam,id:16,title:'党章基础知识摸底',created_at:stamp(-69),start_time:stamp(-65),end_time:stamp(-64,18)}
+  ],
   papers:[sheet]
 }
 let seq=200
@@ -68,19 +88,25 @@ function page(items:any[],p:any) {
 function tree(parent:number|null=null):any[]{
   return groups.filter(g=>(g.parent_id??null)===parent).map(g=>({...g,member_count:rows('users').filter(u=>u.org_id===g.id).length,children:tree(g.id)}))
 }
-function stats(path:string,p:any){
-  const facts=options(p.org_id||1,7)
-  const orgs=p.org_id?groups.filter(o=>o.id===p.org_id):groups
-  const users=rows('users').filter(u=>!p.org_id||p.org_id===u.org_id)
-  const daily_active=Array.from({length:30},(_,i)=>({date:now.subtract(29-i,'day').format('MM-DD'),count:Math.round(users.length*(.35+.07*(i%5)+.11*Math.sin(i*1.7)))}))
-  if(path==='/statistics/overview')return {total_users:users.length,active_users:Math.round(users.length*.82),total_contents:db.contents.length,completion_rate:76,avg_study_hours:2,total_exams:db.tests.length,avg_score:79,pass_rate:82}
-  if(path==='/statistics/resources')return {content_total:db.contents.length,content_by_type:{article:db.contents.length},content_public:db.contents.length,question_total:db.questions.length,question_by_type:{single_choice:db.questions.length},paper_total:db.papers.length,task_total:db.tasks.length,org_total:groups.length,member_total:users.length,top_categories:[]}
-  if(path==='/statistics/learning')return {completion_by_org:orgs.map((o,i)=>({org_name:o.name,rate:[76,54,88][i%3]})),daily_active,duration_by_org:orgs.map((o,i)=>({org_name:o.name,hours:30-i*3})),top_contents:facts.articles.map(a=>({title:a.name,view_count:a.readers,learner_count:a.readers}))}
-  if(path==='/statistics/exams')return {score_distribution:['60以下','60–79','80–89','90以上'].map((range,i)=>({range,count:[3,6,5,3][i]})),pass_rate_by_org:orgs.map((o,i)=>({org_name:o.name,rate:82-i*5})),score_trend:[{month:now.format('YYYY-MM'),score:79}],test_stats:[],paper_stats:[]}
-  if(path==='/statistics/students')return page(users.map((u,i)=>({...u,user_id:u.id,duration_minutes:i+2,learned_count:i%4,required_count:3,completed_count:i%4,rate:Math.round((i%4)*100/3),last_learned_at:stamp(-1)})),p)
-  if(path==='/statistics/contents')return page(facts.articles.map(a=>({content_id:a.id,title:a.name,content_type:'article',published_at:stamp(-8),is_required:a.id===1,learners:a.readers,visits:a.readers,rate:a.readers?Math.round((a.readers-a.count)*100/a.readers):0})),p)
-  if(path==='/statistics/ai')return {total:history.length,days:p.days||7,ai_users:history.length?1:0,success_rate:history.length?100:0,avg_elapsed_ms:0,by_source:[],by_role:[],trend_days:[],trend_by_source:{}}
-  return page([],p)
+const defaultWeights={engagement:30,knowledge:25,completion:25,exam_performance:15,consistency:5,overall_quality:0}
+let weights={...defaultWeights}
+function stats(path:string,p:any,method:string,body:any){
+  const current=useAuthStore.getState().user
+  const admin=current?.role==='super_admin'||current?.role==='admin'
+  if(!admin&&(current?.role!=='branch_secretary'||!current.org_id))throw new Error('无权查看统计数据')
+  const orgId=admin?p.org_id:current?.org_id
+  if(path==='/statistics/export')throw new Error('请连接真实后台导出统计报表')
+  if(path==='/statistics/eval-weights'){
+    if(!admin)throw new Error('仅管理员可以设置评分权重')
+    if(method==='put')weights={...body}
+    return {weights,defaults:defaultWeights}
+  }
+  if(path==='/statistics/ai'){
+    const count=history.filter(h=>(orgId==null||h.author_org_id===orgId)&&(!orgId||h.author_role==='branch_secretary')).length
+    return {total:count,conversation_count:count,days:p.days||7,ai_users:!admin&&count?1:0,success_rate:count?100:0,avg_elapsed_ms:0,by_source:[],by_role:[],trend_days:[],trend_by_source:{}}
+  }
+  if(path==='/statistics/ranking')return page([],p)
+  return previewStatistics(db,now,path,{...p,org_id:orgId})
 }
 // 仅使用本页内存里的示例学员。以学员编号生成可重复的练习、学习和积分记录，
 // 因此同一周期内的支部汇总、个人榜和下钻明细能逐项核对。
@@ -222,12 +248,12 @@ function mock(config:any) {
   else if(key==='records'&&id==='task')data={items:[],total:0,completed:0}
   else if(path==='/collect/sources')data=[{key:'12371',name:'共产党员网'},{key:'qstheory',name:'求是网'},{key:'people_dangjian',name:'人民网党建'}]
   else if(path==='/collect/search') data={items:[1,2].map(n=>({title:body.keyword+' · 示例文章 '+n,source_key:'12371',source_name:'模拟采集来源',summary:'这是本地预览结果，供测试预览正文和导入草稿。',relevance:98-n,url:'https://example.invalid/'+n,preview:{body:'这是示例文章正文，仅用于演示智能采集、核对和导入学习内容库的流程。'.repeat(12),source:'预览示例'}}))}
-  else if(key==='statistics')data=stats(path,p)
+  else if(key==='statistics')data=stats(path,p,method,body)
   else if(path==='/ai/assistant/options')data=p.org_id?options(p.org_id,p.days||7):groups
   else if(path==='/ai/nl-query/history')data=history.slice(0,50)
   else if(path==='/ai/nl-query'){
     data=previewQuery(body,current)
-    history.unshift(data)
+    history.unshift({...data,author_org_id:current?.org_id,author_role:current?.role})
   } else if(path.startsWith('/ai/nl-query/history/')){
     data=history.find(x=>x.id===+child)
     if(!data)throw new Error('这条预览记录已删除，请重新查询')
@@ -293,6 +319,7 @@ function PreviewBar(){
     <div className="demo-bar-row">
       <div className="demo-caption"><b>本地预览</b><span>示例数据 · 刷新或切换身份后重置 · 不会真实发布</span></div>
       {current?<><Button size="small" onClick={()=>navigate(path==='/ai-query' ? '/' : '/ai-query')}>{path==='/ai-query'?'查看仪表盘':'前往 AI 助手'}</Button>
+        {path!=='/statistics' && <Button size="small" onClick={()=>navigate('/statistics')}>数据统计</Button>}
         <Button size="small" onClick={switchRole}>{current.role==='super_admin'?'切换书记':'切换超级管理员'}</Button>
         <Button size="small" aria-expanded={voiceOpen} onClick={()=>setVoiceOpen(!voiceOpen)}>{voiceOpen?'收起检测':'语音检测'}</Button>
         <Button size="small" onClick={reset}>重选版本</Button>

@@ -1,11 +1,3 @@
-/**
- * 资源与题库概览 —— 插进「数据总览」Tab，指标卡下方。
- *
- * 全是 count，没有口径争议。对应设计稿里的「资源与题库概览」那张卡组。
- *
- *  内容与题库是**全局资产**（不属于某个支部），所以这几项不随 org 变；
- *    「党员数 / 学习任务数」是组织相关的，会随 org 变 —— 后端已经处理好。
- */
 import { Card, Col, Row, Skeleton, theme } from 'antd'
 import { useMetricResource } from '../../hooks/useMetricResource'
 import { MetricFailure } from '../../components/MetricFeedback'
@@ -36,19 +28,19 @@ function breakdown(map: Record<string, number> | undefined) {
     .join(' · ')
 }
 
-export default function ResourceOverview({ orgId }: { orgId?: number }) {
+export default function ResourceOverview() {
   const { token } = theme.useToken()
-  const { data, loading, failed, retry } = useMetricResource(statisticsAPI.getResources, orgId)
+  const { data, loading, failed, retry } = useMetricResource(statisticsAPI.getResources)
 
   if (loading) {
     return (
-      <Card title="资源与题库概览" style={{ marginTop: 16 }}>
+      <Card title="全校资源与题库概览" style={{ marginTop: 16 }}>
         <Skeleton active paragraph={{ rows: 3 }} title={false} />
       </Card>
     )
   }
   if (failed) return (
-    <Card title="资源与题库概览" style={{ marginTop: 16 }}>
+    <Card title="全校资源与题库概览" style={{ marginTop: 16 }}>
       <MetricFailure title="资源与题库统计加载失败" retry={retry} />
     </Card>
   )
@@ -56,10 +48,10 @@ export default function ResourceOverview({ orgId }: { orgId?: number }) {
 
   const cells = [
     {
-      title: '学习内容',
+      title: '已发布学习内容',
       value: data.content_total,
       unit: '篇',
-      detail: `${breakdown(data.content_by_type)}\n公共 ${data.content_public} · 任务专属 ${Math.max(
+      detail: `${breakdown(data.content_by_type)}\n公共 ${data.content_public} · 非公开 ${Math.max(
         0,
         data.content_total - data.content_public,
       )}`,
@@ -80,16 +72,16 @@ export default function ResourceOverview({ orgId }: { orgId?: number }) {
       accent: '#2E7D5B',
     },
     {
-      title: '组织 / 党员',
+      title: '组织 / 学员',
       value: data.org_total,
       unit: '个',
-      detail: `在册党员 ${data.member_total} 人`,
+      detail: `在用学员 ${data.member_total} 人`,
       accent: '#B8860B',
     },
   ]
 
   return (
-    <Card title="资源与题库概览" style={{ marginTop: 16 }} styles={{ body: { paddingTop: 20 } }}>
+    <Card title="全校资源与题库概览" style={{ marginTop: 16 }} styles={{ body: { paddingTop: 20 } }}>
       <Row gutter={[16, 16]}>
         {cells.map((c) => (
           <Col xs={24} sm={12} xl={6} key={c.title}>

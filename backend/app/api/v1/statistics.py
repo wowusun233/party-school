@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,15 @@ from app.schemas.statistics import (
 from app.services import statistics_service
 from app.models.ai_eval_weight import DEFAULT_WEIGHTS
 
-router = APIRouter(prefix="/statistics", tags=["数据统计"])
+
+async def _require_active_account(user=Depends(get_current_admin)):
+    if user.status != "active":
+        raise HTTPException(403, "账号已停用，无法查看数据统计")
+
+
+router = APIRouter(
+    prefix="/statistics", tags=["数据统计"], dependencies=[Depends(_require_active_account)]
+)
 
 
 @router.get("/overview", response_model=OverviewStats)
@@ -103,18 +111,34 @@ async def get_student_learning(
     org_id: Optional[int] = Query(None, description="按组织筛选"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
+    keyword: Optional[str] = Query(None, max_length=50, description="学员姓名或账号"),
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_current_admin),
     scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """学员学习情况明细。完成率分母 = 所在支部学习任务里的内容数。
+    """学员学习情况明细。完成率按所在组织正式下发的必修内容去重计算。
 
     branch_secretary auto-scoped to own org.
     """
     effective_org = scope_org if scope_org is not None else org_id
     return await statistics_service.get_student_learning(
-        db, org_id=effective_org, page=page, size=size
+        db, org_id=effective_org, page=page, size=size, keyword=keyword
     )
+
+
+@router.get("/students/{user_id}")
+async def get_student_detail(
+    user_id: int,
+    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(get_current_admin),
+    scope_org: int | None = Depends(get_admin_or_scope_org),
+):
+    """查看范围内学员的学习、正式考试及练习记录。"""
+    from app.services.student_statistics import student_detail
+
+    effective_org = scope_org if scope_org is not None else org_id
+    return await student_detail(db, user_id, org_id=effective_org)
 
 
 @router.get("/contents")

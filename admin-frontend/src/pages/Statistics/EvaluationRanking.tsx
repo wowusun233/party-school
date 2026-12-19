@@ -12,7 +12,7 @@
  *  系统管理员与普通管理员**不参与排名**（后端已排除）。
  *  支部书记只会拿到本支部党员的排名（后端 `scope_org` 兜住）。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Button,
   Card,
@@ -31,6 +31,9 @@ import {
 import { download } from '../../services/ai'
 import ReactECharts from 'echarts-for-react'
 import { statisticsAPI } from '../../services/statistics'
+import { useAuthStore } from '../../stores/authStore'
+import { MetricFailure } from '../../components/MetricFeedback'
+import { beijingTime } from './chartData'
 
 /** 中文名兜底 —— 正常走接口返回的 labels；这里只是接口没回来时不至于显示英文 key */
 const FALLBACK_LABEL: Record<string, string> = {
@@ -52,11 +55,9 @@ const FALLBACK_LABEL: Record<string, string> = {
 function WeightsModal({
   open,
   onClose,
-  onSaved,
 }: {
   open: boolean
   onClose: () => void
-  onSaved: () => void
 }) {
   const { token } = theme.useToken()
   const [weights, setWeights] = useState<Record<string, number>>({})
@@ -69,6 +70,8 @@ function WeightsModal({
     if (!open) return
     let alive = true
     setLoading(true)
+    setWeights({})
+    setDefaults({})
     statisticsAPI
       .getEvalWeights()
       .then((res: any) => {
@@ -97,7 +100,6 @@ function WeightsModal({
       .saveEvalWeights(weights)
       .then(() => {
         message.success('评分权重已保存，新报告将使用更新后的权重')
-        onSaved()
         onClose()
       })
       .catch((err: any) => {
@@ -126,7 +128,7 @@ function WeightsModal({
         <Button key="cancel" onClick={onClose}>
           取消
         </Button>,
-        <Button key="save" type="primary" loading={saving} disabled={!balanced} onClick={onSave}>
+        <Button key="save" type="primary" loading={saving} disabled={loading || !balanced} onClick={onSave}>
           保存
         </Button>,
       ]}
@@ -173,7 +175,7 @@ function WeightsModal({
               // 不配平时变红 —— 权重不配平是这类功能最常见的错误，必须在保存前拦住
               background: balanced ? '#f6fbf7' : '#fff7f7',
               color: balanced ? token.colorSuccess : token.colorError,
-              border: `1px solid ${balanced ? '#d7ead f' : '#f0d9db'}`,
+              border: `1px solid ${balanced ? '#d7eadf' : '#f0d9db'}`,
             }}
           >
             合计 <b>{total}%</b>
@@ -181,7 +183,7 @@ function WeightsModal({
           </div>
 
           <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 14 }}>
-            权重只影响<b>之后新生成</b>的评价报告；已有报告的分数不会重算。
+            权重适用于全校，仅影响<b>之后新生成</b>的评价报告，已有报告的分数不会重算。
           </div>
         </>
       )}
@@ -199,7 +201,6 @@ interface Row {
   report_count: number
   report_ids: number[]
   last_evaluated_at: string | null
-  comment: string
 }
 
 interface Report {
@@ -226,17 +227,18 @@ function asText(v: any): string {
   return String(v)
 }
 
-function fmt(iso: string | null) {
-  return iso ? iso.slice(0, 16).replace('T', ' ') : '—'
-}
-
 export default function EvaluationRanking({ orgId }: { orgId?: number }) {
   const { token } = theme.useToken()
+  const role = useAuthStore(s => s.user?.role)
+  const isAdmin = role === 'admin' || role === 'super_admin'
   const [rows, setRows] = useState<Row[]>([])
+  const [total, setTotal] = useState(0)
   const [periods, setPeriods] = useState<string[]>([])
   const [period, setPeriod] = useState<string | undefined>(undefined)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [revision, setRevision] = useState(0)
   const [latest, setLatest] = useState(false)
   const [weightsOpen, setWeightsOpen] = useState(false)
 
@@ -244,17 +246,25 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
   const [drawerUser, setDrawerUser] = useState<Row | null>(null)
   const [report, setReport] = useState<Report | null>(null)
   const [reportLoading, setReportLoading] = useState(false)
+  const reportRequest = useRef(0)
 
   const size = 20
 
   useEffect(() => {
     setPage(1)
     setPeriod(undefined)
+    setDrawerUser(null)
+    setReport(null)
+    setReportLoading(false)
+    setWeightsOpen(false)
+    return () => { reportRequest.current++ }
   }, [orgId])
 
   useEffect(() => {
     let alive = true
     setLoading(true)
+    setFailed(false)
+    setRows([])
     statisticsAPI
       .getRanking({ latest,
         ...(orgId ? { org_id: orgId } : {}),
@@ -265,12 +275,13 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
       .then((res: any) => {
         if (!alive) return
         setRows(res?.items || [])
+        setTotal(res?.total ?? 0)
         if (!period) setPeriods(res?.periods || [])
       })
-      .catch((err: any) => {
-        //  必须报出来 —— 静默吞掉会显示"暂无数据"，把真 bug 藏起来。踩过。
-        message.error(err?.response?.data?.message || '统计数据加载失败，请刷新重试')
-        if (alive) setRows([])
+      .catch(() => {
+        if (!alive) return
+        setTotal(0)
+        setFailed(true)
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -278,19 +289,25 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
     return () => {
       alive = false
     }
-  }, [orgId, period, page, latest])
+  }, [orgId, period, page, latest, revision])
 
   /** 打开某份报告（点报告列表里的某一份） */
   const openReport = (logId: number) => {
+    const request = ++reportRequest.current
     setReportLoading(true)
     setReport(null)
     statisticsAPI
       .getReport(logId)
-      .then((res: any) => setReport(res))
+      .then((res: any) => {
+        if (request === reportRequest.current) setReport(res)
+      })
       .catch((err: any) => {
+        if (request !== reportRequest.current) return
         message.error(err?.response?.data?.message || '这份报告打不开，请稍后重试')
       })
-      .finally(() => setReportLoading(false))
+      .finally(() => {
+        if (request === reportRequest.current) setReportLoading(false)
+      })
   }
 
   /** 点行上的「看报告」：只有 1 份就直接打开，多份先列出来让用户选 */
@@ -304,34 +321,36 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
     <>
       <Card
         title="党员综合评价排名"
-        extra={
-          <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            {/* ★ 评分权重入口 —— 放在周期下拉左边：
-                它管的是"这些分数怎么算出来的"，和「所有起始日」是同一类
-                "影响本表内容"的控件，放一起最自然。用中文按钮而不用齿轮图标。 */}
-            <Button size="small" onClick={() => setWeightsOpen(true)}>
-              评分权重
-            </Button>
-            <Select size="small" value={latest ? 'latest' : 'average'} onChange={v=>{setLatest(v==='latest');setPage(1)}}
-              options={[{value:'average',label:'历史平均'}, {value:'latest',label:'最新有效报告'}]} />
-            <Select
-              allowClear
-              placeholder="所有起始日"
-              value={period}
-              onChange={(v) => {
-                setPeriod(v)
-                setPage(1)
-              }}
-              style={{ width: 180 }}
-              options={periods.map((p) => ({ value: p, label: p }))}
-            />
-          </span>
-        }
+        styles={{ header: { paddingBlock: 12 }, extra: { maxWidth: '100%' } }}
+        extra={isAdmin && <Button onClick={() => setWeightsOpen(true)}>评分权重</Button>}
         style={{ marginTop: 16 }}
       >
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
+          <Select
+            aria-label="计分方式"
+            value={latest ? 'latest' : 'average'}
+            style={{ minWidth: '10em' }}
+            onChange={v => { setLatest(v === 'latest'); setPage(1) }}
+            options={[{ value: 'average', label: '历史平均' }, { value: 'latest', label: '最新有效报告' }]}
+          />
+          <Select
+            allowClear
+            aria-label="评价周期起始日"
+            placeholder="所有起始日"
+            value={period}
+            onChange={v => { setPeriod(v); setPage(1) }}
+            style={{ width: '12em', maxWidth: '100%' }}
+            options={periods.map(p => ({ value: p, label: p }))}
+          />
+          <span style={{ color: token.colorTextSecondary }}>
+            仅在评价周期、权重和有效维度相同的学员中排名，同分并列。
+          </span>
+        </div>
+        {failed ? <MetricFailure title="评价排名加载失败" retry={() => setRevision(v => v + 1)} /> :
         <Table<Row>
           rowKey="user_id"
           size="middle"
+          scroll={{ x: 920 }}
           loading={loading}
           dataSource={rows}
           locale={{
@@ -345,13 +364,15 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
           pagination={{
             current: page,
             pageSize: size,
+            total,
+            showTotal: t => `共 ${t} 人`,
             onChange: setPage,
             showSizeChanger: false,
             hideOnSinglePage: true,
           }}
           columns={[
             {
-              title: '名次',
+              title: '组内名次',
               dataIndex: 'rank',
               width: 100,
               render: (v: number | null) => v == null ? <span>暂不排名</span> : (
@@ -412,25 +433,18 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
               width: 150,
               render: (v: string | null) => (
                 <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5 }}>
-                  {fmt(v)}
+                  {beijingTime(v)}
                 </span>
               ),
             },
             {
               title: '明细',
               width: 96,
-              render: (_: any, r: Row) => <a onClick={() => onView(r)}>看报告 →</a>,
-            },
-            {
-              title: 'AI 评语摘要',
-              dataIndex: 'comment',
-              ellipsis: true,
-              render: (v: string) => (
-                <span style={{ color: token.colorTextSecondary, fontSize: 12.5 }}>{v}</span>
-              ),
+              fixed: 'right',
+              render: (_, r) => <Button type="link" size="small" onClick={() => onView(r)}>看报告</Button>,
             },
           ]}
-        />
+        />}
         {/* 口径说明 —— 这一句**必须留**：用户看到一个分数，得知道它是怎么来的。
              但只留"用户需要知道的"，不写"设计为什么这么做"（那是给评审的）。 */}
         <div
@@ -443,26 +457,27 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
             lineHeight: 1.9,
           }}
         >
-          计分口径：<b>综合得分 = {latest ? '所选范围最新有效报告得分' : '所选范围有效报告平均分'}</b>。
-          <b>系统管理员与普通管理员不参与排名。</b>
+          综合得分取{latest ? '所选范围内最新一份有效报告的分数' : '所选范围内各份有效报告的平均分'}。
+          有效报告口径不一致或没有可比较的同组学员时，暂不排名。管理员不参与排名。
         </div>
       </Card>
 
       {/* ── 评分权重弹窗 ─────────────────────────────────────────── */}
-      <WeightsModal
-        open={weightsOpen}
-        onClose={() => setWeightsOpen(false)}
-        onSaved={() => setPage((p) => p)}
-      />
+      {isAdmin && <WeightsModal open={weightsOpen} onClose={() => setWeightsOpen(false)} />}
 
       {/* ── 报告抽屉 ───────────────────────────────────────────── */}
       <Drawer
         open={!!drawerUser}
         onClose={() => {
+          reportRequest.current++
+          setReportLoading(false)
           setDrawerUser(null)
           setReport(null)
         }}
-        width={720}
+        width="min(720px, 100vw)"
+        extra={report && drawerUser && drawerUser.report_count > 1 && (
+          <Button onClick={() => setReport(null)}>返回报告列表</Button>
+        )}
         title={
           drawerUser
             ? `${drawerUser.real_name} 的 AI 综合评价报告${
@@ -479,7 +494,8 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
           // 多份报告：先列出来让用户选（不自动打开某一份，免得用户以为只有这一份）
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {drawerUser.report_ids.map((id, i) => (
-              <div
+              <button
+                type="button"
                 key={id}
                 onClick={() => openReport(id)}
                 style={{
@@ -504,7 +520,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
                 <span style={{ marginLeft: 'auto', color: token.colorPrimary, fontSize: 12.5 }}>
                   看这份 →
                 </span>
-              </div>
+              </button>
             ))}
             <div
               style={{
@@ -570,7 +586,7 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
         >
           评价周期 {report.period_start || '—'} ~ {report.period_end || '—'}
           <br />
-          生成于 {fmt(report.created_at)}
+          生成于 {beijingTime(report.created_at)}
         </div>
       </div>
 
@@ -583,11 +599,11 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
         <p>{report.evidence.rule}</p>
         {report.evidence.details.map((d:any)=><details key={d.name} style={{paddingBlock:8,borderBottom:'1px solid #e8edf5'}}>
           <summary style={{cursor:'pointer'}}><b>{d.name}　{d.score ?? '—'}</b> {d.delta!=null && ('较上次 '+(d.delta>0?'+':'')+d.delta)}　{d.status}　权重 {d.weight}% · 贡献 {d.contribution ?? '—'}</summary>
-          <div>{d.formula}</div>{d.metrics.map((v:string)=><div key={v}>{v}</div>)}
+          <div>{d.formula}</div>{d.metrics?.map((v:string)=><div key={v}>{v}</div>)}
           <div style={{color:token.colorPrimary}}>{d.advice}</div>
         </details>)}
-        <details><summary style={{cursor:'pointer'}}>查看依据记录（{report.evidence.sources.length}）</summary>
-          {report.evidence.sources.map((v:string,i:number)=><div key={i}>{v}</div>)}</details>
+        <details><summary style={{cursor:'pointer'}}>查看依据记录（{report.evidence.sources?.length ?? 0}）</summary>
+          {report.evidence.sources?.map((v:string,i:number)=><div key={i}>{v}</div>)}</details>
       </div>}
       <Section title={dimEntries.length >= 3
         ? `${'零一二三四五六'[dimEntries.length] || dimEntries.length}维能力雷达图` : '能力评估'} token={token}>

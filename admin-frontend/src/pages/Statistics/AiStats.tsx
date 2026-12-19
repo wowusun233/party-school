@@ -6,7 +6,7 @@
  *   ai_nl_query_logs / ai_evaluation_logs / ai_recommendation_logs
  *
  * 两个**口径不同**的指标，不要混（用户确认过）：
- *   · 「AI 调用总次数」= **全量**（含管理员）—— 它回答"系统被用了多少次"，是**负载**指标
+ *   · 「AI 调用总次数」全校包含管理员，按组织只统计在用学员
  *   · 「使用过 AI 的党员」「按角色」= **排除管理员** —— 它们是**覆盖率**指标，
  *     混进运维测试会让"党员 AI 使用率"虚高
  *
@@ -18,9 +18,11 @@
  *    这不是 bug，是"日志从那时才开始记"。上线初期数少是正常的。
  */
 import { useEffect, useState } from 'react'
-import { Card, Col, Empty, Row, Select, Skeleton, Statistic, Table, message, theme } from 'antd'
+import { Card, Col, Empty, Row, Select, Skeleton, Statistic, Table, theme } from 'antd'
 import ReactECharts from 'echarts-for-react'
 import { statisticsAPI } from '../../services/statistics'
+import { useAuthStore } from '../../stores/authStore'
+import { MetricFailure } from '../../components/MetricFeedback'
 
 interface SourceRow {
   key: string
@@ -42,6 +44,7 @@ interface AiStatsData {
   total: number
   ai_users: number
   success_rate: number
+  conversation_count: number
   avg_elapsed_ms: number
   by_source: SourceRow[]
   by_role: RoleRow[]
@@ -67,9 +70,12 @@ const SRC_META: Record<string, { label: string; color: string }> = {
 
 export default function AiStats({ orgId }: { orgId?: number }) {
   const { token } = theme.useToken()
+  const role = useAuthStore(s => s.user?.role)
+  const global = orgId == null && (role === 'admin' || role === 'super_admin')
   const [data, setData] = useState<AiStatsData | null>(null)
   const [loading, setLoading] = useState(true)
   const [days, setDays] = useState(30)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -79,9 +85,7 @@ export default function AiStats({ orgId }: { orgId?: number }) {
       .then((res: any) => {
         if (alive) setData(res)
       })
-      .catch((err: any) => {
-        //  必须报出来 —— 静默吞掉会显示"暂无数据"，把真 bug 藏起来。踩过。
-        message.error(err?.response?.data?.message || '统计数据加载失败，请刷新重试')
+      .catch(() => {
         if (alive) setData(null)
       })
       .finally(() => {
@@ -90,7 +94,7 @@ export default function AiStats({ orgId }: { orgId?: number }) {
     return () => {
       alive = false
     }
-  }, [orgId, days])
+  }, [orgId, days, revision])
 
   if (loading) {
     return (
@@ -102,7 +106,7 @@ export default function AiStats({ orgId }: { orgId?: number }) {
   if (!data) {
     return (
       <Card style={{ marginTop: 16 }}>
-        <Empty description="AI 统计数据加载失败" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+        <MetricFailure title="AI 统计加载失败" retry={() => setRevision(v => v + 1)} />
       </Card>
     )
   }
@@ -113,9 +117,11 @@ export default function AiStats({ orgId }: { orgId?: number }) {
   // 每个入口一条线；key 排序保证图例顺序稳定（不随后端返回顺序变）
   const seriesKeys = Object.keys(SRC_META).filter((k) => k in trendBySource)
   const option = {
-    grid: { left: 52, right: 24, top: 30, bottom: 40 },
-    tooltip: { trigger: 'axis' },
+    grid: { left: 12, right: 22, top: 36, bottom: 48, containLabel: true },
+    tooltip: { trigger: 'axis', confine: true },
+    aria: { enabled: true },
     legend: {
+      type: 'scroll',
       bottom: 0,
       icon: 'roundRect',
       itemWidth: 13,
@@ -127,33 +133,35 @@ export default function AiStats({ orgId }: { orgId?: number }) {
       boundaryGap: false,
       data: trendDays,
       axisLine: { lineStyle: { color: token.colorBorderSecondary } },
-      axisLabel: { color: token.colorTextTertiary, fontSize: 11 },
+      axisLabel: {
+        color: token.colorTextSecondary,
+        hideOverlap: true,
+        formatter: (day: string) => day.slice(5),
+      },
     },
     yAxis: {
       type: 'value',
+      name: '次',
+      minInterval: 1,
       splitLine: { lineStyle: { color: token.colorBorderSecondary } },
-      axisLabel: { color: token.colorTextTertiary, fontSize: 11 },
+      axisLabel: { color: token.colorTextSecondary },
     },
     series: seriesKeys.map((k) => ({
       name: SRC_META[k].label,
       type: 'line',
-      smooth: true,
+      showSymbol: days <= 7,
       symbolSize: 6,
       data: trendBySource[k] || [],
       itemStyle: { color: SRC_META[k].color },
       lineStyle: { color: SRC_META[k].color, width: 2 },
       //  全 0 的线照画（用户定的），但用虚线，免得和真有数据的线混淆
-      lineStyle2: undefined,
       ...((trendBySource[k] || []).every((v) => v === 0)
         ? { lineStyle: { color: SRC_META[k].color, width: 1.6, type: 'dashed' } }
         : {}),
     })),
   }
 
-  //  只显示学习者（党员 + 支部书记）——**管理员整行不显示**。
-  //    用户说的是"排除"，我第一版理解成了"置灰展示"，于是界面上多出一行
-  //    「系统管理员」，用户直接问"这里怎么有个系统管理员"。
-  //    「排除」就是**不出现**，不是"出现但变灰"。
+  // 覆盖人数仅统计在用学员。
   const learners = (data.by_role || []).filter((r) => r.is_learner)
   const learnerCalls = learners.reduce((a, b) => a + b.calls, 0)
   const learnerUsers = learners.reduce((a, b) => a + b.users, 0)
@@ -172,17 +180,21 @@ export default function AiStats({ orgId }: { orgId?: number }) {
         </Col>
         <Col xs={24} sm={12} xl={6}>
           <Card>
-            <Statistic title="使用过 AI 的党员" value={data.ai_users} suffix="人" />
+            <Statistic title="使用 AI 的学员" value={data.ai_users} suffix="人" />
           </Card>
         </Col>
         <Col xs={24} sm={12} xl={6}>
           <Card>
-            <Statistic title="成功率（对话 + 问数）" value={data.success_rate} suffix="%" />
+            <Statistic title="对话与问数成功率"
+              value={data.conversation_count ? data.success_rate : '—'}
+              suffix={data.conversation_count ? '%' : undefined} />
           </Card>
         </Col>
         <Col xs={24} sm={12} xl={6}>
           <Card>
-            <Statistic title="平均响应" value={data.avg_elapsed_ms} suffix="ms" />
+            <Statistic title="对话与问数平均响应时间"
+              value={data.avg_elapsed_ms || '—'}
+              suffix={data.avg_elapsed_ms ? '毫秒' : undefined} />
           </Card>
         </Col>
       </Row>
@@ -190,10 +202,10 @@ export default function AiStats({ orgId }: { orgId?: number }) {
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} xl={15}>
           <Card
-            title="AI 调用趋势"
+            title="每日调用趋势"
             extra={
               <Select
-                size="small"
+                aria-label="统计天数"
                 value={days}
                 onChange={setDays}
                 style={{ width: 104 }}
@@ -214,10 +226,11 @@ export default function AiStats({ orgId }: { orgId?: number }) {
         </Col>
 
         <Col xs={24} xl={9}>
-          <Card title="按角色统计" styles={{ body: { paddingTop: 8 } }}>
+          <Card title="按学员角色统计" styles={{ body: { paddingTop: 8 } }}>
             <Table<RoleRow>
               rowKey="role"
               size="small"
+              scroll={{ x: 300 }}
               pagination={false}
               // 只有学习者；管理员已在上面的 filter 里排除，不显示
               dataSource={learners}
@@ -255,7 +268,7 @@ export default function AiStats({ orgId }: { orgId?: number }) {
               summary={() => (
                 <Table.Summary.Row style={{ background: '#fbfcfd' }}>
                   <Table.Summary.Cell index={0}>
-                    <b>全部（党员 + 支部书记）</b>
+                    <b>学员合计</b>
                   </Table.Summary.Cell>
                   <Table.Summary.Cell index={1} align="right">
                     <b>{learnerCalls}</b>
@@ -266,6 +279,12 @@ export default function AiStats({ orgId }: { orgId?: number }) {
                 </Table.Summary.Row>
               )}
             />
+            <div style={{ marginTop: 14, color: token.colorTextSecondary, lineHeight: 1.75 }}>
+              {global
+                ? '全校调用总次数包含管理员的使用记录。上表仅统计在用党员和支部书记。'
+                : '本页仅统计当前组织在用党员和支部书记的使用记录。'}
+              每日调用量按北京时间汇总，平均响应时间仅统计有耗时记录的请求。
+            </div>
           </Card>
         </Col>
       </Row>

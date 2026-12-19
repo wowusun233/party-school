@@ -1,108 +1,96 @@
 """Statistics service — dashboards, learning and exam analytics."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any, Optional
 
 from sqlalchemy import String, case, cast, func, literal, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.participation import learners as eligible_member, exam_summary
+from app.services.participation import learners as eligible_member, exam_summary, formal_best
 from app.core.sql_compat import sql_if
 from app.models.learning_content import LearningContent
 from app.models.learning_record import LearningRecord, RecordStatusEnum
 from app.models.organization import Organization
 from app.models.test_result import TestResult
-from app.services.learning_metrics import scored_result
+from app.services.learning_metrics import bounds, scored_result, today
+from app.models.study_log import StudyLog
+from app.models.learning_task import LearningTask, TaskContentItem
 from app.models.test import Test
-from app.services.participation import formal_best
-from app.models.user import User, UserRoleEnum, UserStatusEnum
+from app.models.user import User
 
 
 # ── Overview ────────────────────────────────────────────────────────────────────
+
+
+def _learner_ids(org_id: Optional[int]):
+    query = select(User.id).where(eligible_member())
+    if org_id is not None:
+        query = query.where(User.org_id == org_id)
+    return query
+
+
+def _published_contents(org_id: Optional[int]):
+    """全校统计已发布资源，组织内只统计公共资源和已分配资源。"""
+    query = select(LearningContent.id).where(LearningContent.status == "published")
+    if org_id is not None:
+        assigned = (select(TaskContentItem.content_id)
+                    .join(LearningTask, LearningTask.id == TaskContentItem.task_id)
+                    .where(LearningTask.org_id == org_id, LearningTask.status != "draft"))
+        query = query.where(LearningContent.is_public.is_(True) | LearningContent.id.in_(assigned))
+    return query
+
+
+def _recent_activity(org_id: Optional[int]):
+    """近 30 个北京时间自然日的有效学习流水，历史无流水记录用最后学习时间补足。"""
+    end = today()
+    lo, hi = bounds(end - timedelta(days=29), end)
+    members = _learner_ids(org_id)
+    logs = select(StudyLog.user_id, StudyLog.created_at.label("ts")).where(
+        StudyLog.user_id.in_(members), StudyLog.seconds > 0,
+        StudyLog.created_at >= lo, StudyLog.created_at < hi,
+    )
+    has_logs = select(StudyLog.id).where(
+        StudyLog.user_id == LearningRecord.user_id,
+        StudyLog.content_id == LearningRecord.content_id,
+        StudyLog.task_id.is_not_distinct_from(LearningRecord.task_id),
+        StudyLog.seconds > 0,
+    ).exists()
+    legacy = select(LearningRecord.user_id, LearningRecord.updated_at.label("ts")).where(
+        LearningRecord.user_id.in_(members), LearningRecord.duration_seconds > 0,
+        LearningRecord.updated_at >= lo, LearningRecord.updated_at < hi, ~has_logs,
+    )
+    return union_all(logs, legacy).subquery()
 
 
 async def get_overview(
     db: AsyncSession,
     org_id: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Return high-level overview statistics, optionally scoped to an org."""
-    # Total members
-    member_query = select(func.count(User.id)).where(
-        eligible_member()
-    )
-    if org_id is not None:
-        member_query = member_query.where(User.org_id == org_id)
-    total_members = (await db.execute(member_query)).scalar() or 0
-
-    members = select(User.id).where(eligible_member())
-    if org_id is not None:
-        members = members.where(User.org_id == org_id)
-    # Active learners (with records in last 30 days)
-    thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
-    active_query = (
-        select(func.count(func.distinct(LearningRecord.user_id)))
-        .where(LearningRecord.updated_at >= thirty_days_ago, LearningRecord.user_id.in_(members), LearningRecord.duration_seconds > 0)
-    )
-    if org_id is not None:
-        active_query = active_query.where(
-            LearningRecord.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    active_learners = (await db.execute(active_query)).scalar() or 0
-
-    # Completion rate (completed / total records)
-    comp_query = select(
-        func.count(LearningRecord.id).label("total"),
-        func.sum(
-            sql_if(
-                LearningRecord.status == RecordStatusEnum.completed, 1, 0
-            )
-        ).label("completed"),
-    )
-    comp_query = comp_query.where(LearningRecord.user_id.in_(members))
-    if org_id is not None:
-        comp_query = comp_query.where(
-            LearningRecord.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    row = (await db.execute(comp_query)).one_or_none()
-    total_rec = int(row.total) if row and row.total else 0
-    completed_rec = int(row.completed) if row and row.completed else 0
-    completion_rate = round((completed_rec / total_rec * 100), 2) if total_rec > 0 else 0.0
-
-    # Total contents
-    content_query = select(func.count(LearningContent.id))
-    total_contents = (await db.execute(content_query)).scalar() or 0
-
-    # Average study hours per user
-    avg_study_query = select(func.coalesce(func.sum(LearningRecord.duration_seconds), 0))
-    avg_study_query = avg_study_query.where(LearningRecord.user_id.in_(members))
-    if org_id is not None:
-        avg_study_query = avg_study_query.where(
-            LearningRecord.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    total_study_seconds = (await db.execute(avg_study_query)).scalar() or 0
-    avg_study_seconds = round(float(total_study_seconds) / total_members) if total_members else 0
-    avg_study_hours = round(float(total_study_seconds) / total_members / 3600, 1) if total_members else 0.0
-
+    """概览、学习图表和导出使用同一学员范围。"""
+    members = _learner_ids(org_id)
+    total_members = await db.scalar(select(func.count()).select_from(members.subquery()))
+    activity = _recent_activity(org_id)
+    active_learners = await db.scalar(select(func.count(func.distinct(activity.c.user_id))))
+    total_contents = await db.scalar(select(func.count()).select_from(_published_contents(org_id).subquery()))
+    total_rec, completed_rec, seconds = (await db.execute(select(
+        func.count(LearningRecord.id),
+        func.count(case((LearningRecord.status == RecordStatusEnum.completed, 1))),
+        func.coalesce(func.sum(LearningRecord.duration_seconds), 0),
+    ).where(LearningRecord.user_id.in_(members)))).one()
+    average = float(seconds) / total_members if total_members else 0
     scores = await exam_summary(db, TestResult.user_id.in_(members))
-    total_exams, avg_test_score, pass_rate = scores["completed_tests"], scores["avg_score"], scores["pass_rate"]
-
     return {
         "total_users": total_members,
         "active_users": active_learners,
         "total_contents": total_contents,
-        "completion_rate": completion_rate,
+        "completion_rate": round(completed_rec * 100 / total_rec, 2) if total_rec else 0.0,
         "learning_record_count": total_rec,
-        "avg_study_hours": avg_study_hours,
-        "avg_study_seconds": avg_study_seconds,
-        "total_exams": total_exams,
-        "avg_score": avg_test_score,
-        "pass_rate": pass_rate,
+        "completed_record_count": completed_rec,
+        "avg_study_hours": round(average / 3600, 1),
+        "avg_study_seconds": round(average),
+        "total_exams": scores["completed_tests"],
+        "avg_score": scores["avg_score"],
+        "pass_rate": scores["pass_rate"],
     }
 
 
@@ -136,24 +124,12 @@ async def get_learning_stats(
 
 
 async def _get_daily_active(db: AsyncSession, org_id: Optional[int]) -> list[dict]:
-    """Return daily active learner counts for the last 30 days."""
-    thirty_days_ago = datetime.now(timezone.utc) - timedelta(days=30)
-    members = select(User.id).where(eligible_member())
-    if org_id is not None:
-        members = members.where(User.org_id == org_id)
-    query = (
-        select(
-            func.date(LearningRecord.updated_at).label("day"),
-            func.count(func.distinct(LearningRecord.user_id)).label("count"),
-        )
-        .where(LearningRecord.updated_at >= thirty_days_ago,
-               LearningRecord.user_id.in_(members), LearningRecord.duration_seconds > 0)
-        .group_by(text("day"))
-        .order_by(text("day"))
-    )
-
-    result = await db.execute(query)
-    return [{"date": str(row.day), "count": row.count} for row in result]
+    activity = _recent_activity(org_id)
+    day = (func.date(activity.c.ts, "+8 hours") if db.get_bind().dialect.name == "sqlite"
+           else func.date(func.timestampadd(text("HOUR"), 8, activity.c.ts)))
+    query = (select(day, func.count(func.distinct(activity.c.user_id)))
+             .group_by(day).order_by(day))
+    return [{"date": str(d), "count": count} for d, count in await db.execute(query)]
 
 
 async def _get_completion_by_org(
@@ -261,8 +237,8 @@ async def _get_content_ranking(
             LearningContent.title.label("title"),
             LearningContent.view_count,
         )
-        .where(LearningContent.view_count > 0)
-        .order_by(LearningContent.view_count.desc())
+        .where(LearningContent.view_count > 0, LearningContent.status == "published")
+        .order_by(LearningContent.view_count.desc(), LearningContent.id)
         .limit(10)
     )
 
@@ -280,142 +256,100 @@ async def _get_content_ranking(
 # ── Exam Stats ──────────────────────────────────────────────────────────────────
 
 
+def _exam_aggregates(org_id: Optional[int], *, by_paper: bool):
+    """按考试或实际领取的试卷分组，同一学员仅以最高百分制成绩参与一次。"""
+    from sqlalchemy import Integer
+
+    group_id = func.coalesce(TestResult.paper_id, Test.paper_id) if by_paper else TestResult.test_id
+    best = (
+        select(
+            group_id.label("group_id"),
+            TestResult.user_id,
+            func.max(100.0 * TestResult.total_score / TestResult.max_score).label("score"),
+            # 只要一次通过即算通过；未判定的成绩可算均分，但不进入通过率分母。
+            func.max(cast(TestResult.is_passed, Integer)).label("passed"),
+        )
+        .join(Test, Test.id == TestResult.test_id)
+        .where(*scored_result(), TestResult.user_id.in_(_learner_ids(org_id)))
+        .group_by(group_id, TestResult.user_id)
+    )
+    if by_paper:
+        best = best.where(Test.test_type == "formal_exam", group_id.isnot(None))
+    per_user = best.subquery()
+    return (
+        select(
+            per_user.c.group_id,
+            func.count().label("participants"),
+            func.avg(per_user.c.score).label("avg_score"),
+            func.count(per_user.c.passed).label("graded"),
+            func.sum(per_user.c.passed).label("passed"),
+        )
+        .group_by(per_user.c.group_id)
+        .subquery()
+    )
+
+
 async def _get_test_stats(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
-    """按「考试」（Test）分组的统计 —— 这才是「考试统计」页该有的东西。
+    """按场次统计；指定组织时只展示该组织的应考或有效交卷场次。"""
+    from app.models.exam_paper import ExamPaper
+    from app.models.test import AssigneeTypeEnum, TestAssignment
 
-     为什么必须新增这个函数：
-        原来这一页只有 `_get_paper_stats`（按 **ExamPaper 试卷** 分组）。
-        **试卷 ≠ 考试**：试卷是题目的集合（"党章应知应会"），考试是一场具体的考试
-        （"第五期培训班结业考试"），而且**同一份试卷会被多场考试复用** ——
-        按试卷分组会把几场考试的成绩混在一起，用户看到的就不是"考试统计"。
-
-    应考人数的口径（把 assignment 展开成"人"）：
-        assignee_type=user → 就是那个人
-        assignee_type=org  → 该组织下的**活跃党员**
-    练习（test_type=practice）通常没有 assignment，应考为 None，前端显示「—」。
-
-     org_id 限定：支部书记只看本支部党员的参考情况。
-    """
-    from app.models.exam_paper import ExamPaper  # noqa: PLC0415
-    from app.models.test import (  # noqa: PLC0415
-        AssigneeTypeEnum,
-        Test,
-        TestAssignment,
+    # 同一学员既可被个人指派，又可随支部指派，合并后再按人去重。
+    direct = select(
+        TestAssignment.test_id, TestAssignment.assignee_id.label("uid")
+    ).where(
+        TestAssignment.assignee_type == AssigneeTypeEnum.user,
+        TestAssignment.assignee_id.in_(_learner_ids(org_id)),
     )
-
-    # 每个考试的「应考党员」集合
-    #  支部书记视角（org_id 不为空）时，应考人数也必须限定在本支部 ——
-    #    否则他会看到"别的支部有多少人应考"（实测 org=1 时显示的 8/5 就是全校的数）。
-    exp_user_rows = (
-        select(
-            TestAssignment.test_id.label("tid"),
-            TestAssignment.assignee_id.label("uid"),
-        ).where(TestAssignment.assignee_type == AssigneeTypeEnum.user, TestAssignment.assignee_id.in_(select(User.id).where(eligible_member())))
-    )
-    exp_org_rows = (
-        select(
-            TestAssignment.test_id.label("tid"),
-            User.id.label("uid"),
-        )
+    by_org = (
+        select(TestAssignment.test_id, User.id.label("uid"))
         .join(User, User.org_id == TestAssignment.assignee_id)
-        .where(
-            TestAssignment.assignee_type == AssigneeTypeEnum.org,
-            eligible_member(),
-        )
+        .where(TestAssignment.assignee_type == AssigneeTypeEnum.org, eligible_member())
     )
     if org_id is not None:
-        exp_user_rows = exp_user_rows.where(
-            TestAssignment.assignee_id.in_(select(User.id).where(User.org_id == org_id))
-        )
-        exp_org_rows = exp_org_rows.where(User.org_id == org_id)
-    expected_users = union_all(exp_user_rows, exp_org_rows).subquery()
-    expected_sub = (
-        select(
-            expected_users.c.tid,
-            func.count(func.distinct(expected_users.c.uid)).label("expected"),
-        )
-        .group_by(expected_users.c.tid)
+        by_org = by_org.where(User.org_id == org_id)
+    assigned = union_all(direct, by_org).subquery()
+    expected = (
+        select(assigned.c.test_id, func.count(func.distinct(assigned.c.uid)).label("expected"))
+        .group_by(assigned.c.test_id)
         .subquery()
     )
-
-    # 每个考试的实际参考（去重人数 / 平均分 / 通过数）
-    #  取每人最好一次，与 _get_pass_rate_by_org 口径一致（不然补考会被算成两个人次）
-    best_per_user = (
+    actual = _exam_aggregates(org_id, by_paper=False)
+    query = (
         select(
-            TestResult.test_id,
-            TestResult.user_id,
-            func.max(100.0 * TestResult.total_score / TestResult.max_score).label("best_score"),
-            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
+            Test.id.label("test_id"), Test.title, Test.test_type, Test.status, Test.created_at,
+            ExamPaper.title.label("paper_title"), expected.c.expected,
+            actual.c.participants, actual.c.avg_score, actual.c.graded, actual.c.passed,
         )
-        .where(*scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())))
-        .group_by(TestResult.test_id, TestResult.user_id)
-    )
-    if org_id is not None:
-        best_per_user = best_per_user.where(
-            TestResult.user_id.in_(select(User.id).where(User.org_id == org_id))
-        )
-    best_sub = best_per_user.subquery()
-    actual_sub = (
-        select(
-            best_sub.c.test_id,
-            func.count().label("participants"),
-            func.avg(best_sub.c.best_score).label("avg_score"),
-            func.sum(best_sub.c.passed_flag).label("passed"),
-        )
-        .group_by(best_sub.c.test_id)
-        .subquery()
-    )
-
-    q = (
-        select(
-            Test.id.label("test_id"),
-            Test.title.label("title"),
-            Test.test_type.label("test_type"),
-            Test.status.label("status"),
-            Test.created_at.label("created_at"),
-            ExamPaper.title.label("paper_title"),
-            expected_sub.c.expected,
-            actual_sub.c.participants,
-            actual_sub.c.avg_score,
-            actual_sub.c.passed,
-        )
+        .select_from(Test)
         .outerjoin(ExamPaper, ExamPaper.id == Test.paper_id)
-        .outerjoin(expected_sub, expected_sub.c.tid == Test.id)
-        .outerjoin(actual_sub, actual_sub.c.test_id == Test.id)
-        .order_by(Test.created_at.desc())
+        .outerjoin(expected, expected.c.test_id == Test.id)
+        .outerjoin(actual, actual.c.group_id == Test.id)
+        # 草稿指派不属于应考。保留在该范围内已有有效成绩的历史场次。
+        .where((Test.status != "draft") | actual.c.participants.isnot(None))
+        .order_by(Test.created_at.desc(), Test.id.desc())
     )
-
-    rows = (await db.execute(q)).all()
+    if org_id is not None:
+        query = query.where(expected.c.expected.isnot(None) | actual.c.participants.isnot(None))
 
     items = []
-    for r in rows:
-        participants = int(r.participants or 0)
-        passed = int(r.passed or 0)
-        ttype = r.test_type.value if hasattr(r.test_type, "value") else str(r.test_type)
-        items.append(
-            {
-                "test_id": r.test_id,
-                "title": r.title,
-                # practice / exam —— 前端据此显示「自主练习 / 正式考试」
-                "test_type": ttype,
-                "status": r.status.value if hasattr(r.status, "value") else str(r.status),
-                "paper_title": r.paper_title or "—",
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-                # None = 没有 assignment（练习），前端显示「—」
-                "expected": int(r.expected) if r.expected is not None else None,
-                "participants": participants,
-                "avg_score": round(float(r.avg_score), 1) if r.avg_score is not None else None,
-                #  练习**不适用通过率** —— 它只记分数（is_passed 恒为 NULL）。
-                #    这里返回 None，前端显示「不适用」，而不是骗人的 0% / 100%。
-                "pass_rate": (
-                    round(passed / participants * 100, 1)
-                    if participants > 0 and ttype != "practice"
-                    else None
-                ),
-            }
-        )
+    for r in await db.execute(query):
+        graded = int(r.graded or 0) if r.test_type == "formal_exam" else 0
+        items.append({
+            "test_id": r.test_id,
+            "title": r.title,
+            "test_type": r.test_type.value,
+            "status": r.status.value,
+            "paper_title": r.paper_title or "—",
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "expected": r.expected if r.status != "draft" else None,
+            "participants": int(r.participants or 0),
+            "avg_score": round(float(r.avg_score), 1) if r.avg_score is not None else None,
+            "graded": graded,
+            "pass_rate": round(int(r.passed) / graded * 100, 1) if graded else None,
+        })
     return items
 
 
@@ -426,12 +360,9 @@ async def get_exam_stats(
     """Return detailed exam statistics."""
     return {
         "score_distribution": await _get_score_distribution(db, org_id),
-        #  必须传 org_id —— 否则支部书记能读到全部支部的通过率（越权）。
         "pass_rate_by_org": await _get_pass_rate_by_org(db, org_id),
         "score_trend": await _get_score_trend(db, org_id),
-        # ★ 主角：按**考试**（Test）分组 —— 页面叫「考试统计」，就该统计考试。
         "test_stats": await _get_test_stats(db, org_id),
-        # 次级：按**试卷**（ExamPaper）分组 —— 一份试卷可能被多场考试复用。
         "paper_stats": await _get_paper_stats(db, org_id),
     }
 
@@ -439,177 +370,122 @@ async def get_exam_stats(
 async def _get_score_distribution(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
-    """Return score distribution — one count per user (average of their test scores)."""
-    members = select(User.id).where(eligible_member())
-    if org_id is not None:
-        members = members.where(User.org_id == org_id)
-    best = formal_best(TestResult.user_id.in_(members))
-    avg_per_user = select(best.c.user_id, func.avg(best.c.score).label("avg_score")).group_by(best.c.user_id)
-    user_sub = avg_per_user.subquery()
-
-    query = (
-        select(
-            func.count().label("count"),
-            func.avg(user_sub.c.avg_score).label("avg_score"),
-            case(
-                (user_sub.c.avg_score < 60, "0-59"),
-                (user_sub.c.avg_score < 70, "60-69"),
-                (user_sub.c.avg_score < 80, "70-79"),
-                (user_sub.c.avg_score < 90, "80-89"),
-                else_="90-100",
-            ).label("range"),
-        )
-        .group_by(text("`range`"))
+    """先取每人每场正式考试最高百分制成绩，再按个人均分划段。"""
+    best = formal_best(TestResult.user_id.in_(_learner_ids(org_id)))
+    scores = (
+        select(best.c.user_id, func.avg(best.c.score).label("avg_score"))
+        .group_by(best.c.user_id)
+        .subquery()
     )
-
-    result = await db.execute(query)
+    bucket = case(
+        (scores.c.avg_score < 60, "0-59"),
+        (scores.c.avg_score < 70, "60-69"),
+        (scores.c.avg_score < 80, "70-79"),
+        (scores.c.avg_score < 90, "80-89"),
+        else_="90-100",
+    ).label("range")
+    query = (
+        select(bucket, func.count().label("count"), func.avg(scores.c.avg_score).label("avg_score"))
+        .group_by(bucket)
+        .order_by(bucket)
+    )
     return [
-        {"range": row.range, "count": row.count, "avg_score": round(float(row.avg_score or 0), 2)}
-        for row in result
+        {"range": row.range, "count": row.count, "avg_score": round(float(row.avg_score), 2)}
+        for row in await db.execute(query)
     ]
 
 
 async def _get_pass_rate_by_org(
     db: AsyncSession, org_id: Optional[int] = None
 ) -> list[dict]:
-    """Return pass rate grouped by organization — best attempt per user per test.
-
-     `org_id` 同 `_get_completion_by_org`：不传就会泄露其他支部的通过率。
-    """
-    # Subquery: best is_passed per user per test (True if any attempt passed)
-    best_pass_sub = (
-        select(
-            TestResult.user_id,
-            TestResult.test_id,
-            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
-        )
-        .join(Test, Test.id == TestResult.test_id)
-        .where(Test.test_type == "formal_exam", *scored_result(), TestResult.is_passed.isnot(None), TestResult.user_id.in_(select(User.id).where(eligible_member())))
-        .group_by(TestResult.user_id, TestResult.test_id)
-    ).subquery()
-
+    """正式考试按人按场去重，未判定通过状态的不进入分母。"""
+    best = formal_best(TestResult.user_id.in_(_learner_ids(org_id)))
     query = (
         select(
             Organization.id.label("org_id"),
             Organization.name.label("org_name"),
             func.count().label("total"),
-            func.sum(best_pass_sub.c.passed_flag).label("passed"),
+            func.sum(best.c.passed).label("passed"),
         )
-        .join(User, User.id == best_pass_sub.c.user_id)
+        .select_from(best)
+        .join(User, User.id == best.c.user_id)
         .join(Organization, Organization.id == User.org_id)
+        .where(best.c.passed.isnot(None))
     )
     if org_id is not None:
         query = query.where(User.org_id == org_id)
     query = query.group_by(Organization.id, Organization.name).order_by(
         Organization.sort_order, Organization.id
     )
-
-    result = await db.execute(query)
     return [
         {
             "org_id": row.org_id,
             "org_name": row.org_name,
             "total": int(row.total),
-            "passed": int(row.passed or 0),
-            "rate": round(
-                (int(row.passed or 0) / int(row.total) * 100), 2
-            )
-            if int(row.total) > 0
-            else 0.0,
+            "passed": int(row.passed),
+            "rate": round(int(row.passed) / row.total * 100, 2),
         }
-        for row in result
+        for row in await db.execute(query)
     ]
 
 
 async def _get_score_trend(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
-    """Return average score trend over time grouped by month."""
-    query = (
+    """以首次取得最高分的交卷月份（北京时间）归属成绩，按人场次加权。"""
+    from collections import Counter
+    from app.services.learning_metrics import local_day
+
+    score = 100.0 * TestResult.total_score / TestResult.max_score
+    ranked = (
         select(
-            func.date(TestResult.submit_time).label("day"),
-            func.avg(100.0 * TestResult.total_score / TestResult.max_score).label("avg_score"),
+            TestResult.submit_time, score.label("score"),
+            func.row_number().over(
+                partition_by=(TestResult.user_id, TestResult.test_id),
+                order_by=(score.desc(), TestResult.submit_time, TestResult.id),
+            ).label("position"),
         )
         .join(Test, Test.id == TestResult.test_id)
-        .where(
-            Test.test_type == "formal_exam", *scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())),
-            TestResult.submit_time.isnot(None),
-        )
+        .where(Test.test_type == "formal_exam", *scored_result(),
+               TestResult.user_id.in_(_learner_ids(org_id)))
+        .subquery()
     )
-    if org_id is not None:
-        query = query.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    query = query.group_by(text("day")).order_by(text("day"))
-
-    result = await db.execute(query)
-    # Group by month and average
-    month_data: dict[str, list[float]] = {}
-    for row in result:
-        month = str(row.day)[:7]
-        if month not in month_data:
-            month_data[month] = []
-        month_data[month].append(float(row.avg_score))
-
+    query = select(ranked.c.submit_time, ranked.c.score).where(ranked.c.position == 1)
+    totals, counts = Counter(), Counter()
+    async for submitted_at, value in await db.stream(query):
+        month = local_day(submitted_at).strftime("%Y-%m")
+        totals[month] += value
+        counts[month] += 1
     return [
-        {"month": m, "score": round(sum(scores) / len(scores), 1)}
-        for m, scores in sorted(month_data.items())
+        {"month": month, "score": round(float(totals[month] / counts[month]), 1), "count": counts[month]}
+        for month in sorted(counts)
     ]
 
 
 async def _get_paper_stats(
     db: AsyncSession, org_id: Optional[int]
 ) -> list[dict]:
-    """Return per-paper statistics — unique users, best score per user per test."""
+    """正式考试按试卷统计。平行卷使用交卷快照，旧记录回退到考试指定的试卷。"""
     from app.models.exam_paper import ExamPaper
-    from app.models.test import Test
 
-    # Subquery: best score per user per test, joined with paper
-    best_per_test = (
-        select(
-            Test.paper_id,
-            TestResult.user_id,
-            func.max(100.0 * TestResult.total_score / TestResult.max_score).label("best_score"),
-            func.max(sql_if(TestResult.is_passed == True, 1, 0)).label("passed_flag"),  # noqa: E712
-        )
-        .join(Test, Test.id == TestResult.test_id)
-        .where(Test.test_type == "formal_exam", *scored_result(), TestResult.user_id.in_(select(User.id).where(eligible_member())))
-        .group_by(Test.paper_id, TestResult.user_id)
-    )
-    if org_id is not None:
-        best_per_test = best_per_test.where(
-            TestResult.user_id.in_(
-                select(User.id).where(User.org_id == org_id)
-            )
-        )
-    best_sub = best_per_test.subquery()
-
+    results = _exam_aggregates(org_id, by_paper=True)
     query = (
-        select(
-            ExamPaper.id.label("paper_id"),
-            ExamPaper.title.label("paper_title"),
-            func.count().label("participant_count"),
-            func.avg(best_sub.c.best_score).label("avg_score"),
-            func.sum(best_sub.c.passed_flag).label("passed_count"),
-        )
-        .join(best_sub, best_sub.c.paper_id == ExamPaper.id)
-        .group_by(ExamPaper.id, ExamPaper.title)
+        select(ExamPaper.id, ExamPaper.title, results.c.participants,
+               results.c.avg_score, results.c.graded, results.c.passed)
+        .join(results, results.c.group_id == ExamPaper.id)
+        .order_by(results.c.participants.desc(), ExamPaper.id)
     )
-
-    result = await db.execute(query)
-    papers = []
-    for row in result:
-        total = int(row.participant_count)
-        passed = int(row.passed_count or 0)
-        papers.append({
-            "name": row.paper_title,
-            "avg_score": round(float(row.avg_score or 0), 1),
-            "pass_rate": round((passed / total * 100), 1) if total > 0 else 0.0,
-            "participants": total,
-        })
-    return papers
+    return [
+        {
+            "paper_id": row.id,
+            "name": row.title,
+            "avg_score": round(float(row.avg_score), 1),
+            "pass_rate": round(int(row.passed) / row.graded * 100, 1) if row.graded else None,
+            "graded": row.graded,
+            "participants": row.participants,
+        }
+        for row in await db.execute(query)
+    ]
 
 
 # ── Export ──────────────────────────────────────────────────────────────────────
@@ -619,139 +495,30 @@ async def export_report(
     db: AsyncSession,
     org_id: Optional[int] = None,
 ) -> bytes:
-    """Generate an Excel report with all statistics."""
-    import io as std_io
+    """Export the same organization and learner population as the statistics page."""
+    from asyncio import to_thread
 
-    import openpyxl
-    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from app.services.statistics_export import build_workbook
+
+    scope = "全校"
+    if org_id is not None:
+        scope = await db.scalar(select(Organization.name).where(Organization.id == org_id))
+        scope = scope or f"组织 {org_id}"
 
     overview = await get_overview(db, org_id)
     learning = await get_learning_stats(db, org_id)
     exams = await get_exam_stats(db, org_id)
+    students = []
+    page = 1
+    while True:
+        batch = await get_student_learning(db, org_id=org_id, page=page, size=100)
+        students.extend(batch["items"])
+        if len(students) >= batch["total"] or not batch["items"]:
+            break
+        page += 1
 
-    wb = openpyxl.Workbook()
-
-    # ── Styles ──
-    header_font = Font(name="微软雅黑", bold=True, size=12)
-    header_fill = PatternFill(start_color="C41E2B", end_color="C41E2B", fill_type="solid")
-    header_font_white = Font(name="微软雅黑", bold=True, size=12, color="FFFFFF")
-    body_font = Font(name="微软雅黑", size=11)
-    thin_border = Border(
-        left=Side(style="thin"), right=Side(style="thin"),
-        top=Side(style="thin"), bottom=Side(style="thin"),
-    )
-    center_align = Alignment(horizontal="center", vertical="center")
-
-    def style_header(ws, row, cols):
-        for c in range(1, cols + 1):
-            cell = ws.cell(row=row, column=c)
-            cell.font = header_font_white
-            cell.fill = header_fill
-            cell.alignment = center_align
-            cell.border = thin_border
-
-    def style_body(ws, row, cols):
-        for c in range(1, cols + 1):
-            cell = ws.cell(row=row, column=c)
-            cell.font = body_font
-            cell.alignment = center_align
-            cell.border = thin_border
-
-    # ── Sheet 1: Overview ──
-    ws1 = wb.active
-    ws1.title = "概览"
-    ws1.merge_cells("A1:B1")
-    title_cell = ws1.cell(row=1, column=1, value="综合数据概览")
-    title_cell.font = Font(name="微软雅黑", bold=True, size=14)
-    title_cell.alignment = center_align
-
-    overview_rows = [
-        ("学员总数", overview.get("total_users", 0)),
-        ("活跃用户", overview.get("active_users", 0)),
-        ("学习内容数", overview.get("total_contents", 0)),
-        ("完成率", f'{overview["completion_rate"]}%' if overview["learning_record_count"] else "暂无学习记录"),
-        ("平均学习时长", f'{overview["avg_study_seconds"]} 秒' if overview["learning_record_count"] else "暂无学习记录"),
-        ("考试总次数", overview.get("total_exams", 0)),
-        ("平均成绩", f'{overview["avg_score"]}分' if overview.get("avg_score") is not None else "暂无考试数据"),
-        ("通过率", f'{overview["pass_rate"]}%' if overview.get("pass_rate") is not None else "暂无数据"),
-    ]
-    for i, (label, val) in enumerate(overview_rows, start=3):
-        ws1.cell(row=i, column=1, value=label)
-        ws1.cell(row=i, column=2, value=val)
-        style_body(ws1, i, 2)
-    ws1.column_dimensions["A"].width = 20
-    ws1.column_dimensions["B"].width = 18
-
-    # ── Sheet 2: Learning ──
-    ws2 = wb.create_sheet("学习统计")
-    # Completion by org
-    ws2.cell(row=1, column=1, value="各组织完成率").font = header_font
-    headers = ["组织", "完成数", "总数", "完成率"]
-    for c, h in enumerate(headers, 1):
-        ws2.cell(row=2, column=c, value=h)
-    style_header(ws2, 2, len(headers))
-    for i, item in enumerate(learning.get("completion_by_org", []), start=3):
-        ws2.cell(row=i, column=1, value=item.get("org_name", ""))
-        ws2.cell(row=i, column=2, value=item.get("completed", 0))
-        ws2.cell(row=i, column=3, value=item.get("total", 0))
-        ws2.cell(row=i, column=4, value=f'{item.get("rate", 0)}%')
-        style_body(ws2, i, len(headers))
-
-    # Content ranking
-    start = 3 + len(learning.get("completion_by_org", [])) + 2
-    ws2.cell(row=start, column=1, value="内容热度排名").font = header_font
-    ch = ["排名", "内容标题", "学习人数" if org_id is not None else "浏览量"]
-    start += 1
-    for c, h in enumerate(ch, 1):
-        ws2.cell(row=start, column=c, value=h)
-    style_header(ws2, start, len(ch))
-    for i, item in enumerate(learning.get("top_contents", []), start=start + 1):
-        ws2.cell(row=i, column=1, value=i - start)
-        ws2.cell(row=i, column=2, value=item.get("title", ""))
-        ws2.cell(row=i, column=3, value=item.get("learner_count", 0) if org_id is not None else item.get("view_count", 0))
-        style_body(ws2, i, len(ch))
-    ws2.column_dimensions["A"].width = 18
-    ws2.column_dimensions["B"].width = 50
-    ws2.column_dimensions["C"].width = 15
-    ws2.column_dimensions["D"].width = 15
-
-    # ── Sheet 3: Exams ──
-    ws3 = wb.create_sheet("考试统计")
-    # Paper stats
-    ws3.cell(row=1, column=1, value="试卷统计").font = header_font
-    ph = ["试卷名称", "平均分", "通过率", "参与人数"]
-    for c, h in enumerate(ph, 1):
-        ws3.cell(row=2, column=c, value=h)
-    style_header(ws3, 2, len(ph))
-    for i, item in enumerate(exams.get("paper_stats", []), start=3):
-        ws3.cell(row=i, column=1, value=item.get("name", ""))
-        ws3.cell(row=i, column=2, value=item.get("avg_score", 0))
-        ws3.cell(row=i, column=3, value=f'{item.get("pass_rate", 0)}%')
-        ws3.cell(row=i, column=4, value=item.get("participants", 0))
-        style_body(ws3, i, len(ph))
-
-    # Score distribution
-    start = 3 + len(exams.get("paper_stats", [])) + 2
-    ws3.cell(row=start, column=1, value="成绩分布").font = header_font
-    sh = ["分数段", "人数", "平均分"]
-    start += 1
-    for c, h in enumerate(sh, 1):
-        ws3.cell(row=start, column=c, value=h)
-    style_header(ws3, start, len(sh))
-    for i, item in enumerate(exams.get("score_distribution", []), start=start + 1):
-        ws3.cell(row=i, column=1, value=item.get("range", ""))
-        ws3.cell(row=i, column=2, value=item.get("count", 0))
-        ws3.cell(row=i, column=3, value=item.get("avg_score", 0))
-        style_body(ws3, i, len(sh))
-    ws3.column_dimensions["A"].width = 25
-    ws3.column_dimensions["B"].width = 15
-    ws3.column_dimensions["C"].width = 15
-    ws3.column_dimensions["D"].width = 15
-
-    output = std_io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-    return output.getvalue()
+    # Render only plain data off the event loop. The async session stays on this thread.
+    return await to_thread(build_workbook, scope, org_id is not None, overview, learning, exams, students)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -769,16 +536,6 @@ async def export_report(
 # ══════════════════════════════════════════════════════════════════════════════
 
 
-def _user_ids_scoped(org_id: Optional[int]):
-    """给定 org_id 时返回"该组织下的用户 id"子查询；否则 None（= 不限定）。
-
-    抽出来是为了让每个查询都用同一套限定方式，避免某处写漏。
-    """
-    if org_id is None:
-        return None
-    return select(User.id).where(User.org_id == org_id)
-
-
 # ── ① 资源与题库概览 ────────────────────────────────────────────────────────────
 
 
@@ -786,20 +543,15 @@ async def get_resource_overview(
     db: AsyncSession,
     org_id: Optional[int] = None,
 ) -> dict[str, Any]:
-    """建设概览：有多少内容、多少题、多少试卷/任务/组织/党员。
+    """组织范围仅统计可用资源和本组织任务，全校题库与试卷仅出现在全校视图。"""
+    from app.models.exam_paper import ExamPaper
+    from app.models.question import Question
 
-    全部是 count，没有口径争议。
-     内容与题库是**全局资产**（不属于某个支部），所以这几项**不随 org_id 变**；
-       但"党员数""学习任务数"是组织相关的，会随 org_id 变。
-    """
-    from app.models.exam_paper import ExamPaper  # noqa: PLC0415
-    from app.models.learning_task import LearningTask  # noqa: PLC0415
-    from app.models.question import Question  # noqa: PLC0415
-
+    visible = LearningContent.id.in_(_published_contents(org_id))
     # 内容：按类型
     content_rows = (
         await db.execute(
-            select(LearningContent.content_type, func.count(LearningContent.id)).group_by(
+            select(LearningContent.content_type, func.count(LearningContent.id)).where(visible).group_by(
                 LearningContent.content_type
             )
         )
@@ -809,23 +561,22 @@ async def get_resource_overview(
 
     public_count = (
         await db.execute(
-            select(func.count(LearningContent.id)).where(LearningContent.is_public == True)  # noqa: E712
+            select(func.count(LearningContent.id)).where(visible, LearningContent.is_public.is_(True))
         )
     ).scalar() or 0
 
-    # 题目：按题型
-    question_rows = (
-        await db.execute(
+    question_by_type = {}
+    question_total = paper_total = None
+    if org_id is None:
+        question_rows = await db.execute(
             select(Question.question_type, func.count(Question.id)).group_by(Question.question_type)
         )
-    ).all()
-    question_by_type = {str(r[0].value if hasattr(r[0], "value") else r[0]): int(r[1]) for r in question_rows}
-    question_total = sum(question_by_type.values())
-
-    paper_total = (await db.execute(select(func.count(ExamPaper.id)))).scalar() or 0
+        question_by_type = {kind.value: count for kind, count in question_rows}
+        question_total = sum(question_by_type.values())
+        paper_total = await db.scalar(select(func.count(ExamPaper.id)))
 
     # 任务：可选按组织限定（任务本身挂组织）
-    task_q = select(func.count(LearningTask.id))
+    task_q = select(func.count(LearningTask.id)).where(LearningTask.status != "draft")
     if org_id is not None:
         task_q = task_q.where(LearningTask.org_id == org_id)
     task_total = (await db.execute(task_q)).scalar() or 0
@@ -847,6 +598,7 @@ async def get_resource_overview(
         await db.execute(
             select(ContentCategory.name, func.count(LearningContent.id))
             .join(LearningContent, LearningContent.category_id == ContentCategory.id)
+            .where(visible)
             .group_by(ContentCategory.name)
             .order_by(func.count(LearningContent.id).desc())
             .limit(5)
@@ -859,7 +611,7 @@ async def get_resource_overview(
         "content_public": int(public_count),
         "question_total": question_total,
         "question_by_type": question_by_type,
-        "paper_total": int(paper_total),
+        "paper_total": paper_total,
         "task_total": int(task_total),
         "org_total": int(org_total),
         "member_total": int(member_total),
@@ -875,107 +627,12 @@ async def get_student_learning(
     org_id: Optional[int] = None,
     page: int = 1,
     size: int = 20,
+    keyword: str | None = None,
 ) -> dict[str, Any]:
-    """每个党员一行：学习时长、已学/应交、完成率、最近学习时间、近七天走势。
+    """按学员分页，学习与考试统计和个人详情使用同一口径。"""
+    from app.services.student_statistics import student_list
 
-    **完成率的分母 = 该党员所在支部的学习任务里的内容数**（用户确认过的口径）。
-     分母口径必须在响应里回传（`required_count`），否则用户看不出 92% 是怎么来的。
-    """
-    from app.models.learning_task import LearningTask, TaskContentItem  # noqa: PLC0415
-
-    # 每个组织的"应交内容数" = 该组织所有学习任务里去重后的内容数
-    required_sub = (
-        select(
-            LearningTask.org_id.label("org_id"),
-            func.count(func.distinct(TaskContentItem.content_id)).label("required"),
-        )
-        .join(TaskContentItem, TaskContentItem.task_id == LearningTask.id)
-        .group_by(LearningTask.org_id)
-    ).subquery()
-
-    # 该用户所在组织的「应交内容 id」集合（相关子查询，跟着 User.org_id 走）
-    required_ids_for_user_org = (
-        select(TaskContentItem.content_id)
-        .join(LearningTask, LearningTask.id == TaskContentItem.task_id)
-        .where(LearningTask.org_id == User.org_id)
-        .scalar_subquery()
-    )
-
-    agg = (
-        select(
-            User.id.label("user_id"),
-            User.real_name.label("real_name"),
-            Organization.name.label("org_name"),
-            #  org_id 必须 select 出来 —— 下面拿 sub.c.org_id 去 join「应交内容数」。
-            #    只在 group_by 里写 User.org_id 不够：那样 sub 里没有这一列，
-            #    会报 AttributeError: org_id（踩过一次，表现为页面"暂无数据"）。
-            User.org_id.label("org_id"),
-            func.coalesce(func.sum(LearningRecord.duration_seconds), 0).label("duration"),
-            func.count(func.distinct(LearningRecord.content_id)).label("learned"),
-            #  分子与分母**必须是同一个口径**。
-            #    原来分子算的是"全部已完成记录数"，分母是"任务内容数" ——
-            #    用户学完任务外的公共内容时，分子会超过分母，
-            #    实测出现过 rate=108.3%（完成率超过 100%，一眼就是错的）。
-            #    所以分子只数**属于本组织学习任务**的已完成内容。
-            func.count(
-                func.distinct(
-                    case(
-                        (
-                            (LearningRecord.status == RecordStatusEnum.completed)
-                            & (LearningRecord.content_id.in_(required_ids_for_user_org)),
-                            LearningRecord.content_id,
-                        ),
-                        else_=None,
-                    )
-                )
-            ).label("completed"),
-            func.max(LearningRecord.updated_at).label("last_at"),
-        )
-        .select_from(User)
-        .outerjoin(Organization, Organization.id == User.org_id)
-        .outerjoin(LearningRecord, LearningRecord.user_id == User.id)
-        .where(eligible_member())
-        .group_by(User.id, User.real_name, Organization.name, User.org_id)
-    )
-    if org_id is not None:
-        agg = agg.where(User.org_id == org_id)
-
-    sub = agg.subquery()
-    rows = (
-        await db.execute(
-            select(sub, required_sub.c.required)
-            .outerjoin(required_sub, required_sub.c.org_id == sub.c.org_id)
-            .order_by(sub.c.duration.desc())
-            .offset(max(0, (page - 1) * size))
-            .limit(size)
-        )
-    ).all()
-
-    total_q = select(func.count(User.id)).where(eligible_member())
-    if org_id is not None:
-        total_q = total_q.where(User.org_id == org_id)
-    total = (await db.execute(total_q)).scalar() or 0
-
-    items = []
-    for r in rows:
-        required = int(r.required or 0)
-        completed = int(r.completed or 0)
-        items.append(
-            {
-                "user_id": r.user_id,
-                "real_name": r.real_name,
-                "org_name": r.org_name or "",
-                "duration_seconds": int(r.duration or 0),
-                "duration_minutes": round(float(r.duration or 0) / 60, 1),
-                "learned_count": int(r.learned or 0),
-                # 分母口径回传，前端显示「已学 / 应交」
-                "required_count": required,
-                "completed_count": completed,
-                "rate": round(completed / required * 100, 1) if required > 0 else 0.0,
-                "last_learned_at": r.last_at.isoformat() if r.last_at else None,
-            }
-        )
-    return {"total": int(total), "page": page, "size": size, "items": items}
+    return await student_list(db, org_id, page, size, keyword)
 
 
 # ── ③ 资源学习情况 ──────────────────────────────────────────────────────────────
@@ -992,10 +649,11 @@ async def get_content_learning(
      **没有"下载人数"** —— 我们全站没有"下载"这个动作（内容是在线看的），
        不做假字段。用户已确认这一列去掉。
     """
-    from app.models.learning_task import TaskContentItem  # noqa: PLC0415
-
-    # 是否必学 = 该内容是否挂在**任意**学习任务里
-    required_contents = select(func.distinct(TaskContentItem.content_id)).scalar_subquery()
+    required_contents = (select(TaskContentItem.content_id)
+                         .join(LearningTask, LearningTask.id == TaskContentItem.task_id)
+                         .where(LearningTask.is_mandatory.is_(True), LearningTask.status != "draft"))
+    if org_id is not None:
+        required_contents = required_contents.where(LearningTask.org_id == org_id)
 
     agg = (
         select(
@@ -1019,21 +677,13 @@ async def get_content_learning(
             LearningContent.is_public,
         )
     )
-    if org_id is not None:
-        #  明细层同样要限定 —— 只统计本支部党员的学习行为
-        agg = agg.where(LearningRecord.user_id.in_(_user_ids_scoped(org_id)))
-
-    sub = agg.subquery()
-    rows = (
-        await db.execute(
-            select(sub, LearningContent.id.in_(required_contents).label("is_required"))
-            .select_from(sub)
-            .join(LearningContent, LearningContent.id == sub.c.content_id)
-            .order_by(sub.c.visits.desc())
-            .offset(max(0, (page - 1) * size))
-            .limit(size)
-        )
-    ).all()
+    sub = agg.where(LearningRecord.user_id.in_(_learner_ids(org_id))).subquery()
+    total = await db.scalar(select(func.count()).select_from(sub))
+    rows = (await db.execute(
+        select(sub, sub.c.content_id.in_(required_contents).label("is_required"))
+        .order_by(sub.c.visits.desc(), sub.c.content_id)
+        .offset(max(0, (page - 1) * size)).limit(size)
+    )).all()
 
     items = []
     for r in rows:
@@ -1053,7 +703,7 @@ async def get_content_learning(
                 "rate": round(completed / visits * 100, 1) if visits > 0 else 0.0,
             }
         )
-    return {"page": page, "size": size, "items": items}
+    return {"total": total, "page": page, "size": size, "items": items}
 
 
 # ── ④ AI 使用统计 ──────────────────────────────────────────────────────────────
@@ -1079,133 +729,45 @@ async def get_ai_stats(
         AiRecommendationLog,
     )
 
-    since = datetime.now(timezone.utc) - timedelta(days=days)
-    scoped_users = _user_ids_scoped(org_id)
+    end = today()
+    start = end - timedelta(days=days - 1)
+    since, until = bounds(start, end)
+    # 全校调用量保留运维流量，组织视图仅展示当前组织在用学员的用量。
+    scoped_users = _learner_ids(org_id) if org_id is not None else None
+
+    def _in_period(model):
+        return (model.created_at >= since) & (model.created_at < until)
+
+    def _day(timestamp):
+        # 数据库存 UTC，和评价报告使用相同的北京时间自然日。
+        if db.get_bind().dialect.name == "sqlite":
+            return func.date(timestamp, "+8 hours")
+        return func.date(func.timestampadd(text("HOUR"), 8, timestamp))
 
     def _scope(q, col):
         return q.where(col.in_(scoped_users)) if scoped_users is not None else q
 
-    # 各入口用量
-    chat_rows = (
-        await db.execute(
-            _scope(
-                select(AiChatLog.source, func.count(AiChatLog.id))
-                .where(AiChatLog.created_at >= since)
-                .group_by(AiChatLog.source),
-                AiChatLog.user_id,
-            )
-        )
-    ).all()
-    chat_by_source = {
-        str(r[0].value if hasattr(r[0], "value") else r[0]): int(r[1]) for r in chat_rows
-    }
-
-    nl_total = (
-        await db.execute(
-            _scope(
-                select(func.count(AiNlQueryLog.id)).where(AiNlQueryLog.created_at >= since),
-                AiNlQueryLog.user_id,
-            )
-        )
-    ).scalar() or 0
-    eval_total = (
-        await db.execute(
-            _scope(
-                select(func.count(AiEvaluationLog.id)).where(AiEvaluationLog.created_at >= since),
-                AiEvaluationLog.user_id,
-            )
-        )
-    ).scalar() or 0
-    rec_total = (
-        await db.execute(
-            _scope(
-                select(func.count(AiRecommendationLog.id)).where(
-                    AiRecommendationLog.created_at >= since
-                ),
-                AiRecommendationLog.user_id,
-            )
-        )
-    ).scalar() or 0
-
-    by_source = [
-        {"key": "assistant", "label": "标准版 AI 助手", "count": chat_by_source.get("assistant", 0)},
-        {"key": "care", "label": "关怀版 AI 助手", "count": chat_by_source.get("care", 0)},
-        {"key": "tutor", "label": "AI 助教答疑", "count": chat_by_source.get("tutor", 0)},
-        {"key": "nl_query", "label": "AI 问数", "count": int(nl_total)},
-        {"key": "evaluation", "label": "AI 综合评价报告", "count": int(eval_total)},
-        {"key": "recommendation", "label": "AI 个性化推荐", "count": int(rec_total)},
-    ]
-    total = sum(x["count"] for x in by_source)
-
-    # 成功率 / 平均耗时（只有对话与问数有这两个字段）
-    ok_chat = (
-        await db.execute(
-            _scope(
-                select(func.count(AiChatLog.id)).where(
-                    AiChatLog.created_at >= since, AiChatLog.is_success == True  # noqa: E712
-                ),
-                AiChatLog.user_id,
-            )
-        )
-    ).scalar() or 0
-    ok_nl = (
-        await db.execute(
-            _scope(
-                select(func.count(AiNlQueryLog.id)).where(
-                    AiNlQueryLog.created_at >= since, AiNlQueryLog.is_success == True  # noqa: E712
-                ),
-                AiNlQueryLog.user_id,
-            )
-        )
-    ).scalar() or 0
-    total_chat = sum(chat_by_source.values())
-    denom = total_chat + int(nl_total)
-    success_rate = round((int(ok_chat) + int(ok_nl)) / denom * 100, 1) if denom > 0 else 0.0
-
     # 用过的党员（去重）——  必须跨**四张表**取，只算对话表会恒为 0
     # （实测：对话 0 次、推荐 495 次，只查对话表就显示"0 人用过 AI"）。
     user_union = union_all(
-        select(AiChatLog.user_id).where(AiChatLog.created_at >= since),
-        select(AiNlQueryLog.user_id).where(AiNlQueryLog.created_at >= since),
-        select(AiEvaluationLog.user_id).where(AiEvaluationLog.created_at >= since),
-        select(AiRecommendationLog.user_id).where(AiRecommendationLog.created_at >= since),
+        select(AiChatLog.user_id).where(_in_period(AiChatLog)),
+        select(AiNlQueryLog.user_id).where(_in_period(AiNlQueryLog)),
+        select(AiEvaluationLog.user_id).where(_in_period(AiEvaluationLog)),
+        select(AiRecommendationLog.user_id).where(_in_period(AiRecommendationLog)),
     ).subquery()
-    users_q = select(func.count(func.distinct(user_union.c.user_id)))
-    if scoped_users is not None:
-        users_q = users_q.where(user_union.c.user_id.in_(scoped_users))
-    #  **排除管理员**（用户定的）：「使用过 AI 的党员」是**覆盖率**指标，
-    #    把管理员算进去会让"党员 AI 使用率"虚高（那 500 多次里很多是运维测试）。
-    #    注意「调用总次数」(total) **不排除** —— 它回答的是"系统被用了多少次"，
-    #    是**负载**指标，该是多少就是多少。两个指标口径不同，不能硬凑成一样。
-    users_q = users_q.where(
-        user_union.c.user_id.in_(
-            select(User.id).where(
-                User.role.in_([UserRoleEnum.member, UserRoleEnum.branch_secretary])
-            )
-        )
-    )
-    ai_users = (await db.execute(users_q)).scalar() or 0
-
-    # 按角色分组（党员 / 支部书记 / 管理员单独一档，方便前端"管理员不混入"地展示）
-    role_union = union_all(
-        select(AiChatLog.user_id.label("uid")).where(AiChatLog.created_at >= since),
-        select(AiNlQueryLog.user_id.label("uid")).where(AiNlQueryLog.created_at >= since),
-        select(AiEvaluationLog.user_id.label("uid")).where(AiEvaluationLog.created_at >= since),
-        select(AiRecommendationLog.user_id.label("uid")).where(
-            AiRecommendationLog.created_at >= since
-        ),
-    ).subquery()
+    # 每个用户只属于一个角色，按角色去重后求和即可得到学员覆盖人数。
     role_q = (
         select(
             User.role.label("role"),
             func.count().label("calls"),
-            func.count(func.distinct(role_union.c.uid)).label("users"),
+            func.count(func.distinct(user_union.c.user_id)).label("users"),
         )
-        .join(User, User.id == role_union.c.uid)
+        .join(User, User.id == user_union.c.user_id)
+        .where(User.status == "active")
         .group_by(User.role)
     )
     if scoped_users is not None:
-        role_q = role_q.where(role_union.c.uid.in_(scoped_users))
+        role_q = role_q.where(user_union.c.user_id.in_(scoped_users))
     role_rows = (await db.execute(role_q)).all()
     ROLE_LABEL = {
         "member": "党员",
@@ -1227,103 +789,86 @@ async def get_ai_stats(
             }
         )
     by_role.sort(key=lambda x: (not x["is_learner"], -x["calls"]))
+    ai_users = sum(row["users"] for row in by_role if row["is_learner"])
 
     # 平均响应：只有「对话」和「问数」两张表有 elapsed_ms，其余没有这个字段。
     #  原来只取对话表 —— 对话为 0 时就显示 0ms（实测就是这样）。
     ms_union = union_all(
-        select(AiChatLog.elapsed_ms.label("ms")).where(
-            AiChatLog.created_at >= since, AiChatLog.elapsed_ms > 0
-        ),
-        select(AiNlQueryLog.elapsed_ms.label("ms")).where(
-            AiNlQueryLog.created_at >= since, AiNlQueryLog.elapsed_ms > 0
-        ),
+        _scope(select(AiChatLog.elapsed_ms.label("ms")).where(
+            _in_period(AiChatLog), AiChatLog.elapsed_ms > 0
+        ), AiChatLog.user_id),
+        _scope(select(AiNlQueryLog.elapsed_ms.label("ms")).where(
+            _in_period(AiNlQueryLog), AiNlQueryLog.elapsed_ms > 0
+        ), AiNlQueryLog.user_id),
     ).subquery()
     avg_ms = (await db.execute(select(func.avg(ms_union.c.ms)))).scalar()
 
-    # 趋势（按天）——  必须跨四张表 UNION。
-    # 原来只查 ai_chat_logs，而对话记录为 0 时**整张图画不出来**（用户看到的空白）。
-    # 「各入口使用量」查的是四张表、趋势图只查一张 —— 同一个接口两处口径不一致，是 bug。
+    # 对话和问数才有成功标识，其余入口用 NULL，不参与成功率的分子和分母。
     trend_union = union_all(
-        select(func.date(AiChatLog.created_at).label("day"), AiChatLog.user_id.label("uid")).where(
-            AiChatLog.created_at >= since
-        ),
-        select(func.date(AiNlQueryLog.created_at).label("day"), AiNlQueryLog.user_id.label("uid")).where(
-            AiNlQueryLog.created_at >= since
-        ),
         select(
-            func.date(AiEvaluationLog.created_at).label("day"), AiEvaluationLog.user_id.label("uid")
-        ).where(AiEvaluationLog.created_at >= since),
-        select(
-            func.date(AiRecommendationLog.created_at).label("day"),
-            AiRecommendationLog.user_id.label("uid"),
-        ).where(AiRecommendationLog.created_at >= since),
-    ).subquery()
-
-    trend_q = (
-        select(trend_union.c.day, func.count().label("n"))
-        .group_by(trend_union.c.day)
-        .order_by(trend_union.c.day)
-    )
-    if scoped_users is not None:
-        trend_q = trend_q.where(trend_union.c.uid.in_(scoped_users))
-    trend_rows = (await db.execute(trend_q)).all()
-
-    # 按「入口 × 天」的矩阵 —— 前端据此画多条不同颜色的线（用户要求）。
-    #  六个入口来自四张表，这里给每张表打一个固定的 source key，
-    #    前端按 key 固定配色，不能靠数组顺序（否则加减一个入口颜色就全串了）。
-    src_union = union_all(
-        select(
-            func.date(AiChatLog.created_at).label("day"),
+            _day(AiChatLog.created_at).label("day"),
             AiChatLog.user_id.label("uid"),
             #  必须 cast 成字符串再和下面的字面量 UNION ——
             #    `AiChatLog.source` 是 SAEnum，直接放进来会让 UNION 的 src 列
             #    继承枚举类型，遇到 literal("nl_query") 就报 KeyError: 'nl_query'。
             cast(func.coalesce(AiChatLog.source, "assistant"), String).label("src"),
-        ).where(AiChatLog.created_at >= since),
+            case((AiChatLog.is_success.is_(True), 1), else_=0).label("ok"),
+        ).where(_in_period(AiChatLog)),
         select(
-            func.date(AiNlQueryLog.created_at).label("day"),
+            _day(AiNlQueryLog.created_at).label("day"),
             AiNlQueryLog.user_id.label("uid"),
             literal("nl_query").label("src"),
-        ).where(AiNlQueryLog.created_at >= since),
+            case((AiNlQueryLog.is_success.is_(True), 1), else_=0).label("ok"),
+        ).where(_in_period(AiNlQueryLog)),
         select(
-            func.date(AiEvaluationLog.created_at).label("day"),
+            _day(AiEvaluationLog.created_at).label("day"),
             AiEvaluationLog.user_id.label("uid"),
             literal("evaluation").label("src"),
-        ).where(AiEvaluationLog.created_at >= since),
+            literal(None).label("ok"),
+        ).where(_in_period(AiEvaluationLog)),
         select(
-            func.date(AiRecommendationLog.created_at).label("day"),
+            _day(AiRecommendationLog.created_at).label("day"),
             AiRecommendationLog.user_id.label("uid"),
             literal("recommendation").label("src"),
-        ).where(AiRecommendationLog.created_at >= since),
+            literal(None).label("ok"),
+        ).where(_in_period(AiRecommendationLog)),
     ).subquery()
-    src_q = (
-        select(
-            src_union.c.day,
-            src_union.c.src,
-            func.count().label("n"),
-        )
-        .group_by(src_union.c.day, src_union.c.src)
-        .order_by(src_union.c.day)
+    trend_q = (
+        select(trend_union.c.day, trend_union.c.src, func.count().label("n"),
+               func.sum(trend_union.c.ok).label("successful"))
+        .group_by(trend_union.c.day, trend_union.c.src)
     )
-    if scoped_users is not None:
-        src_q = src_q.where(src_union.c.uid.in_(scoped_users))
-    src_rows = (await db.execute(src_q)).all()
+    src_rows = (await db.execute(_scope(trend_q, trend_union.c.uid))).all()
+    denom = sum(r.n for r in src_rows if r.successful is not None)
+    successful = sum(int(r.successful or 0) for r in src_rows)
 
-    # 整理成 {"days": [...], "by_source": {src: [逐日次数]}} —— 前端直接喂给 echarts
-    all_days = sorted({str(r.day) for r in trend_rows})
+    # 没有调用时保留空状态。其余日期补齐零值，避免折线跨过无调用的日期。
+    all_days = [(start + timedelta(days=i)).isoformat() for i in range(days)] if src_rows else []
     day_index = {d: i for i, d in enumerate(all_days)}
+    daily_totals = [0] * len(all_days)
     series: dict[str, list[int]] = {}
     for r in src_rows:
         key = str(r.src.value if hasattr(r.src, "value") else r.src)
         if key not in series:
             series[key] = [0] * len(all_days)
-        series[key][day_index[str(r.day)]] = int(r.n)
+        index = day_index[str(r.day)]
+        series[key][index] = int(r.n)
+        daily_totals[index] += int(r.n)
 
+    labels = {
+        "assistant": "标准版 AI 助手", "care": "关怀版 AI 助手", "tutor": "AI 助教答疑",
+        "nl_query": "AI 问数", "evaluation": "AI 综合评价报告", "recommendation": "AI 个性化推荐",
+    }
+    by_source = [
+        {"key": key, "label": label, "count": sum(series.get(key, []))}
+        for key, label in labels.items()
+    ]
     return {
         "days": days,
-        "total": total,
+        "total": sum(daily_totals),
         "ai_users": int(ai_users),
-        "success_rate": success_rate,
+        "success_rate": round(100 * successful / denom, 1) if denom else 0.0,
+        "conversation_count": denom,
         "avg_elapsed_ms": int(avg_ms or 0),
         "by_source": by_source,
         # 按角色分（管理员单独一档、标 is_learner=False，前端置灰不混入使用率）
@@ -1331,7 +876,7 @@ async def get_ai_stats(
         # 按「入口 × 天」的矩阵 —— 前端据此画多条不同颜色的线
         "trend_days": all_days,
         "trend_by_source": series,
-        "trend": [{"date": str(r.day), "count": int(r.n)} for r in trend_rows],
+        "trend": [{"date": day, "count": count} for day, count in zip(all_days, daily_totals)],
     }
 
 
@@ -1365,10 +910,20 @@ async def get_evaluation_ranking(
     """
     from app.models.ai_log import AiEvaluationLog  # noqa: PLC0415
 
-    # 只统计党员与支部书记（排除两种管理员）
-    #  枚举值见 app/models/user.py：member / branch_secretary / admin / super_admin。
-    #    是 `member` 不是 `party_member` —— 写错会一个都匹配不上、排名直接空掉。
-    learner_roles = [UserRoleEnum.member, UserRoleEnum.branch_secretary]
+    # 名单、分组排名和可选周期都只使用同一范围的有效报告。
+    eligible = (
+        AiEvaluationLog.user_id.in_(_learner_ids(org_id)),
+        AiEvaluationLog.composite_score.isnot(None),
+    )
+    selected = list(eligible)
+    if period_start:
+        selected.append(AiEvaluationLog.evaluation_period_start == period_start)
+    if latest:
+        ranked = select(AiEvaluationLog.id.label("id"), func.row_number().over(
+            partition_by=AiEvaluationLog.user_id,
+            order_by=(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())).label("rn")
+        ).where(*selected).subquery()
+        selected.append(AiEvaluationLog.id.in_(select(ranked.c.id).where(ranked.c.rn == 1)))
 
     agg = (
         select(
@@ -1378,57 +933,36 @@ async def get_evaluation_ranking(
             func.avg(AiEvaluationLog.composite_score).label("avg_score"),
             func.count(AiEvaluationLog.id).label("report_count"),
             func.max(AiEvaluationLog.created_at).label("last_at"),
-            func.max(AiEvaluationLog.comments).label("latest_comment"),
         )
         .join(User, User.id == AiEvaluationLog.user_id)
         .outerjoin(Organization, Organization.id == User.org_id)
-        .where(
-            AiEvaluationLog.composite_score.isnot(None),
-            User.role.in_(learner_roles), User.status == "active",
-        )
+        .where(*selected)
         .group_by(AiEvaluationLog.user_id, User.real_name, Organization.name)
-        .order_by(func.avg(AiEvaluationLog.composite_score).desc())
+        .order_by(func.avg(AiEvaluationLog.composite_score).desc(), AiEvaluationLog.user_id)
     )
-    if period_start:
-        agg = agg.where(AiEvaluationLog.evaluation_period_start == period_start)
-    if org_id is not None:
-        agg = agg.where(User.org_id == org_id)
-
-    if latest:
-        ranked = select(AiEvaluationLog.id.label("id"), func.row_number().over(
-            partition_by=AiEvaluationLog.user_id,
-            order_by=(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())).label("rn")
-        ).where(AiEvaluationLog.composite_score.isnot(None))
-        if period_start:
-            ranked = ranked.where(AiEvaluationLog.evaluation_period_start == period_start)
-        ranked = ranked.subquery()
-        agg = agg.where(AiEvaluationLog.id.in_(select(ranked.c.id).where(ranked.c.rn == 1)))
     # 仅同起止日期、同权重及同有效维度的样本可互相排名。历史均值仍供查阅。
     from app.services.participation import scoring_basis
     candidates = select(AiEvaluationLog.user_id, AiEvaluationLog.evaluation_period_start,
                         AiEvaluationLog.evaluation_period_end, AiEvaluationLog.evidence,
-                        AiEvaluationLog.composite_score).join(User, User.id == AiEvaluationLog.user_id).where(
-                            eligible_member(), AiEvaluationLog.composite_score.isnot(None))
-    if org_id is not None:
-        candidates = candidates.where(User.org_id == org_id)
-    if period_start:
-        candidates = candidates.where(AiEvaluationLog.evaluation_period_start == period_start)
+                        AiEvaluationLog.composite_score).where(*selected)
     groups, keys = {}, {}
-    for uid, start, end, evidence, value in await db.execute(candidates.order_by(
-            AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())):
-        if latest and uid in keys:
-            continue
+    for uid, start, end, evidence, value in await db.execute(candidates):
         basis = scoring_basis(evidence or {})
         key = (start, end, basis)
         keys.setdefault(uid, set()).add(key)
         if start and end and basis[0] and basis[2]:
-            groups.setdefault(key, {}).setdefault(uid, []).append(float(value))
+            groups.setdefault(key, {}).setdefault(uid, []).append(value)
     ranks = {}
     for group in groups.values():
         scores = {u: sum(v)/len(v) for u, v in group.items() if len(keys[u]) == 1}
-        if len(scores) >= 2:
-            for uid, value in scores.items():
-                ranks[uid] = 1 + sum(v > value for v in scores.values())
+        if len(scores) < 2:
+            continue
+        # 排完整个同口径组后再分页。同分并列，下一名跳过并列人数。
+        previous = None
+        for position, uid in enumerate(sorted(scores, key=scores.get, reverse=True), 1):
+            if scores[uid] != previous:
+                rank, previous = position, scores[uid]
+            ranks[uid] = rank
     rows = (await db.execute(agg.offset(max(0, (page - 1) * size)).limit(size))).all()
 
     # 报告 id 列表单独查一次（SQL 里聚合 id 是方言相关的，不折腾）
@@ -1437,19 +971,14 @@ async def get_evaluation_ranking(
     if user_ids:
         id_q = (
             select(AiEvaluationLog.id, AiEvaluationLog.user_id)
-            .where(
-                AiEvaluationLog.user_id.in_(user_ids),
-                AiEvaluationLog.composite_score.isnot(None),
-            )
+            .where(AiEvaluationLog.user_id.in_(user_ids), *selected)
             .order_by(AiEvaluationLog.created_at.desc(), AiEvaluationLog.id.desc())
         )
-        if period_start:
-            id_q = id_q.where(AiEvaluationLog.evaluation_period_start == period_start)
         for rid, uid in (await db.execute(id_q)).all():
             ids_by_user.setdefault(uid, []).append(rid)
 
     items = []
-    for i, r in enumerate(rows, start=(page - 1) * size + 1):
+    for r in rows:
         items.append(
             {
                 "rank": ranks.get(r.user_id),
@@ -1460,7 +989,7 @@ async def get_evaluation_ranking(
                 "composite_score": round(float(r.avg_score), 1),
                 "report_count": int(r.report_count or 0),
                 # 前端据此渲染「看报告 →」：1 份直接打开，多份先列出来
-                "report_ids": ids_by_user.get(r.user_id, [])[:1 if latest else None],
+                "report_ids": ids_by_user.get(r.user_id, []),
                 "last_evaluated_at": r.last_at.isoformat() if r.last_at else None,
                 "comment": "查看报告了解评分依据",
             }
@@ -1468,12 +997,8 @@ async def get_evaluation_ranking(
 
     # 可选周期列表（前端下拉用）
     periods_q = select(func.distinct(AiEvaluationLog.evaluation_period_start)).where(
-        AiEvaluationLog.evaluation_period_start.isnot(None)
+        *eligible, AiEvaluationLog.evaluation_period_start.isnot(None)
     )
-    if org_id is not None:
-        periods_q = periods_q.where(
-            AiEvaluationLog.user_id.in_(select(User.id).where(User.org_id == org_id))
-        )
     period_rows = (await db.execute(periods_q)).scalars().all()
 
     def _as_str(p):
@@ -1484,6 +1009,7 @@ async def get_evaluation_ranking(
         return p if isinstance(p, str) else p.isoformat()
 
     return {
+        "total": len(keys),
         "page": page,
         "size": size,
         "items": items,
@@ -1531,18 +1057,13 @@ async def get_evaluation_report(
             AiEvaluationLog.created_at,
             User.real_name.label("real_name"),
             Organization.name.label("org_name"),
-            User.org_id.label("user_org_id"),
         )
         .join(User, User.id == AiEvaluationLog.user_id)
         .outerjoin(Organization, Organization.id == User.org_id)
-        .where(AiEvaluationLog.id == log_id)
+        .where(AiEvaluationLog.id == log_id, AiEvaluationLog.user_id.in_(_learner_ids(org_id)))
     )
     row = (await db.execute(q)).first()
     if row is None:
-        raise NotFoundException("这份评价报告不存在或已被删除")
-
-    #  归属校验：支部书记只能看本支部的人
-    if org_id is not None and row.user_org_id != org_id:
         raise NotFoundException("这份评价报告不存在或已被删除")
 
     from app.services.learning_metrics import report_dimensions, report_narrative

@@ -1,176 +1,137 @@
-/**
- * 学员学习情况明细 —— 插进「学习统计」Tab。
- *
- *  **完成率的分母 = 该党员所在支部的学习任务里的内容数**（用户确认过的口径）。
- *    所以表里专门留了「已学 / 应交」一列 —— 不把分母露出来，用户看不懂 92% 是怎么算的。
- *
- *  支部书记只能看到本支部的人（后端 auto-scoped）。
- */
-import { useEffect, useState } from 'react'
-import { Card, Progress, Table, Tag, message, theme } from 'antd'
-import { statisticsAPI } from '../../services/statistics'
+import { useCallback, useState } from 'react'
+import { Button, Card, Drawer, Input, Table } from 'antd'
+import { MetricFailure } from '../../components/MetricFeedback'
+import { useMetricResource } from '../../hooks/useMetricResource'
+import { statisticsAPI, type StudentStats } from '../../services/statistics'
+import StudentHistory, { examSummary, RequiredProgress } from './StudentHistory'
+import { duration, beijingTime as formatTime } from './chartData'
+import './student-learning.css'
 
-interface Row {
-  user_id: number
-  real_name: string
-  org_name: string
-  duration_minutes: number
-  learned_count: number
-  required_count: number
-  completed_count: number
-  rate: number
-  last_learned_at: string | null
+type Query = { keyword: string; page: number; size: number }
+
+function studentName(student: StudentStats) {
+  return student.real_name || student.username || `学员 ${student.user_id}`
 }
 
-/** 完成率 → 状态标签（阈值是产品口径，不是后端算的） */
-function statusOf(rate: number, learned: number) {
-  if (learned === 0) return { text: '未开始', color: 'default' as const }
-  if (rate >= 80) return { text: '活跃', color: 'green' as const }
-  if (rate >= 50) return { text: '一般', color: 'gold' as const }
-  return { text: '需督促', color: 'red' as const }
+function StudentTable({ orgId, query, onPage, onOpen }: {
+  orgId?: number
+  query: Query
+  onPage: (page: number, size: number) => void
+  onOpen: (row: StudentStats) => void
+}) {
+  const { page, size, keyword } = query
+  const load = useCallback((scope?: { org_id?: number }, signal?: AbortSignal) =>
+    statisticsAPI.getStudents({ ...scope, page, size, keyword: keyword || undefined }, signal),
+  [page, size, keyword])
+  const { data, loading, failed, retry } = useMetricResource(load, orgId)
+  if (failed) return <MetricFailure title="学员列表加载失败" retry={retry} />
+
+  return (
+    <Table<StudentStats>
+      rowKey="user_id"
+      size="middle"
+      loading={loading}
+      dataSource={data?.items}
+      scroll={{ x: 1050 }}
+      locale={{ emptyText: loading ? '加载中…' : keyword ? '没有匹配的学员，请检查姓名或账号' : '当前范围暂无学员' }}
+      pagination={{
+        current: page,
+        pageSize: size,
+        total: data?.total,
+        showSizeChanger: (data?.total ?? 0) > 10,
+        pageSizeOptions: [10, 20, 50, 100],
+        onChange: onPage,
+        showTotal: total => `共 ${total} 人`,
+      }}
+      columns={[
+        {
+          title: '学员 / 账号',
+          width: 145,
+          render: (_, row) => (
+            <>
+              <Button type="link" className="student-name" onClick={() => onOpen(row)}>
+                {studentName(row)}
+              </Button>
+              {row.username && row.username !== studentName(row) && <div className="student-note">{row.username}</div>}
+            </>
+          ),
+        },
+        { title: '所属组织', dataIndex: 'org_name', render: name => name || '—' },
+        {
+          title: '累计学习',
+          width: 140,
+          render: (_, row) => (
+            <>
+              {duration(row.duration_seconds)}
+              <div className="student-note">已学 {row.learned_count} 项</div>
+            </>
+          ),
+        },
+        {
+          title: '应学完成率',
+          width: 155,
+          render: (_, row) => <RequiredProgress student={row} />,
+        },
+        {
+          title: '正式考试',
+          width: 160,
+          render: (_, row) => (
+            <>
+              {examSummary(row)}
+              {row.avg_score != null && <div className="student-note">均分 {row.avg_score.toFixed(1)} 分</div>}
+            </>
+          ),
+        },
+        { title: '练习次数', width: 90, dataIndex: 'practice_count', align: 'right' },
+        { title: '最近学习', width: 154, dataIndex: 'last_learned_at', render: formatTime },
+        {
+          title: '操作',
+          width: 108,
+          fixed: 'right',
+          render: (_, row) => (
+            <Button onClick={() => onOpen(row)} aria-label={`查看${studentName(row)}的详情`}>查看详情</Button>
+          ),
+        },
+      ]}
+    />
+  )
 }
 
 export default function StudentLearning({ orgId }: { orgId?: number }) {
-  const { token } = theme.useToken()
-  const [rows, setRows] = useState<Row[]>([])
-  const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [loading, setLoading] = useState(true)
-  const size = 20
-
-  useEffect(() => {
-    setPage(1)
-  }, [orgId])
-
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    statisticsAPI
-      .getStudents({ ...(orgId ? { org_id: orgId } : {}), page, size })
-      .then((res: any) => {
-        if (!alive) return
-        setRows(res?.items || [])
-        setTotal(res?.total || 0)
-      })
-      .catch((err: any) => {
-        //  必须把错误报出来 —— 静默吞掉会显示"暂无数据"，
-        // 把真 bug 藏起来（接口 500 时用户以为是"还没数据"）。踩过。
-        message.error(err?.response?.data?.message || '统计数据加载失败，请刷新重试')
-        if (alive) setRows([])
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    return () => {
-      alive = false
-    }
-  }, [orgId, page])
-
+  const [query, setQuery] = useState<Query>({ keyword: '', page: 1, size: 20 })
+  const [selected, setSelected] = useState<StudentStats | null>(null)
   return (
-    <Card
-      title="学员学习情况"
-      extra={
-        // 保留：用户需要知道「应交」这个数是从哪来的（表里有「已学 / 应交」列，
-        // 但不说明来源的话，管理员看不出 12 是怎么算的）。
-        // 写法改成"给用户看的一句话"，不用公式体。
-        <span style={{ fontSize: 12, color: token.colorTextTertiary, fontWeight: 400 }}>
-          应交 = 本支部学习任务里的内容
-        </span>
-      }
-      style={{ marginTop: 16 }}
-    >
-      <Table<Row>
-        rowKey="user_id"
-        size="middle"
-        loading={loading}
-        dataSource={rows}
-        pagination={{
-          current: page,
-          pageSize: size,
-          total,
-          onChange: setPage,
-          showSizeChanger: false,
-          showTotal: (t) => `共 ${t} 人`,
-        }}
-        columns={[
-          {
-            title: '姓名',
-            dataIndex: 'real_name',
-            width: 120,
-          },
-          {
-            title: '所属组织',
-            dataIndex: 'org_name',
-            width: 140,
-          },
-          {
-            title: '学习时长',
-            dataIndex: 'duration_minutes',
-            width: 120,
-            align: 'right',
-            render: (v: number) => (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{v} 分钟</span>
-            ),
-          },
-          {
-            title: '已学 / 应交',
-            width: 120,
-            align: 'right',
-            render: (_, r) => (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {r.completed_count} / {r.required_count}
-              </span>
-            ),
-          },
-          {
-            title: '任务完成率',
-            dataIndex: 'rate',
-            width: 190,
-            render: (v: number, r) => (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Progress
-                  percent={Math.min(100, v)}
-                  showInfo={false}
-                  size={['default', 6]}
-                  strokeColor={token.colorPrimary}
-                />
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: token.colorTextSecondary,
-                    width: 40,
-                    textAlign: 'right',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {r.required_count > 0 ? `${v}%` : '—'}
-                </span>
-              </div>
-            ),
-          },
-          {
-            title: '最近学习',
-            dataIndex: 'last_learned_at',
-            width: 150,
-            render: (v: string | null) =>
-              v ? (
-                <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5 }}>
-                  {v.slice(0, 16).replace('T', ' ')}
-                </span>
-              ) : (
-                <span style={{ color: token.colorTextQuaternary }}>—</span>
-              ),
-          },
-          {
-            title: '状态',
-            width: 100,
-            render: (_, r) => {
-              const s = statusOf(r.rate, r.learned_count)
-              return <Tag color={s.color}>{s.text}</Tag>
-            },
-          },
-        ]}
+    <Card className="student-list">
+      <div className="student-toolbar">
+        <h2>学员学习与考试</h2>
+        <Input.Search
+          aria-label="按姓名或账号搜索学员"
+          placeholder="输入姓名或账号"
+          enterButton="搜索"
+          allowClear
+          maxLength={50}
+          onSearch={value => setQuery({ ...query, keyword: value.trim(), page: 1 })}
+        />
+      </div>
+      <p className="student-note">
+        应学完成率按必修任务中的内容去重计算。正式考试按百分制取每场最高分，练习单独统计。
+      </p>
+      <StudentTable
+        key={JSON.stringify([orgId, query])}
+        orgId={orgId}
+        query={query}
+        onPage={(page, size) => setQuery({ ...query, page: size === query.size ? page : 1, size })}
+        onOpen={setSelected}
       />
+      <Drawer
+        title={selected && `${studentName(selected)}的学习与考试详情`}
+        open={selected !== null}
+        width="min(960px, 100vw)"
+        rootClassName="student-drawer"
+        onClose={() => setSelected(null)}
+      >
+        {selected && <StudentHistory key={selected.user_id} userId={selected.user_id} orgId={orgId} />}
+      </Drawer>
     </Card>
   )
 }

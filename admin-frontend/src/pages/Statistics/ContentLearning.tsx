@@ -1,13 +1,7 @@
-/**
- * 资源学习情况 —— 插进「学习统计」Tab。
- *
- *  **没有「下载人数」这一列** —— 我们全站没有"下载"这个动作（内容是在线看的），
- *    不做假字段。用户已确认去掉。
- *
- *  「是否必学」的判据 = 该内容是否挂在**任意**学习任务里（后端算的）。
- */
 import { useEffect, useState } from 'react'
-import { Card, Progress, Table, Tag, message, theme } from 'antd'
+import { Card, Progress, Table, Tag, theme } from 'antd'
+import { beijingTime } from './chartData'
+import { MetricFailure } from '../../components/MetricFeedback'
 import { statisticsAPI } from '../../services/statistics'
 
 interface Row {
@@ -28,25 +22,25 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
   const [rows, setRows] = useState<Row[]>([])
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
-  const size = 20
-
-  useEffect(() => {
-    setPage(1)
-  }, [orgId])
+  const [total, setTotal] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const size = 10
 
   useEffect(() => {
     let alive = true
     setLoading(true)
+    setFailed(false)
+    setRows([])
     statisticsAPI
       .getContents({ ...(orgId ? { org_id: orgId } : {}), page, size })
-      .then((res: any) => {
-        if (alive) setRows(res?.items || [])
+      .then((res: {items: Row[]; total: number}) => {
+        if (!alive) return
+        setRows(res.items)
+        setTotal(res.total)
       })
-      .catch((err: any) => {
-        //  必须把错误报出来 —— 静默吞掉会显示"暂无数据"，
-        // 把真 bug 藏起来（接口 500 时用户以为是"还没数据"）。踩过。
-        message.error(err?.response?.data?.message || '统计数据加载失败，请刷新重试')
-        if (alive) setRows([])
+      .catch(() => {
+        if (alive) setFailed(true)
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -54,25 +48,27 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
     return () => {
       alive = false
     }
-  }, [orgId, page])
+  }, [orgId, page, retry])
 
   return (
     <Card
       title="资源学习情况"
       extra={
         <span style={{ fontSize: 12, color: token.colorTextTertiary, fontWeight: 400 }}>
-          按学习人次排序
+          按学习记录数排序
         </span>
       }
       style={{ marginTop: 16 }}
     >
-      <Table<Row>
+      {failed ? <MetricFailure title="资源学习情况加载失败" retry={() => setRetry(n => n + 1)} /> : <Table<Row>
+        scroll={{ x: 920 }}
         rowKey="content_id"
         size="middle"
         loading={loading}
         dataSource={rows}
         pagination={{
           current: page,
+          total,
           pageSize: size,
           onChange: setPage,
           showSizeChanger: false,
@@ -96,20 +92,13 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
             dataIndex: 'is_required',
             width: 100,
             render: (v: boolean) =>
-              v ? <Tag color="blue">必学</Tag> : <Tag>公共</Tag>,
+              v ? <Tag color="blue">必学</Tag> : <Tag>非必学</Tag>,
           },
           {
             title: '发布时间',
             dataIndex: 'published_at',
             width: 150,
-            render: (v: string | null) =>
-              v ? (
-                <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12.5 }}>
-                  {v.slice(0, 16).replace('T', ' ')}
-                </span>
-              ) : (
-                <span style={{ color: token.colorTextQuaternary }}>—</span>
-              ),
+            render: beijingTime,
           },
           {
             title: '学习人数',
@@ -121,7 +110,7 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
             ),
           },
           {
-            title: '学习人次',
+            title: '记录数',
             dataIndex: 'visits',
             width: 96,
             align: 'right',
@@ -130,7 +119,7 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
             ),
           },
           {
-            title: '完成率',
+            title: '记录完成率',
             dataIndex: 'rate',
             width: 170,
             render: (v: number) => (
@@ -156,7 +145,7 @@ export default function ContentLearning({ orgId }: { orgId?: number }) {
             ),
           },
         ]}
-      />
+      />}
     </Card>
   )
 }

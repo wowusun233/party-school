@@ -9,6 +9,7 @@
 这组测试直接比对两边，**漏声明就红**。
 """
 
+import ast
 import re
 from pathlib import Path
 
@@ -20,25 +21,11 @@ ROUTER = (ROOT / "app/api/v1/statistics.py").read_text(encoding="utf-8")
 
 def _service_return_keys(fn_name: str) -> list[str]:
     """取 service 里某个函数 `return { ... }` 的顶层 key。"""
-    i = SERVICE.index(f"async def {fn_name}(")
-    body = SERVICE[i : i + 4000]
-    # 最后一个 return { 通常是这个函数的返回
-    j = body.rfind("return {")
-    if j < 0:
-        return []
-    seg = body[j : j + 3000]
-    # 到配对的大括号
-    depth = 0
-    end = len(seg)
-    for k, ch in enumerate(seg):
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                end = k
-                break
-    return re.findall(r'"(\w+)":', seg[:end])
+    fn = next(node for node in ast.parse(SERVICE).body
+              if isinstance(node, ast.AsyncFunctionDef) and node.name == fn_name)
+    result = next(node.value for node in fn.body if isinstance(node, ast.Return))
+    assert isinstance(result, ast.Dict)
+    return [key.value for key in result.keys if isinstance(key, ast.Constant)]
 
 
 def _schema_fields(cls_name: str) -> list[str]:
