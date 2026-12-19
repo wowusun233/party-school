@@ -48,6 +48,7 @@ _DIFFICULTY_CN = {"easy": "容易", "medium": "中等", "hard": "困难"}
 async def get_papers(
     db: AsyncSession,
     params: PaginationParams,
+    status: PaperStatusEnum | None = None,
 ) -> dict[str, Any]:
     """Return a paginated list of exam papers."""
     query = (
@@ -55,8 +56,10 @@ async def get_papers(
         .options(
             selectinload(ExamPaper.paper_questions),
         )
-        .order_by(ExamPaper.created_at.desc())
+        .order_by(ExamPaper.created_at.desc(), ExamPaper.id.desc())
     )
+    if status is not None:
+        query = query.where(ExamPaper.status == status)
 
     return await paginate(
         db=db,

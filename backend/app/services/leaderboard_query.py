@@ -49,7 +49,7 @@ def wants_board(q, other_metric, previous):
                     r"今天|今日|本周|这周|这个星期|本月|这个?月|全部|全校|组织|支部|个人|学员|累计|上周|昨天|上个?月", q)))
 
 
-async def board_plan(db, user, body, q, old, aliases):
+def board_plan(body, q, old, orgs, aliases):
     periods = [k for k, pattern in PERIOD_PATTERNS.items() if re.search(pattern, q)]
     if len(periods) > 1 or re.search(
         r"同比|环比|对比|比较|昨天|昨日|上周|上个?月|近.+[天日月周]|今年|学期|\d{4}[-年]|\d+月|倒数|最低", q
@@ -58,7 +58,6 @@ async def board_plan(db, user, body, q, old, aliases):
     period = periods[0] if periods else ("all" if "总积分榜" in q else old.get("period", "week"))
     top = TOP.search(q)
     limit = top_limit(top[1]) if top else old.get("limit", 50)
-    orgs = dict((await db.execute(select(Organization.id, Organization.name))).all())
     matches = [(len(a), oid) for oid, name in orgs.items() for a in aliases(name)
                if len(a) >= 2 and a in q]
     oid = old.get("org")
@@ -72,10 +71,6 @@ async def board_plan(db, user, body, q, old, aliases):
         if len(ids) > 1 and not body.org_id:
             return {}, [dict(org_id=i, label=orgs[i]) for i in ids], body.query_text
         oid, group = body.org_id if body.org_id is not None else ids[0], False
-    elif re.search("本组织|本支部|我们支部", q):
-        oid, group = user.org_id, False
-        if not oid:
-            raise BadRequestException("当前管理员未绑定组织，请指定组织名称或查询全部个人榜")
     elif re.search(r"第?[一二三四五六七八九十\d]+党?支部", q):
         raise BadRequestException("未匹配到支部，请输入完整组织名称")
     elif re.search("支部|组织|人均", q) and not re.search("个人|学员|成员", q):
@@ -107,7 +102,9 @@ async def board_result(db, user, c):
         filters.extend(["个人榜", (await db.scalar(select(Organization.name).where(Organization.id == oid)))
                         or "指定组织" if oid else "全部"])
         rule = "按个人积分排名。同分时依次按有效学习秒数降序、用户编号升序排列。"
-        switch = "查看支部榜"
+        switch = "查看支部榜" if user.role != "branch_secretary" else (
+            "看今日个人榜" if period != "day" else "看本周个人榜"
+        )
         c["members"] = [r["user_id"] for r in board["entries"]]
     answer = f"共 {count} {unit}上榜，显示前 {len(data)} 名。" if data else "当前范围没有上榜记录。"
     stats = {"上榜支部" if c["group"] else "上榜人数": count}

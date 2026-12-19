@@ -143,7 +143,19 @@ async def update_test_status(
     current_user=Depends(get_current_admin),
 ):
     """Update the status of a test (draft/published/ended). Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
+    scope = await _scope_ids(db, current_user)
+    if scope is not None:
+        # A single in-scope assignment is enough to see the exam, but a
+        # status change affects everyone. Check all recipients in batches.
+        exam = await test_service.get_test(db, test_id)
+        if not exam.assignments:
+            raise HTTPException(status_code=403, detail="请先确认考试范围")
+        by_kind: dict[str, list[int]] = {}
+        for assignment in exam.assignments:
+            kind = getattr(assignment.assignee_type, "value", assignment.assignee_type)
+            by_kind.setdefault(kind, []).append(assignment.assignee_id)
+        for kind, recipients in by_kind.items():
+            await _validate_assignees(db, scope, kind, recipients)
     result = await test_service.update_status(db, test_id, body.status)
     return result
 
@@ -174,7 +186,7 @@ async def remove_test_assignment(
     """Remove a test assignment. Admin role required."""
     await _ensure_test_scope(db, current_user, test_id)
     assignment = await BaseRepository.get_by_id(db, TestAssignment, assignment_id)
-    if assignment is None:
+    if assignment is None or assignment.test_id != test_id:
         from app.core.exceptions import NotFoundException
         raise NotFoundException("考试分配不存在")
     await BaseRepository.delete(db, assignment)

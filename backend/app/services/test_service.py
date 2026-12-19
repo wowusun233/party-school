@@ -428,7 +428,8 @@ async def get_user_tests(
     """Return tests assigned to a specific user (by user_id or org_id)."""
     from app.models.test_result import TestResult
 
-    # Find tests assigned directly to user or to user's org
+    # Assignments are attached when the organizer saves a draft. Only show
+    # published/ended exams, including in the pagination total.
     query = (
         select(Test)
         .options(
@@ -440,6 +441,7 @@ async def get_user_tests(
         )
         .join(TestAssignment, Test.id == TestAssignment.test_id)
         .where(
+            Test.status.in_((TestStatusEnum.published, TestStatusEnum.ended)),
             (
                 (TestAssignment.assignee_type == AssigneeTypeEnum.user)
                 & (TestAssignment.assignee_id == user_id)

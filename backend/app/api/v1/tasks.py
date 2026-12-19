@@ -111,8 +111,11 @@ async def update_task(
 ):
     """Update a learning task. branch_secretary can only update own org's tasks."""
     task = await task_service.get_task(db, task_id)
-    if scope_org is not None and task.org_id not in (await _scope_subtree(db, scope_org) or set()):
+    scope_ids = await _scope_subtree(db, scope_org)
+    if scope_ids is not None and task.org_id not in scope_ids:
         raise HTTPException(status_code=403, detail="只能操作本组织及下级组织的学习任务")
+    if scope_ids is not None and body.org_id is not None and body.org_id not in scope_ids:
+        raise HTTPException(status_code=403, detail="只能调整到本组织及下级组织")
     result = await task_service.update_task(db, task_id, body)
     return result
 

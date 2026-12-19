@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_db  # 管理端权限守卫 + 会话
+from app.dependencies import get_panel_admin, get_db  # 管理端权限守卫 + 会话
 from app.core.exceptions import BadRequestException
 from app.models.learning_content import ContentCategory
 from app.models.user import User
@@ -63,7 +63,7 @@ def _assert_allowed_url(url: str, source_key: str) -> None:
 
 
 @router.get("/sources")
-async def list_sources(current_user: User = Depends(get_current_admin)) -> dict[str, Any]:
+async def list_sources(current_user: User = Depends(get_panel_admin)) -> dict[str, Any]:
     """列出可采集的源(白名单)。"""
     return {
         "items": [
@@ -77,7 +77,7 @@ async def list_sources(current_user: User = Depends(get_current_admin)) -> dict[
 async def search(
     payload: SearchRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_admin),
+    current_user: User = Depends(get_panel_admin),
 ) -> dict[str, Any]:
     """按主题检索权威党建媒体,并用 AI 排序、生成摘要与分类建议。"""
     sources = resolve_sources(payload.sources)
@@ -135,7 +135,7 @@ MIN_ARTICLE_CHARS = 300      # 少于此长度基本是视频/图集页,不适�
 @router.post("/preview")
 async def preview(
     payload: PreviewRequest,
-    current_user: User = Depends(get_current_admin),
+    current_user: User = Depends(get_panel_admin),
 ) -> dict[str, Any]:
     """抓取单篇文章正文,供预览与填入表单。
 

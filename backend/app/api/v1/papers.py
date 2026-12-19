@@ -3,7 +3,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_db, get_panel_admin, get_panel_user
+from app.dependencies import get_current_admin, get_db, get_panel_user
+from app.core.exceptions import ForbiddenException
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.paper import (
     AutoGenerateRequest,
@@ -11,6 +12,7 @@ from app.schemas.paper import (
     PaperDetailResponse,
     PaperQuestionAdd,
     PaperResponse,
+    PaperStatus,
     PaperStatusUpdate,
     PaperUpdate,
 )
@@ -22,11 +24,12 @@ router = APIRouter(prefix="/papers", tags=["试卷管理"])
 @router.get("/", response_model=PaginatedResponse[PaperResponse])
 async def list_papers(
     params: PaginationParams = Depends(),
+    status: PaperStatus | None = None,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_panel_user),
 ):
     """List all exam papers (paginated). Admin role required."""
-    result = await paper_service.get_papers(db, params)
+    result = await paper_service.get_papers(db, params, status=status)
     return result
 
 
@@ -52,12 +55,21 @@ async def get_paper(
     return result
 
 
+async def paper_editor(paper_id: int, db: AsyncSession = Depends(get_db),
+                       user=Depends(get_current_admin)):
+    if user.role == "branch_secretary":
+        paper = await paper_service.get_paper(db, paper_id)
+        if paper.created_by != user.id:
+            raise ForbiddenException()
+    return user
+
+
 @router.put("/{paper_id}", response_model=PaperResponse)
 async def update_paper(
     paper_id: int,
     body: PaperUpdate,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _admin=Depends(paper_editor),
 ):
     """Update an existing exam paper. Admin role required."""
     result = await paper_service.update_paper(db, paper_id, body)
@@ -68,7 +80,7 @@ async def update_paper(
 async def delete_paper(
     paper_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _admin=Depends(paper_editor),
 ):
     """Delete an exam paper. Admin role required."""
     await paper_service.delete_paper(db, paper_id)
@@ -80,7 +92,7 @@ async def add_paper_question(
     paper_id: int,
     body: PaperQuestionAdd,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _admin=Depends(paper_editor),
 ):
     """Add a question to an exam paper. Admin role required."""
     result = await paper_service.add_question(db, paper_id, body)
@@ -92,7 +104,7 @@ async def remove_paper_question(
     paper_id: int,
     question_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _admin=Depends(paper_editor),
 ):
     """Remove a question from an exam paper. Admin role required."""
     await paper_service.remove_question(db, paper_id, question_id)
@@ -104,7 +116,7 @@ async def update_paper_status(
     paper_id: int,
     body: PaperStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _admin=Depends(paper_editor),
 ):
     """Update the status of an exam paper (draft/published/archived). Admin role required."""
     result = await paper_service.update_status(db, paper_id, body.status)

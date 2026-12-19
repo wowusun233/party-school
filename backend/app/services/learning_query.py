@@ -95,16 +95,38 @@ def metric(q):
 
 
 def check_admin(user):
-    if user.role not in ("admin","super_admin") or user.status != "active":
+    if user.role not in ("admin","super_admin","branch_secretary") or user.status != "active":
         raise ForbiddenException()
 
 
-async def snapshot(db, user, log_id):
+async def assistant_scope(db, user):
     check_admin(user)
+    if user.role != "branch_secretary":
+        return None
+    if not user.org_id:
+        raise ForbiddenException("请先绑定组织，再使用 AI 助手")
+    from app.services.org_service import get_subtree_org_ids
+    return sorted(await get_subtree_org_ids(db, user.org_id))
+
+
+async def assistant_orgs(db, scope):
+    stmt = select(Organization.id, Organization.name).order_by(Organization.name, Organization.id)
+    if scope is not None:
+        stmt = stmt.where(Organization.id.in_(scope))
+    return dict((await db.execute(stmt)).all())
+
+
+async def snapshot(db, user, log_id):
+    return await _snapshot(db, user, log_id, await assistant_scope(db, user))
+
+
+async def _snapshot(db, user, log_id, scope):
     log = await db.scalar(select(AiNlQueryLog).where(AiNlQueryLog.id == log_id,
                                                     AiNlQueryLog.user_id == user.id))
     if not log or not (log.query_params or {}).get("verified"):
         raise NotFoundException("旧记录没有可验证的结果，请重新查询")
+    if scope is not None and log.query_params.get("assistant_scope") != scope:
+        raise ForbiddenException("组织范围已变更，请按当前权限重新查询")
     return log
 
 
@@ -113,20 +135,16 @@ def org_aliases(name):
     return {name, short, short.replace("支部",""), short.translate(str.maketrans("一二三四五六七八九","123456789"))}
 
 
-async def plan(db, user, body, parent=None):
+async def plan(db, user, body, parent, scope):
     q = re.sub(r"\s+", "", body.query_text).replace("支步","支部").replace("完成律","完成率")
     old = {}
     if body.parent_id:
-        parent = parent or await snapshot(db, user, body.parent_id)
         old = parent.query_params["context"].copy()
         old.pop("row_ids", None)
         old.pop("entity", None)
         old.pop("source_indices", None)
         q = re.sub(r"他们|她们|这[两一二三四五六七八九十0-9]+个人|这几个人|这些学员", "这些人", q)
         q = q.replace("刚才那个支部", "这个支部").replace("这些组织", "所选组织")
-    if body.replay_id:
-        log = await snapshot(db,user,body.replay_id)
-        return dict(log.query_params["context"]), [], log.query_text
     if not q:
         raise BadRequestException("请输入查询问题")
     if re.search(r"电话|手机|邮箱|密码|身份证|账号|联系方式|住址|证件|密钥|\d{11}|SQL|SELECT|DELETE|DROP|UPDATE|INSERT|ALTER|TRUNCATE",q,re.I):
@@ -135,10 +153,19 @@ async def plan(db, user, body, parent=None):
             r"(?:请|帮我|用|改成|换成|切换到|换|看|查看|以|显示|展示|一下|[，。？！、]|" + "|".join(TYPES) + ")+",q) and "热力图" not in q:
         return old, [], body.query_text
     previous_board = old.get("kind") == BOARD
+    if scope is not None and "全校" in q:
+        raise ForbiddenException("仅可查询本组织及下级组织，请指定授权组织")
+    # “本支部”指登录人的直属组织，“该支部”才继承上一轮选中的组织。
+    if body.org_id is None and re.search("本党?支部|我们党?支部|本组织|我们组织", q):
+        if not user.org_id:
+            raise BadRequestException("当前账号未绑定组织，请指定组织名称")
+        body = body.model_copy(update={"org_id": user.org_id})
+    orgs = await assistant_orgs(db, scope)
     if wants_board(q, metric(q), previous_board):
         if body.indices is not None:
             raise BadRequestException("切换排行榜需选择全部结果")
-        return await board_plan(db, user, body, q, old if previous_board else {}, org_aliases)
+        board_context = old if previous_board else {"org": old.get("selected") or old.get("org")}
+        return board_plan(body, q, board_context, orgs, org_aliases)
     if previous_board:
         old = {k: old[k] for k in ("members", "org", "group", "selected") if old.get(k) is not None}
     compare = bool(re.search("同比|环比|(?:和|与)上个?月|对比上|上个?月.*比较|和上期|与上期",q))
@@ -192,7 +219,6 @@ async def plan(db, user, body, parent=None):
         if not c["org"]:
             raise BadRequestException("请指定支部名称")
         c["group"] = False
-    orgs = dict((await db.execute(select(Organization.id,Organization.name))).all())
     matches = [(len(alias), oid) for oid,name in orgs.items() for alias in org_aliases(name)
                if len(alias)>=2 and alias in q]
     if matches:
@@ -241,7 +267,11 @@ async def plan(db, user, body, parent=None):
         c["group"] = False
     if c["group"] and kind in ("报告", "成长", "异常", "内容", "错题"):
         raise BadRequestException("该指标请按学员或指定支部查询")
+    if scope is not None:
+        c["assistant_scope"] = scope
     people = await learners(db,c,unfiltered=True)
+    if scope is not None and body.user_id and not any(p.id == body.user_id for p in people):
+        raise ForbiddenException()
     hits = [p for p in people if p.real_name and p.real_name in q]
     fuzzy = re.search(r"(?:姓名|名字|叫|学员名为|学员叫|学员[:：])([\u4e00-\u9fff]{1,6}?)(?:的|最近|本月|近|$)",q)
     if not hits and fuzzy:
@@ -258,7 +288,7 @@ async def plan(db, user, body, parent=None):
         c.pop("cohort",None)
     elif ("他" in q or "她" in q) and not c.get("uid"):
         raise BadRequestException("请先指定学员")
-    elif kind=="画像" and not c.get("uid") and re.match(r"^[\u4e00-\u9fff]{2,4}(最近|近|的学习表现)",q) and not re.match("^(学员|查看|本月|全校|所有|最近)",q):
+    elif kind=="画像" and not c.get("uid") and not c.get("org") and re.match(r"^[\u4e00-\u9fff]{2,4}(最近|近|的学习表现)",q) and not re.match("^(学员|查看|本月|全校|所有|最近)",q):
         raise BadRequestException("未匹配到学员，请使用“姓名张三的学习表现”")
     c["aggregate"] = kind == "考试" and "通过率" in q and not c["group"] and not c.get("uid") or (
         kind=="考试" and old.get("aggregate") and not c["group"] and not c.get("uid") and "学员" not in q)
@@ -294,6 +324,8 @@ async def plan(db, user, body, parent=None):
 async def learners(db, c, unfiltered=False):
     stmt = select(User.id, User.real_name, User.org_id, User.created_at, Organization.name.label("org_name")).outerjoin(
         Organization, Organization.id == User.org_id).where(eligible_member()).order_by(User.id)
+    if "assistant_scope" in c:
+        stmt = stmt.where(User.org_id.in_(c["assistant_scope"]))
     if c.get("org"):
         stmt = stmt.where(User.org_id == c["org"])
     if "org_ids" in c:
@@ -465,15 +497,18 @@ def ordered(rows,key,low):
 
 
 async def run(db,user,body):
-    check_admin(user)
     before = time.monotonic()
-    parent = await snapshot(db, user, body.parent_id) if body.parent_id else None
+    # Keep one authorization scope for the entire turn, including the saved result.
+    scope = await assistant_scope(db, user)
+    if scope is not None and body.org_id is not None and body.org_id not in scope:
+        raise ForbiddenException("仅可查询本组织及下级组织")
+    parent = await _snapshot(db, user, body.parent_id, scope) if body.parent_id else None
     if body.replay_id and parent:
         raise BadRequestException("请分别进行追问或重查")
     if body.indices is not None and not parent:
         raise BadRequestException("筛选追问需要上一轮查询")
     if body.replay_id:
-        previous = await snapshot(db, user, body.replay_id)
+        previous = await _snapshot(db, user, body.replay_id, scope)
         if previous.query_params["context"].get("derived"):
             raise BadRequestException("快照分析请返回上一步，先重查原始数据")
     if parent:
@@ -484,7 +519,7 @@ async def run(db,user,body):
             pid = parent.response_data.get("parent_id")
             if not pid or not parent.query_params["context"].get("derived") or body.indices is not None:
                 raise BadRequestException("请先从同一份结果选出部分人员或组织")
-            source = await snapshot(db,user,pid)
+            source = await _snapshot(db, user, pid, scope)
             excluded = set(followup.scope(parent.query_params["context"],indices))
             indices = [i for i in parent.query_params["context"].get("source_indices", [])
                        if source.query_params["context"]["row_ids"][i] not in excluded]
@@ -495,14 +530,25 @@ async def run(db,user,body):
             c["derived"] = True
             c["source_indices"] = indices if source is parent else []
             return await save_result(db, user, before, body.query_text, c, result, parent,
-                                     f"原结果快照 · {len(indices)} 条")
-    c,choices,q = await plan(db,user,body,parent)
-    if choices:
-        return dict(answer_text="找到多个匹配项，请选择后继续", choices=choices, data=[])
+                                     f"原结果快照 · {len(indices)} 条", scope)
+    if body.replay_id:
+        c, q = dict(previous.query_params["context"]), previous.query_text
+    else:
+        c, choices, q = await plan(db, user, body, parent, scope)
+        if choices:
+            return dict(answer_text="找到多个匹配项，请选择后继续", choices=choices, data=[])
     kind = c["kind"]
+    if scope is not None:
+        if c.get("org") is not None and c["org"] not in scope:
+            raise ForbiddenException()
+        if kind == BOARD:
+            if c["group"]:
+                raise BadRequestException("请改查本支部个人积分榜")
+            c["org"] = c.get("org") or user.org_id
+        c["assistant_scope"] = scope
     stamp = _revision
     cache_key = (id(db.get_bind()), user.id, str(c))
-    saved = CACHE.get(cache_key)
+    saved = CACHE.get(cache_key) if scope is None else None
     if kind == BOARD:
         result = await board_result(db, user, c)
         c["entity"] = "org" if c["group"] else "user"
@@ -632,22 +678,29 @@ async def run(db,user,body):
         if c["group"] and len(values)<2:
             result["analysis"] = f"共 {len(rows)} 个组织，{len(values)} 个有有效数据，无法比较高低。"
             result["stats"] = {"有效记录":len(values)}
-        if stamp==_revision:
+        if scope is None and stamp==_revision:
             if len(CACHE)>=64:
                 CACHE.pop(next(iter(CACHE)))
             CACHE[cache_key]=(before,result,c)
     basis = "按当前条件统计" if not parent else "继承条件查询明细" if c["kind"]=="任务" else "沿用范围重新统计"
-    return await save_result(db,user,before,q,c,result,parent,basis)
+    return await save_result(db,user,before,q,c,result,parent,basis,scope)
 
 
-async def save_result(db,user,before,q,c,result,parent,basis):
+async def save_result(db,user,before,q,c,result,parent,basis,scope):
     previous = parent.response_data if parent else {}
+    if scope is not None:
+        if c.get("org") is not None:
+            basis += " · 指定组织"
+        elif c.get("org_ids"):
+            basis += " · 所选组织"
+        else:
+            basis += " · 本组织及下级组织" if len(scope) > 1 else " · 本组织"
     result = dict(result, basis=basis, turn=previous.get("turn",0 if not parent else 1)+1,
                   parent_id=parent.id if parent else None, parent_question=parent.query_text if parent else "",
                   root_id=(previous.get("root_id") or parent.id) if parent else None)
     kind = c["kind"]
     result = dict(result, chart_config=recommend(q, result["data"], result["chart_config"], kind, NAMES.values()))
-    log=AiNlQueryLog(user_id=user.id,query_text=q,query_params=dict(verified=True,context=c),
+    log=AiNlQueryLog(user_id=user.id,query_text=q,query_params=dict(verified=True,context=c,assistant_scope=scope),
                      response_data=result,elapsed_ms=int(1000*(time.monotonic()-before)),is_success=True)
     db.add(log)
     db.info["query_log_only"]=True

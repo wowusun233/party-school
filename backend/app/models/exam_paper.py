@@ -97,7 +97,8 @@ class ExamPaper(Base):
 
     # ---- Relationships ----
     paper_questions: Mapped[List["PaperQuestion"]] = relationship(
-        "PaperQuestion", back_populates="paper", cascade="all, delete-orphan"
+        "PaperQuestion", back_populates="paper", cascade="all, delete-orphan",
+        order_by=lambda: (PaperQuestion.sort_order, PaperQuestion.id),
     )
     paper_group: Mapped[Optional["PaperGroup"]] = relationship(
         "PaperGroup", back_populates="papers"

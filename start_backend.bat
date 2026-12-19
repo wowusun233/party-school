@@ -125,7 +125,7 @@ if "%NEED_VENV%"=="1" (
 )
 
 rem ---------- 3. make sure dependencies are installed ----------
-"%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite" >nul 2>&1
+"%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite, PIL, reportlab" >nul 2>&1
 if errorlevel 1 (
     set "NEED_PIP=1"
     echo [INFO] Installing dependencies from requirements.txt ...
@@ -140,7 +140,7 @@ if errorlevel 1 (
     )
 
     rem --- Tsinghua down (happened 2026-09-20)? fall back to Aliyun before giving up ---
-    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite" >nul 2>&1
+    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite, PIL, reportlab" >nul 2>&1
     if errorlevel 1 (
         echo.
         echo [WARN] Tsinghua mirror unavailable - trying Aliyun mirror ...
@@ -148,7 +148,7 @@ if errorlevel 1 (
     )
 
     rem --- still broken? install line by line and skip what cannot be built ---
-    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite" >nul 2>&1
+    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite, PIL, reportlab" >nul 2>&1
     if errorlevel 1 (
         echo.
         echo [INFO] Installing package by package, skipping incompatible ones ...
@@ -170,7 +170,7 @@ if errorlevel 1 (
     )
 
     rem --- refuse to continue only when the backend really cannot run ---
-    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite" >nul 2>&1
+    "%VENV_PY%" -c "import uvicorn, fastapi, sqlalchemy, pydantic, aiosqlite, PIL, reportlab" >nul 2>&1
     if errorlevel 1 (
         echo.
         echo [ERROR] The core packages could not be installed.

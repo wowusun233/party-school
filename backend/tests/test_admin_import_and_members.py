@@ -50,10 +50,11 @@ async def test_committee_members():
             assert await counts() == (4, 1)
             url = "/orgs/1/members"
             listing = (await client.get(url)).json()
-            assert [r["role"] for r in listing["items"]] == roles[:4]
-            assert listing["items"][2]["status"] == "inactive"
+            assert [r["role"] for r in listing["items"]] == [
+                "super_admin", "admin", "branch_secretary", "member"]
+            assert listing["items"][3]["status"] == "inactive"
             assert (await client.get(url, params={"keyword": "姓名2"})).json()["total"] == 1
-            assert (await client.get(url + "?page_size=2&page=2")).json()["items"][0]["id"] == 3
+            assert (await client.get(url + "?page_size=2&page=2")).json()["items"][0]["id"] == 4
             assert (await client.put(url + "/2", json={"target_org_id": 1})).status_code == 400
             assert (await client.put(url + "/2", json={"target_org_id": 99})).status_code == 404
             assert (await client.put(url + "/2", json={"target_org_id": 2})).status_code == 200

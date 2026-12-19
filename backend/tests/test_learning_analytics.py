@@ -91,6 +91,9 @@ async def check_api():
         app = FastAPI()
         app.include_router(router)
         app.include_router(statistics_router)
+        from app.api.v1 import tasks, papers, tests, collect
+        for module in (tasks, papers, tests, collect):
+            app.include_router(module.router)
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_current_user] = lambda: admin
 
@@ -216,7 +219,54 @@ async def check_api():
                 app.dependency_overrides[get_current_user] = lambda: secretary
                 assert (await client.get(f"/statistics/ranking/report/{report['id']}")).status_code == 404
                 assert (await client.get(f"/ai/evaluation/history/{report['id']}/pdf")).status_code == 404
-                assert (await client.get("/ai/nl-query/history")).status_code == 403
+                assert (await client.get("/ai/nl-query/history")).json() == []
+                assert (await client.get("/ai/assistant/options")).json() == [{"id":2,"name":"第二党支部"}]
+                assert (await client.get("/ai/assistant/options?org_id=1")).status_code == 403
+                options = await client.get("/ai/assistant/options?org_id=2")
+                assert options.status_code == 200, options.text
+                assert options.json()["members"] == 1
+                own = await query("近7天学员学习时长")
+                assert [row["学员"] for row in own["data"]] == ["李四"]
+                assert (await client.post("/ai/nl-query", json={"query_text":"学习时长","org_id":1})).status_code == 403
+                assert (await client.post("/ai/nl-query", json={"query_text":"学习时长","user_id":3})).status_code == 403
+                assert (await client.get(f"/ai/nl-query/history/{own['id']}")).status_code == 200
+                assert (await client.get("/collect/sources")).status_code == 403
+                db.add_all([secretary,
+                    m.LearningContent(id=2, title="零阅读", content_type="article", status="published"),
+                    m.LearningContent(id=3, title="不公开草稿", content_type="article", status="draft"),
+                    m.LearningRecord(user_id=4, content_id=1, status="completed", started_at=lo, completed_at=lo),
+                    m.StudyLog(content_id=1, user_id=4, seconds=6, created_at=lo),
+                    m.StudyLog(content_id=1, user_id=4, seconds=8, created_at=lo)])
+                await db.commit()
+                recommendations = (await client.get("/ai/assistant/options?org_id=2")).json()
+                assert recommendations["members"] == 1
+                assert [(r["id"],r["readers"]) for r in recommendations["articles"]] == [(2,0),(1,1)]
+                async def lifecycle(path, fields, status):
+                    res = await client.post(path+"/", json=fields)
+                    assert res.status_code in (200,201), res.text
+                    draft = res.json()
+                    assert draft["status"] == "draft"
+                    detail = await client.get(f"{path}/{draft['id']}")
+                    assert detail.status_code == 200, detail.text
+                    url = f"{path}/{draft['id']}/status"
+                    result = await client.put(url,json={"status":status})
+                    assert result.status_code == 200, result.text
+                    assert result.json()["status"] == status
+                    return draft["id"]
+                await lifecycle("/tasks",dict(title="阅读任务", content_ids=[2],org_id=2,
+                    start_date=str(end),end_date=str(end+timedelta(days=6))),"active")
+                pid = await lifecycle("/papers",dict(title="专题试卷",duration_minutes=30,
+                    pass_score=3,question_ids=[dict(question_id=1,score=5)]),"published")
+                await lifecycle("/tests",dict(title="专题考试",test_type="formal_exam",paper_id=pid,
+                    assignee_type="org",assignee_ids=[2],start_time=str(hi),end_time=str(hi+timedelta(hours=2))),"published")
+                after = (await client.get("/ai/assistant/options?org_id=2")).json()
+                assert any(w["start"] == hi.isoformat() and
+                           w["end"] == (hi + timedelta(hours=2)).isoformat()
+                           for w in after["windows"])
+                assert all(set(w) == {"start", "end"} for w in after["windows"])
+                secretary.org_id = 1
+                assert (await client.get(f"/ai/nl-query/history/{own['id']}/export?format=xlsx")).status_code == 403
+                assert (await client.get("/ai/nl-query/history")).json() == []
     await engine.dispose()
 
 def test_formal_exam_visibility_and_snapshot():

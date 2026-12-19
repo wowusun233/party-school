@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_panel_admin, get_current_admin, get_current_user, get_db
+from app.dependencies import get_current_admin, get_current_user, get_db
 from app.schemas.ai import (
     ChatRequest,
     ChatResponse,
@@ -23,29 +23,58 @@ from app.services.ai_service import ai_service
 router = APIRouter(prefix="/ai", tags=["AI功能"])
 
 
+@router.get("/assistant/options")
+async def assistant_options(org_id: int | None = None, days: int = Query(7, ge=1, le=90),
+                            db: AsyncSession = Depends(get_db), user=Depends(get_current_admin)):
+    from app.services.assistant_options import options
+    return await options(db, user, org_id, days)
+
+
 @router.get("/nl-query/history")
 async def get_nl_query_history(
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
     """Get the current user's NL query history."""
     from sqlalchemy import select as sa_select
-    from app.models.ai_log import AiNlQueryLog
-    result = await db.execute(
-        sa_select(AiNlQueryLog)
-        .where(AiNlQueryLog.user_id == current_user.id)
-        .order_by(AiNlQueryLog.created_at.desc(), AiNlQueryLog.id.desc())
-        .limit(50)
+    from app.models.ai_log import AiNlQueryLog as Log
+    from app.services.learning_query import assistant_scope
+    scope = await assistant_scope(db, current_user)
+    # Read metadata only. Older authorized results must not disappear behind
+    # 50 newer records from a different posting.
+    stmt = (
+        sa_select(
+            Log.id, Log.query_text, Log.is_success, Log.elapsed_ms, Log.created_at,
+            Log.query_params["assistant_scope"].label("scope"),
+            Log.query_params["verified"].as_boolean().label("verified"),
+            Log.query_params["favorite"].as_boolean().label("favorite"),
+            Log.response_data["root_id"].as_integer().label("root_id"),
+            Log.response_data["turn"].as_integer().label("turn"),
+        )
+        .where(Log.user_id == current_user.id)
+        .order_by(Log.created_at.desc(), Log.id.desc())
     )
-    logs = result.scalars().all()
+    if scope is None:
+        stmt = stmt.limit(50)
+    result = await db.stream(stmt.execution_options(yield_per=50))
+    logs = []
+    try:
+        async for log in result:
+            if scope is not None and (not log.verified or log.scope != scope):
+                continue
+            logs.append(log)
+            if len(logs) == 50:
+                break
+    finally:
+        await result.close()
     return [
         {
             "id": log.id,
             "query_text": log.query_text,
-            "root_id": (log.response_data or {}).get("root_id") or log.id,
-            "turn": (log.response_data or {}).get("turn", 1),
-            "available": bool((log.query_params or {}).get("verified")),
-            "favorite": bool((log.query_params or {}).get("favorite")),
+            "root_id": log.root_id or log.id,
+            "turn": log.turn or 1,
+            "available": bool(log.verified),
+            "favorite": bool(log.favorite),
             "is_success": log.is_success,
             "elapsed_ms": log.elapsed_ms,
             "created_at": log.created_at.isoformat() if log.created_at else None,
@@ -58,11 +87,14 @@ async def get_nl_query_history(
 async def delete_nl_query_log(
     log_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
     """Delete a single NL query history record. Own records only."""
     from sqlalchemy import delete as sa_delete
     from app.models.ai_log import AiNlQueryLog
+    if current_user.role == "branch_secretary":
+        from app.services.learning_query import snapshot
+        await snapshot(db, current_user, log_id)
     await db.execute(
         sa_delete(AiNlQueryLog).where(
             AiNlQueryLog.id == log_id,
@@ -77,7 +109,7 @@ async def delete_nl_query_log(
 async def nl_query(
     body: NLQueryRequest,
     db: AsyncSession = Depends(get_db),
-    current_admin=Depends(get_panel_admin),
+    current_admin=Depends(get_current_admin),
 ):
     """Natural-language data query. Admin role required."""
     result = await ai_service.nl_query(db, current_admin, body)
@@ -85,14 +117,14 @@ async def nl_query(
 
 
 @router.get("/nl-query/history/{log_id}")
-async def query_snapshot(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+async def query_snapshot(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_current_admin)):
     from app.services.learning_query import snapshot
     log = await snapshot(db, user, log_id)
     return dict(log.response_data, id=log.id)
 
 
 @router.put("/nl-query/history/{log_id}/favorite")
-async def favorite(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+async def favorite(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_current_admin)):
     from app.services.learning_query import snapshot
     log = await snapshot(db, user, log_id)
     log.query_params = dict(log.query_params, favorite=not log.query_params.get("favorite"))
@@ -102,7 +134,7 @@ async def favorite(log_id: int, db: AsyncSession = Depends(get_db), user=Depends
 
 @router.get("/nl-query/history/{log_id}/export")
 async def query_export(log_id: int, format: Literal["xlsx","pdf"], db: AsyncSession = Depends(get_db),
-                       user=Depends(get_panel_admin)):
+                       user=Depends(get_current_admin)):
     from app.services.learning_query import snapshot
     from app.services.learning_export import excel
     from fastapi.concurrency import run_in_threadpool
@@ -116,7 +148,7 @@ async def query_export(log_id: int, format: Literal["xlsx","pdf"], db: AsyncSess
 
 @router.post("/nl-query/history/{log_id}/view")
 async def export_view(log_id: int, format: Literal["xlsx","pdf"], body: QueryViewExport,
-                      db: AsyncSession = Depends(get_db), user=Depends(get_panel_admin)):
+                      db: AsyncSession = Depends(get_db), user=Depends(get_current_admin)):
     from app.services.learning_query import snapshot
     from app.services.learning_export import excel
     from app.core.exceptions import BadRequestException
