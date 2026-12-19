@@ -6,7 +6,7 @@ import random
 import string
 from typing import Any, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -33,9 +33,12 @@ async def get_users(
     role: Optional[UserRoleEnum] = None,
     status: Optional[UserStatusEnum] = None,
     org_ids: Optional[list[int]] = None,
+    exclude_admin: bool = False,
 ) -> dict[str, Any]:
     """Return a paginated list of users with org_name joined."""
     query = select(User)
+    if exclude_admin:
+        query = query.where(User.role.notin_([UserRoleEnum.super_admin, UserRoleEnum.admin]))
 
     if keyword:
         query = query.where(
@@ -54,7 +57,13 @@ async def get_users(
     if status is not None:
         query = query.where(User.status == status)
 
-    query = query.options(selectinload(User.organization)).order_by(User.id.desc())
+    role_order = case(
+        (User.role == UserRoleEnum.super_admin, 0),
+        (User.role == UserRoleEnum.admin, 1),
+        (User.role == UserRoleEnum.branch_secretary, 2),
+        else_=3,
+    )
+    query = query.options(selectinload(User.organization)).order_by(role_order, User.id.desc())
 
     return await paginate(
         db=db,

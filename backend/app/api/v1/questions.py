@@ -8,7 +8,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_current_user, get_db, get_panel_admin
+from app.dependencies import get_current_admin, get_current_user, get_db, get_panel_admin, get_panel_user
 from app.models.question import QuestionCategory
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.question import (
@@ -31,7 +31,7 @@ async def list_questions(
     difficulty: Optional[Difficulty] = Query(None, description="按难度筛选"),
     keyword: Optional[str] = Query(None, description="搜索题干关键词"),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     result = await question_service.get_questions(
         db, params,
@@ -56,7 +56,7 @@ async def create_question(
 @router.get("/categories", response_model=list[QuestionCategoryResponse])
 async def list_question_categories(
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     """List all question categories. Must be BEFORE /{question_id} route."""
     from sqlalchemy.orm import selectinload
@@ -230,7 +230,7 @@ async def batch_delete_questions(
 async def get_question(
     question_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     result = await question_service.get_question(db, question_id)
     return result

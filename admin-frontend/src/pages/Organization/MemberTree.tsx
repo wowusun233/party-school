@@ -233,6 +233,11 @@ export default function MemberTree({ tree, reload, canManage = true, onEditOrg, 
   }
 
   async function openProfile(item: Transfer) {
+    // 管理员账号（含超级管理员）不允许支部书记查看/编辑
+    if (!canManage && (item.member.role === 'super_admin' || item.member.role === 'admin')) {
+      message.warning('无权查看或编辑管理员账号')
+      return
+    }
     setEditing(item)
     setProfileLoading(true)
     profileForm.resetFields()

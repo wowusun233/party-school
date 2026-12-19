@@ -2,7 +2,7 @@
 
 from typing import Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.participation import learners as eligible_member, exam_summary
@@ -10,7 +10,7 @@ from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
 from app.core.sql_compat import sql_if
 from app.models.organization import Organization, OrgType
-from app.models.user import User, UserStatusEnum
+from app.models.user import User, UserRoleEnum, UserStatusEnum
 from app.repositories.base import BaseRepository
 from app.schemas.organization import OrgCreate, OrgUpdate
 
@@ -357,11 +357,23 @@ async def get_org_statistics(db: AsyncSession, org_id: int) -> dict[str, Any]:
     }
 
 
-async def list_members(db: AsyncSession, org_id: int, keyword: str, params: PaginationParams):
-    query = select(User).where(User.org_id == org_id).order_by(User.id)
+async def list_members(
+    db: AsyncSession, org_id: int, keyword: str, params: PaginationParams, exclude_admin: bool = False
+):
+    # 排在最前：超级管理员 → 管理员 → 支部书记 → 普通党员
+    role_order = case(
+        (User.role == UserRoleEnum.super_admin, 0),
+        (User.role == UserRoleEnum.admin, 1),
+        (User.role == UserRoleEnum.branch_secretary, 2),
+        else_=3,
+    )
+    query = select(User).where(User.org_id == org_id)
+    if exclude_admin:
+        query = query.where(User.role.notin_([UserRoleEnum.super_admin, UserRoleEnum.admin]))
     if keyword:
         query = query.where(User.real_name.contains(keyword, autoescape=True) |
                             User.username.contains(keyword, autoescape=True))
+    query = query.order_by(role_order, User.id)
     return await paginate(db=db, query=query, page=params.page, page_size=params.page_size)
 
 

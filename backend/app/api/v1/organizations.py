@@ -119,7 +119,10 @@ async def list_members(
         db, getattr(current_user, "org_id", None), org_id
     ):
         raise ForbiddenException("无权查看其他组织的成员")
-    return await org_service.list_members(db, org_id, keyword.strip(), params)
+    return await org_service.list_members(
+        db, org_id, keyword.strip(), params,
+        exclude_admin=_role(current_user) == "branch_secretary",
+    )
 
 
 @router.put("/{org_id}/members/{user_id}", response_model=MessageResponse)

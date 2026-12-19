@@ -42,7 +42,7 @@ async def list_users(
 
         allowed = await org_service.get_subtree_org_ids(db, scope_org)
         ids = [org_id] if (org_id is not None and org_id in allowed) else list(allowed)
-        return await user_service.get_users(db, params, keyword=keyword, org_ids=ids, role=role, status=status)
+        return await user_service.get_users(db, params, keyword=keyword, org_ids=ids, role=role, status=status, exclude_admin=True)
     result = await user_service.get_users(db, params, keyword=keyword, org_id=org_id, role=role, status=status)
     return result
 
@@ -77,6 +77,8 @@ async def get_user(
     if role == "branch_secretary":
         from app.services import org_service  # noqa: PLC0415
 
+        if _role(result) in ("super_admin", "admin"):
+            raise ForbiddenException("无权查看管理员账号")
         if await org_service.org_in_subtree(
             db, getattr(current_user, "org_id", None), getattr(result, "org_id", None)
         ):

@@ -19,9 +19,9 @@ router = APIRouter(prefix="/papers/groups", tags=["试卷组管理"])
 async def generate_paper_group(
     body: PaperGroupGenerateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
-    """蓝图组卷:一次生成 1-20 套平行试卷(超星式自动随机组卷)。Admin role required."""
+    """蓝图组卷:一次生成 1-20 套平行试卷(超星式自动随机组卷)。"""
     result = await paper_service.generate_paper_group(db, body, current_user.id)
     return result
 
@@ -53,8 +53,19 @@ async def get_paper_group(
 async def delete_paper_group(
     group_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
-    """Delete a paper group and all its papers. Admin role required."""
+    """Delete a paper group and all its papers. 书记只能删自己创建的试卷组。"""
+    role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if role == "branch_secretary":
+        from fastapi import HTTPException  # noqa: PLC0415
+        from app.models.exam_paper import PaperGroup  # noqa: PLC0415
+        from app.repositories.base import BaseRepository  # noqa: PLC0415
+
+        group = await BaseRepository.get_by_id(db, PaperGroup, group_id)
+        if group is None:
+            raise HTTPException(status_code=404, detail="试卷组不存在")
+        if getattr(group, "created_by", None) != current_user.id:
+            raise HTTPException(status_code=403, detail="只能删除自己创建的试卷组")
     await paper_service.delete_paper_group(db, group_id)
     return MessageResponse(message="试卷组删除成功")

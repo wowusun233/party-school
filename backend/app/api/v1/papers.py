@@ -34,7 +34,7 @@ async def list_papers(
 async def create_paper(
     body: PaperCreate,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
     """Create a new exam paper. Admin role required."""
     result = await paper_service.create_paper(db, body, current_user.id)
@@ -57,7 +57,7 @@ async def update_paper(
     paper_id: int,
     body: PaperUpdate,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _admin=Depends(get_current_admin),
 ):
     """Update an existing exam paper. Admin role required."""
     result = await paper_service.update_paper(db, paper_id, body)
@@ -68,7 +68,7 @@ async def update_paper(
 async def delete_paper(
     paper_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _admin=Depends(get_current_admin),
 ):
     """Delete an exam paper. Admin role required."""
     await paper_service.delete_paper(db, paper_id)
@@ -80,7 +80,7 @@ async def add_paper_question(
     paper_id: int,
     body: PaperQuestionAdd,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _admin=Depends(get_current_admin),
 ):
     """Add a question to an exam paper. Admin role required."""
     result = await paper_service.add_question(db, paper_id, body)
@@ -92,7 +92,7 @@ async def remove_paper_question(
     paper_id: int,
     question_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _admin=Depends(get_current_admin),
 ):
     """Remove a question from an exam paper. Admin role required."""
     await paper_service.remove_question(db, paper_id, question_id)
@@ -104,7 +104,7 @@ async def update_paper_status(
     paper_id: int,
     body: PaperStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _admin=Depends(get_current_admin),
 ):
     """Update the status of an exam paper (draft/published/archived). Admin role required."""
     result = await paper_service.update_status(db, paper_id, body.status)
@@ -115,7 +115,7 @@ async def update_paper_status(
 async def auto_generate_paper(
     body: AutoGenerateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(get_panel_admin),
+    current_user=Depends(get_current_admin),
 ):
     """Auto-generate an exam paper based on specified criteria. Admin role required."""
     result = await paper_service.auto_generate(db, body, current_user.id)
