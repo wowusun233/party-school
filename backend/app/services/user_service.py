@@ -32,6 +32,7 @@ async def get_users(
     org_id: Optional[int] = None,
     role: Optional[UserRoleEnum] = None,
     status: Optional[UserStatusEnum] = None,
+    org_ids: Optional[list[int]] = None,
 ) -> dict[str, Any]:
     """Return a paginated list of users with org_name joined."""
     query = select(User)
@@ -46,6 +47,8 @@ async def get_users(
         )
     if org_id is not None:
         query = query.where(User.org_id == org_id)
+    if org_ids is not None:
+        query = query.where(User.org_id.in_(org_ids))
     if role is not None:
         query = query.where(User.role == role)
     if status is not None:

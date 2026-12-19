@@ -141,7 +141,7 @@ const STATUS_MAP: Record<string, { label: string; color: string }> = {
 // ─── Page Component ─────────────────────────────────
 const { useToken } = theme
 
-export default function Personnel() {
+export default function Personnel({ embedded = false }: { embedded?: boolean } = {}) {
   // ─── Auth ─────────────────────────────────────────
   const { token } = useToken()
   const user = useAuthStore((s) => s.user)
@@ -297,18 +297,21 @@ export default function Personnel() {
         gender: genderVal,
         phone: values.phone?.trim() || null,
         email: values.email?.trim() || null,
-        org_id: values.org_id ?? null,
-        role: values.role,
         party_join_date: values.party_join_date
           ? values.party_join_date.format('YYYY-MM-DD')
           : null,
         remark: values.remark?.trim() || null,
-        status: values.status || 'active',
+      }
+      // 只有管理员/超管能改账号相关（角色、状态、组织）
+      if (isAdmin) {
+        payload.org_id = values.org_id ?? null
+        payload.role = values.role
+        payload.status = values.status || 'active'
       }
 
       if (editingRecord) {
-        // For edit, only include password if provided
-        if (values.password) {
+        // For edit, only include password if provided（书记无权改密码）
+        if (isAdmin && values.password) {
           payload.password = values.password
         }
         await userAPI.update(editingRecord.id, payload)
@@ -514,16 +517,16 @@ export default function Personnel() {
 
         return (
           <Space size="small" wrap>
+            <Button
+              type="link"
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => openEditModal(record)}
+            >
+              编辑
+            </Button>
             {isAdmin && (
               <>
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<EditOutlined />}
-                  onClick={() => openEditModal(record)}
-                >
-                  编辑
-                </Button>
                 <Popconfirm
                   title="确定重置密码？"
                   description={`将重置 ${record.real_name} 的登录密码`}
@@ -565,16 +568,18 @@ export default function Personnel() {
   // ─── Render ───────────────────────────────────────
   return (
     <div className="page-enter">
-      <PageHeader
-        eyebrow="Personnel / 人员管理"
-        title="全部党员"
-        subtitle={`管理党员账号、组织归属与学习权限，共 ${total} 名成员。`}
-        actions={
-          <Button icon={<ReloadOutlined />} onClick={loadData}>
-            刷新
-          </Button>
-        }
-      />
+      {!embedded && (
+        <PageHeader
+          eyebrow="Personnel / 人员管理"
+          title="全部党员"
+          subtitle={`管理党员账号、组织归属与学习权限，共 ${total} 名成员。`}
+          actions={
+            <Button icon={<ReloadOutlined />} onClick={loadData}>
+              刷新
+            </Button>
+          }
+        />
+      )}
 
       {/* ── Search / Filter Bar ─────────────────── */}
       <div className="filter-bar">
@@ -725,24 +730,26 @@ export default function Personnel() {
           </Row>
 
           <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item
-                name="password"
-                label={editingRecord ? '密码（留空不修改）' : '密码'}
-                rules={
-                  editingRecord
-                    ? []
-                    : [{ required: true, message: '请输入密码' }]
-                }
-              >
-                <Input.Password
-                  placeholder={
-                    editingRecord ? '留空则不修改密码' : '请输入密码'
+            {isAdmin && (
+              <Col span={12}>
+                <Form.Item
+                  name="password"
+                  label={editingRecord ? '密码（留空不修改）' : '密码'}
+                  rules={
+                    editingRecord
+                      ? []
+                      : [{ required: true, message: '请输入密码' }]
                   }
-                  maxLength={32}
-                />
-              </Form.Item>
-            </Col>
+                >
+                  <Input.Password
+                    placeholder={
+                      editingRecord ? '留空则不修改密码' : '请输入密码'
+                    }
+                    maxLength={32}
+                  />
+                </Form.Item>
+              </Col>
+            )}
             <Col span={12}>
               <Form.Item
                 name="phone"
@@ -785,6 +792,7 @@ export default function Personnel() {
               >
                 <Select
                   placeholder="请选择所属组织"
+                  disabled={!isAdmin}
                   showSearch
                   filterOption={(input, option) =>
                     (option?.label ?? '')
@@ -804,7 +812,7 @@ export default function Personnel() {
                 label="角色"
                 rules={[{ required: true, message: '请选择角色' }]}
               >
-                <Select placeholder="请选择角色">
+                <Select placeholder="请选择角色" disabled={!isAdmin}>
                   {Object.entries(ROLE_MAP).map(([key, label]) => (
                     <Select.Option key={key} value={key}>
                       {label}
@@ -816,7 +824,7 @@ export default function Personnel() {
             {editingRecord && (
               <Col span={12}>
                 <Form.Item name="status" label="状态">
-                  <Select>
+                  <Select disabled={!isAdmin}>
                     <Select.Option value="active">正常</Select.Option>
                     <Select.Option value="inactive">停用</Select.Option>
                   </Select>

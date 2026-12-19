@@ -476,7 +476,7 @@ export default function Tasks() {
             setPagination((p) => ({ ...p, page: 1 }))
           }}
         />
-        {isAdmin && (
+        {(isAdmin || user?.role === 'branch_secretary') && (
           <Select
             placeholder="选择组织"
             allowClear
@@ -560,7 +560,7 @@ export default function Tasks() {
             <Input.TextArea rows={3} placeholder="请输入任务描述" />
           </Form.Item>
 
-          {isAdmin && (
+          {(isAdmin || user?.role === 'branch_secretary') && (
           <Form.Item
             name="org_id"
             label="所属组织"

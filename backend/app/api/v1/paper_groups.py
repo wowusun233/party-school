@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_db, get_panel_admin
+from app.dependencies import get_current_admin, get_db, get_panel_admin, get_panel_user
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.paper import (
     PaperGroupDetailResponse,
@@ -31,7 +31,7 @@ async def generate_paper_group(
 async def list_paper_groups(
     params: PaginationParams = Depends(),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     """List all paper groups (paginated). Admin role required."""
     result = await paper_service.get_paper_groups(db, params)
@@ -42,7 +42,7 @@ async def list_paper_groups(
 async def get_paper_group(
     group_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     """Get a single paper group with its blueprint and papers. Admin role required."""
     result = await paper_service.get_paper_group(db, group_id)

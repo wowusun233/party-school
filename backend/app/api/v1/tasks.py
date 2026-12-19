@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_admin, get_current_user, get_admin_or_scope_org, get_db, require_role
@@ -21,6 +21,15 @@ from app.services import task_service
 router = APIRouter(prefix="/tasks", tags=["学习任务"])
 
 
+async def _scope_subtree(db: AsyncSession, scope_org: int | None) -> set[int] | None:
+    """支部书记返回其组织子树 id 集合；管理员返回 None（不限）。"""
+    if scope_org is None:
+        return None
+    from app.services import org_service
+
+    return await org_service.get_subtree_org_ids(db, scope_org)
+
+
 @router.get("/", response_model=PaginatedResponse[TaskResponse])
 async def list_tasks(
     params: PaginationParams = Depends(),
@@ -31,10 +40,12 @@ async def list_tasks(
     _admin=Depends(get_current_admin),
     scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """List learning tasks with filters (paginated). branch_secretary only sees own org."""
-    # branch_secretary is ALWAYS scoped to their own org (ignore any org_id filter)
-    effective_org = scope_org if scope_org is not None else org_id
-    result = await task_service.get_tasks(db, params, org_id=effective_org, keyword=keyword, status=status)
+    """List learning tasks. branch_secretary 可见本组织及下级组织的任务。"""
+    scope_ids = await _scope_subtree(db, scope_org)
+    if scope_ids is not None:
+        ids = [org_id] if (org_id is not None and org_id in scope_ids) else list(scope_ids)
+        return await task_service.get_tasks(db, params, org_ids=ids, keyword=keyword, status=status)
+    result = await task_service.get_tasks(db, params, org_id=org_id, keyword=keyword, status=status)
     return result
 
 
@@ -45,10 +56,13 @@ async def create_task(
     current_user=Depends(get_current_admin),
     scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """Create a new learning task. branch_secretary auto-assigns to own org."""
+    """Create a new learning task. 支部书记可发给本组织及下级组织。"""
     if scope_org is not None:
-        # branch_secretary: force to own org
-        body.org_id = scope_org
+        scope_ids = await _scope_subtree(db, scope_org)
+        if body.org_id is None:
+            body.org_id = scope_org
+        elif body.org_id not in (scope_ids or set()):
+            raise HTTPException(status_code=403, detail="只能给本组织及下级组织发任务")
     elif body.org_id is None:
         # super_admin/admin must select an org
         raise HTTPException(status_code=422, detail="请选择所属组织")
@@ -70,6 +84,14 @@ async def get_task(
 
     # Filter archived/draft content for non-admin users (miniprogram)
     user_role = current_user.role.value if hasattr(current_user.role, 'value') else str(current_user.role)
+    if user_role == UserRoleEnum.branch_secretary.value:
+        from app.core.exceptions import NotFoundException
+        from app.services import org_service
+
+        allowed = await org_service.get_subtree_org_ids(db, current_user.org_id)
+        if not current_user.org_id or result.org_id not in allowed:
+            raise NotFoundException("学习任务不存在")
+        return result
     if user_role not in (UserRoleEnum.super_admin.value, UserRoleEnum.admin.value):
         from app.core.exceptions import NotFoundException
         if not current_user.org_id or current_user.org_id != result.org_id or result.status == "draft":
@@ -89,8 +111,8 @@ async def update_task(
 ):
     """Update a learning task. branch_secretary can only update own org's tasks."""
     task = await task_service.get_task(db, task_id)
-    if scope_org is not None and task.org_id != scope_org:
-        raise HTTPException(status_code=403, detail="只能操作本支部的学习任务")
+    if scope_org is not None and task.org_id not in (await _scope_subtree(db, scope_org) or set()):
+        raise HTTPException(status_code=403, detail="只能操作本组织及下级组织的学习任务")
     result = await task_service.update_task(db, task_id, body)
     return result
 
@@ -104,8 +126,8 @@ async def delete_task(
 ):
     """Delete a learning task. branch_secretary can only delete own org's tasks."""
     task = await task_service.get_task(db, task_id)
-    if scope_org is not None and task.org_id != scope_org:
-        raise HTTPException(status_code=403, detail="只能操作本支部的学习任务")
+    if scope_org is not None and task.org_id not in (await _scope_subtree(db, scope_org) or set()):
+        raise HTTPException(status_code=403, detail="只能操作本组织及下级组织的学习任务")
     await task_service.delete_task(db, task_id)
     return MessageResponse(message="学习任务删除成功")
 
@@ -120,8 +142,8 @@ async def update_task_status(
 ):
     """Update task status. branch_secretary can only modify own org's tasks."""
     task = await task_service.get_task(db, task_id)
-    if scope_org is not None and task.org_id != scope_org:
-        raise HTTPException(status_code=403, detail="只能操作本支部的学习任务")
+    if scope_org is not None and task.org_id not in (await _scope_subtree(db, scope_org) or set()):
+        raise HTTPException(status_code=403, detail="只能操作本组织及下级组织的学习任务")
     result = await task_service.update_task_status(db, task_id, body.status)
     return result
 

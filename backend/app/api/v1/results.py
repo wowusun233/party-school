@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_admin, get_current_user, get_db
+from fastapi import HTTPException
 from app.models.test_result import TestResult
 from app.schemas.common import PaginatedResponse, PaginationParams
 from app.schemas.result import (
@@ -96,9 +97,16 @@ async def get_test_results(
     test_id: int,
     params: PaginationParams = Depends(),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    current_user=Depends(get_current_admin),
 ):
-    """List all results for a given test (paginated). Admin role required."""
+    """List results for a test. 支部书记只能看本组织及下级组织相关考试。"""
+    role = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if role == "branch_secretary":
+        from app.services import org_service, test_service  # noqa: PLC0415
+
+        scope = await org_service.get_subtree_org_ids(db, current_user.org_id)
+        if not await test_service.test_in_scope(db, test_id, scope, current_user.id):
+            raise HTTPException(status_code=403, detail="只能查看本组织及下级组织的考试结果")
     result = await result_service.get_test_results(db, test_id, params)
     return result
 

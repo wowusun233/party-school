@@ -13,6 +13,7 @@ import {
   Switch,
   Spin,
   Empty,
+  Tabs,
 } from 'antd'
 import {
   PlusOutlined,
@@ -28,6 +29,7 @@ import { orgAPI } from '../../services/organization'
 import { ORG_TYPE_MAP } from '../../utils/constants'
 import PageHeader from '../../components/PageHeader'
 import MemberTree from './MemberTree'
+import Personnel from '../Personnel'
 import { useAuthStore } from '../../stores/authStore'
 import StatusPill from '../../components/StatusPill'
 
@@ -120,6 +122,7 @@ export default function Organization() {
   const [form] = Form.useForm<FormValues>()
   const authUser = useAuthStore((s) => s.user)
   const canManageOrg = authUser?.role === 'super_admin' || authUser?.role === 'admin'
+  const [tab, setTab] = useState<'org' | 'people'>('org')
 
   // ─── Data Loading ───────────────────────────────
   const loadData = useCallback(async () => {
@@ -319,10 +322,12 @@ export default function Organization() {
   return (
     <div className="page-enter">
       <PageHeader
-        eyebrow="Organization / 组织管理"
-        title="组织架构"
-        subtitle="维护党委与各支部的层级关系、组织编码与成员归属。"
-        actions={
+        eyebrow="Organization / 组织与人员"
+        title={tab === 'org' ? '组织架构' : '人员管理'}
+        subtitle={tab === 'org'
+          ? '维护党委与各支部的层级关系、组织编码与成员归属；右键组织或成员可查看更多操作。'
+          : '管理党员与支部书记的账号、组织归属与学习权限。'}
+        actions={tab === 'org' ? (
           <>
             <span style={{ fontSize: 12.5, color: 'var(--c-text-muted)' }}>视图</span>
             <Switch
@@ -341,9 +346,20 @@ export default function Organization() {
               </Button>
             )}
           </>
-        }
+        ) : null}
       />
 
+      <Tabs
+        activeKey={tab}
+        onChange={(k) => setTab(k as 'org' | 'people')}
+        items={[
+          { key: 'org', label: '组织管理' },
+          { key: 'people', label: '人员管理' },
+        ]}
+        style={{ marginTop: -10 }}
+      />
+
+      {tab === 'org' && (<>
       {/* ── Search Bar ──────────────────────────── */}
       {viewMode === 'table' && (
         <div className="filter-bar">
@@ -384,7 +400,28 @@ export default function Organization() {
       {/* ── Tree View ───────────────────────────── */}
       {viewMode === 'tree' && (
         <div className="table-card">
-          {loading && !treeData.length ? <Spin /> : <MemberTree tree={treeData} reload={loadData} canManage={canManageOrg} />}
+          {loading && !treeData.length ? <Spin /> : (
+            <MemberTree
+              tree={treeData}
+              reload={loadData}
+              canManage={canManageOrg}
+              onEditOrg={(org) => openEditModal(org as any)}
+              onCreateChild={(org) => {
+                openCreateModal()
+                setTimeout(() => form.setFieldsValue({ parent_id: org.id }), 0)
+              }}
+              onDeleteOrg={(org) => {
+                Modal.confirm({
+                  title: '确定删除组织「' + org.name + '」？',
+                  content: '删除后不可恢复，请确认该组织下无子组织和成员。',
+                  okText: '删除',
+                  okButtonProps: { danger: true },
+                  cancelText: '取消',
+                  onOk: () => handleDelete(org.id),
+                })
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -411,6 +448,9 @@ export default function Organization() {
           />
         </div>
       )}
+      </>)}
+
+      {tab === 'people' && <Personnel embedded />}
 
       {/* ── Create / Edit Modal ────────────────── */}
       <Modal

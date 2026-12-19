@@ -131,3 +131,18 @@
 }
 .secretary-dup .ant-radio-group { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
 .secretary-dup small { display: block; color: #8c6d1f; margin-top: 4px; }
+
+.ctx-menu {
+  position: fixed; z-index: 2000; min-width: 168px;
+  background: #fff; border: 1px solid #d7e3f4; border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(20, 60, 120, 0.18);
+  padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  font-size: 13px;
+}
+.ctx-menu button {
+  text-align: left; background: transparent; border: none; cursor: pointer;
+  padding: 7px 10px; border-radius: 6px; color: #22344d; font-size: 13px;
+}
+.ctx-menu button:hover { background: #eef5ff; }
+.ctx-menu button.danger { color: #c0392b; }
+.ctx-menu button.danger:hover { background: #fdecea; }

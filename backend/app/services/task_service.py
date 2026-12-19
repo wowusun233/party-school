@@ -34,6 +34,7 @@ async def get_tasks(
     org_id: Optional[int] = None,
     status: Optional[TaskStatusEnum] = None,
     keyword: Optional[str] = None,
+    org_ids: Optional[list[int]] = None,
 ) -> dict[str, Any]:
     """Return a paginated list of learning tasks with optional keyword search."""
     query = (
@@ -50,6 +51,8 @@ async def get_tasks(
         query = query.where(LearningTask.title.ilike(f"%{keyword}%"))
     if org_id is not None:
         query = query.where(LearningTask.org_id == org_id)
+    if org_ids is not None:
+        query = query.where(LearningTask.org_id.in_(org_ids))
     if status is not None:
         query = query.where(LearningTask.status == status)
 

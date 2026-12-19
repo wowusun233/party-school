@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_db, get_panel_admin
+from app.dependencies import get_current_admin, get_db, get_panel_admin, get_panel_user
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.paper import (
     AutoGenerateRequest,
@@ -23,7 +23,7 @@ router = APIRouter(prefix="/papers", tags=["试卷管理"])
 async def list_papers(
     params: PaginationParams = Depends(),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     """List all exam papers (paginated). Admin role required."""
     result = await paper_service.get_papers(db, params)
@@ -45,7 +45,7 @@ async def create_paper(
 async def get_paper(
     paper_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_panel_admin),
+    _user=Depends(get_panel_user),
 ):
     """Get a single exam paper with its questions (detailed). Admin role required."""
     result = await paper_service.get_paper(db, paper_id)

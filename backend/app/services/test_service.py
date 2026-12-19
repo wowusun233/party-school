@@ -2,7 +2,7 @@
 
 from typing import Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -54,8 +54,10 @@ async def get_tests(
     db: AsyncSession,
     params: PaginationParams,
     status: Optional[TestStatusEnum] = None,
+    scope_org_ids: Optional[set[int]] = None,
+    creator_id: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Return a paginated list of tests."""
+    """Return a paginated list of tests. scope_org_ids 限定支部书记可见范围。"""
     query = (
         select(Test)
         .options(
@@ -67,6 +69,26 @@ async def get_tests(
 
     if status is not None:
         query = query.where(Test.status == status)
+
+    if scope_org_ids is not None:
+        org_ids = list(scope_org_ids) or [-1]
+        in_scope_users = select(User.id).where(User.org_id.in_(org_ids))
+        assigned_ids = select(TestAssignment.test_id).where(
+            or_(
+                and_(
+                    TestAssignment.assignee_type == AssigneeTypeEnum.org,
+                    TestAssignment.assignee_id.in_(org_ids),
+                ),
+                and_(
+                    TestAssignment.assignee_type == AssigneeTypeEnum.user,
+                    TestAssignment.assignee_id.in_(in_scope_users),
+                ),
+            )
+        )
+        conds = [Test.id.in_(assigned_ids)]
+        if creator_id is not None:
+            conds.append(Test.created_by == creator_id)
+        query = query.where(or_(*conds))
 
     # Sort: practice test (自主练习) first, then by created_at desc
     query = query.order_by(
@@ -131,6 +153,31 @@ async def get_test(db: AsyncSession, test_id: int) -> Test:
     if test is None:
         raise NotFoundException("考试不存在")
     return test
+
+
+async def test_in_scope(
+    db: AsyncSession,
+    test_id: int,
+    scope_org_ids: set[int],
+    user_id: Optional[int] = None,
+) -> bool:
+    """支部书记能否管理该考试：自己创建，或发给了本组织/下级组织/其人员。"""
+    try:
+        test = await get_test(db, test_id)
+    except NotFoundException:
+        return False
+    if user_id is not None and getattr(test, "created_by", None) == user_id:
+        return True
+    org_ids = set(scope_org_ids or set())
+    for a in test.assignments or []:
+        t = a.assignee_type.value if hasattr(a.assignee_type, "value") else str(a.assignee_type)
+        if t == "org" and a.assignee_id in org_ids:
+            return True
+        if t == "user":
+            u = await db.get(User, a.assignee_id)
+            if u is not None and u.org_id in org_ids:
+                return True
+    return False
 
 
 async def create_test(

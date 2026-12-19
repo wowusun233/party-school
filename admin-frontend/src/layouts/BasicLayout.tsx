@@ -26,13 +26,12 @@ const { Header, Content } = Layout
 /* ── 模块定义：顺序与角色可见性与原侧边栏保持一致 ──────── */
 const menuItems = [
   { key: '/', icon: <DashboardOutlined />, label: '仪表盘', roles: ['super_admin', 'admin', 'branch_secretary'] },
-  { key: '/organization', icon: <TeamOutlined />, label: '组织管理', roles: ['super_admin', 'admin', 'branch_secretary'] },
-  { key: '/personnel', icon: <UserOutlined />, label: '人员管理', roles: ['super_admin', 'admin', 'branch_secretary'] },
+  { key: '/organization', icon: <TeamOutlined />, label: '组织与人员', roles: ['super_admin', 'admin', 'branch_secretary'] },
   { key: '/content', icon: <BookOutlined />, label: '内容管理', roles: ['super_admin', 'admin'] },
   { key: '/tasks', icon: <FileTextOutlined />, label: '学习任务', roles: ['super_admin', 'admin', 'branch_secretary'] },
   { key: '/question-bank', icon: <QuestionCircleOutlined />, label: '题库管理', roles: ['super_admin', 'admin'] },
   { key: '/exam-papers', icon: <FileProtectOutlined />, label: '试卷管理', roles: ['super_admin', 'admin'] },
-  { key: '/tests', icon: <FormOutlined />, label: '考试管理', roles: ['super_admin', 'admin'] },
+  { key: '/tests', icon: <FormOutlined />, label: '考试管理', roles: ['super_admin', 'admin', 'branch_secretary'] },
   { key: '/statistics', icon: <BarChartOutlined />, label: '数据统计', roles: ['super_admin', 'admin', 'branch_secretary'] },
   { key: '/ai-query', icon: <RobotOutlined />, label: 'AI查询', roles: ['super_admin', 'admin'] },
 ]

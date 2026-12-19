@@ -45,6 +45,26 @@ def filter_tree_by_org(tree: list[dict], org_id: int) -> list[dict]:
     return []
 
 
+async def get_subtree_org_ids(db: AsyncSession, root_org_id: Optional[int]) -> set[int]:
+    """返回 root 自身及其所有下级组织的 id 集合。"""
+    if root_org_id is None:
+        return set()
+    rows = (await db.execute(select(Organization.id, Organization.parent_id))).all()
+    children: dict[int, list[int]] = {}
+    for oid, pid in rows:
+        if pid is not None:
+            children.setdefault(pid, []).append(oid)
+    ids: set[int] = {root_org_id}
+    stack = [root_org_id]
+    while stack:
+        cur = stack.pop()
+        for cid in children.get(cur, []):
+            if cid not in ids:
+                ids.add(cid)
+                stack.append(cid)
+    return ids
+
+
 async def org_in_subtree(db: AsyncSession, root_org_id: Optional[int], target_org_id: Optional[int]) -> bool:
     """target 是否就是 root，或位于 root 的下级组织中。"""
     if root_org_id is None or target_org_id is None:

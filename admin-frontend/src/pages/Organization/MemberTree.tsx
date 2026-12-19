@@ -4,6 +4,7 @@ import dayjs from 'dayjs'
 import { ApartmentOutlined, BankOutlined, HolderOutlined, MinusOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { orgAPI, type Member } from '../../services/organization'
 import { userAPI } from '../../services/user'
+import { useAuthStore } from '../../stores/authStore'
 import { ORG_TYPE_MAP, ROLE_MAP } from '../../utils/constants'
 import { layout, MapCanvas, place, type Org } from './OrgMap'
 import './members.css'
@@ -11,12 +12,13 @@ import './members.css'
 type Transfer = { source: Org; member: Member }
 const pageSize = 60
 
-function GroupMembers({ org, onDrag, onOpen, onAddSecretary, canDrag, cols }: {
+function GroupMembers({ org, onDrag, onOpen, onAddSecretary, onContext, canDrag, cols }: {
   cols: number
   org: Org
   onDrag: (item?: Transfer) => void
   onOpen: (item: Transfer) => void
   onAddSecretary?: (org: Org) => void
+  onContext?: (item: Transfer, e: React.MouseEvent) => void
   canDrag: boolean
 }) {
   const [keyword, setKeyword] = useState('')
@@ -85,6 +87,7 @@ function GroupMembers({ org, onDrag, onOpen, onAddSecretary, canDrag, cols }: {
           title={description + (canDrag ? '。点击查看档案，拖到其他组织可调动' : '。点击查看档案')}
           aria-label={'查看档案 ' + description}
           onClick={() => onOpen({ source: org, member: m })}
+          onContextMenu={e => { e.preventDefault(); e.stopPropagation(); onContext?.({ source: org, member: m }, e) }}
           onDragStart={event => {
             if (!canDrag) return
             event.dataTransfer.effectAllowed = 'move'
@@ -107,7 +110,14 @@ function GroupMembers({ org, onDrag, onOpen, onAddSecretary, canDrag, cols }: {
   </>
 }
 
-export default function MemberTree({ tree, reload, canManage = true }: { tree: Org[]; reload: () => Promise<void>; canManage?: boolean }) {
+export default function MemberTree({ tree, reload, canManage = true, onEditOrg, onCreateChild, onDeleteOrg }: {
+  tree: Org[]
+  reload: () => Promise<void>
+  canManage?: boolean
+  onEditOrg?: (org: Org) => void
+  onCreateChild?: (org: Org) => void
+  onDeleteOrg?: (org: Org) => void
+}) {
   const ids = useMemo(() => {
     function collect(list: Org[]): number[] {
       return list.flatMap(org => [org.id, ...collect(org.children || [])])
@@ -134,6 +144,72 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
   const [savingSecretary, setSavingSecretary] = useState(false)
   const [duplicates, setDuplicates] = useState<any[]>([])
   const [reuseExisting, setReuseExisting] = useState(true)
+  const authUser = useAuthStore((s) => s.user)
+  const isSuperAdmin = authUser?.role === 'super_admin'
+  const [ctx, setCtx] = useState<
+    | { kind: 'org'; x: number; y: number; org: Org }
+    | { kind: 'member'; x: number; y: number; org: Org; member: Member }
+  >()
+
+  useEffect(() => {
+    if (!ctx) return
+    const close = () => setCtx(undefined)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    window.addEventListener('mousedown', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [ctx])
+
+  function toggleOrg(org: Org) {
+    setOpened(keys => keys.includes(org.id) ? keys.filter(k => k !== org.id) : [...keys, org.id])
+  }
+
+  async function setMemberSecretary(m: Member) {
+    try {
+      await userAPI.update(m.id, { role: 'branch_secretary' })
+      message.success(m.real_name + ' 已设为支部书记')
+      await reload()
+    } catch (e) { message.error(e instanceof Error ? e.message : '设置失败') }
+  }
+
+  async function toggleMemberStatus(m: Member) {
+    const next = m.status === 'inactive' ? 'active' : 'inactive'
+    try {
+      await userAPI.update(m.id, { status: next })
+      message.success(m.real_name + (next === 'active' ? ' 已启用' : ' 已停用'))
+      await reload()
+    } catch (e) { message.error(e instanceof Error ? e.message : '操作失败') }
+  }
+
+  async function resetMemberPassword(m: Member) {
+    try {
+      const res: any = await userAPI.resetPassword(m.id)
+      Modal.success({
+        title: '密码已重置',
+        content: (res?.message || '密码已重置') + '（请转告 ' + m.real_name + ' 并提醒尽快修改）',
+      })
+    } catch (e) { message.error(e instanceof Error ? e.message : '重置失败') }
+  }
+
+  function removeMember(m: Member) {
+    Modal.confirm({
+      title: '确定删除成员「' + m.real_name + '」？',
+      content: '将删除该账号及其学习记录、考试记录，删除后不可恢复。',
+      okText: '删除', okButtonProps: { danger: true }, cancelText: '取消',
+      onOk: async () => {
+        try {
+          await userAPI.delete(m.id)
+          message.success('已删除 ' + m.real_name)
+          await reload()
+        } catch (e) { message.error(e instanceof Error ? e.message : '删除失败') }
+      },
+    })
+  }
 
   function drag(item?: Transfer) {
     setDragging(item)
@@ -327,6 +403,11 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
               setDraggingOrg(org)
             }}
             onDragEnd={() => { setDraggingOrg(undefined); setOver(undefined) }}
+            onContextMenu={e => {
+              e.preventDefault()
+              e.stopPropagation()
+              setCtx({ kind: 'org', x: e.clientX, y: e.clientY, org })
+            }}
             onClick={() => setOpened(keys => group ? keys.filter(k => k !== org.id) : [...keys, org.id])}>
             <span className="org-symbol">{org.org_type === 'party_committee' ? <BankOutlined /> : <ApartmentOutlined />}</span>
             <span className="org-info">
@@ -342,7 +423,12 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
             <i className={'map-port ' + (parent ? 'top' : 'left')} />
             <GroupMembers key={org.id + '-' + org.member_count} org={org} cols={cols} onDrag={drag}
               onOpen={openProfile} canDrag={canManage}
-              onAddSecretary={canManage ? (target: Org) => { secretaryForm.resetFields(); setCreatingFor(target) } : undefined} />
+              onContext={(item, e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                setCtx({ kind: 'member', x: e.clientX, y: e.clientY, org: item.source, member: item.member })
+              }}
+              onAddSecretary={canManage ? (target: Org) => { secretaryForm.resetFields(); setDuplicates([]); setReuseExisting(true); setCreatingFor(target) } : undefined} />
           </section>}
         </Fragment>
       })}
@@ -517,5 +603,83 @@ export default function MemberTree({ tree, reload, canManage = true }: { tree: O
         </Form>
       </>}
     </Modal>
+
+    {ctx && (
+      <div
+        className="ctx-menu"
+        style={{
+          left: Math.min(ctx.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 190),
+          top: Math.min(ctx.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 260),
+        }}
+        onMouseDown={e => e.stopPropagation()}
+        onContextMenu={e => e.preventDefault()}
+      >
+        {ctx.kind === 'org' ? (
+          <>
+            <button type="button" onClick={() => { toggleOrg(ctx.org); setCtx(undefined) }}>
+              {opened.includes(ctx.org.id) ? '收起成员' : '展开成员'}
+            </button>
+            {canManage && (
+              <>
+                <button type="button" onClick={() => {
+                  const o = ctx.org; setCtx(undefined)
+                  secretaryForm.resetFields(); setDuplicates([]); setReuseExisting(true); setCreatingFor(o)
+                }}>创建书记账号</button>
+                {onCreateChild && (
+                  <button type="button" onClick={() => { const o = ctx.org; setCtx(undefined); onCreateChild(o) }}>
+                    新建下级组织
+                  </button>
+                )}
+                {onEditOrg && (
+                  <button type="button" onClick={() => { const o = ctx.org; setCtx(undefined); onEditOrg(o) }}>
+                    编辑组织
+                  </button>
+                )}
+                {onDeleteOrg && (
+                  <button type="button" className="danger" onClick={() => { const o = ctx.org; setCtx(undefined); onDeleteOrg(o) }}>
+                    删除组织
+                  </button>
+                )}
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <button type="button" onClick={() => {
+              const { org: o, member: m } = ctx; setCtx(undefined); void openProfile({ source: o, member: m })
+            }}>查看 / 编辑档案</button>
+            {canManage && (
+              <>
+                {ctx.member.role === 'member' && (
+                  <button type="button" onClick={() => {
+                    const m = ctx.member; setCtx(undefined); void setMemberSecretary(m)
+                  }}>设为支部书记</button>
+                )}
+                {ctx.member.role !== 'super_admin' && (
+                  <button type="button" onClick={() => {
+                    const { org: o, member: m } = ctx; setCtx(undefined); choose({ source: o, member: m })
+                  }}>调动到其他组织</button>
+                )}
+                {ctx.member.role !== 'super_admin' && (
+                  <button type="button" onClick={() => {
+                    const m = ctx.member; setCtx(undefined); void resetMemberPassword(m)
+                  }}>重置密码</button>
+                )}
+                {ctx.member.role !== 'super_admin' && (
+                  <button type="button" onClick={() => {
+                    const m = ctx.member; setCtx(undefined); void toggleMemberStatus(m)
+                  }}>{ctx.member.status === 'inactive' ? '启用账号' : '停用账号'}</button>
+                )}
+                {isSuperAdmin && ctx.member.role !== 'super_admin' && (
+                  <button type="button" className="danger" onClick={() => {
+                    const m = ctx.member; setCtx(undefined); removeMember(m)
+                  }}>删除成员</button>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    )}
   </>
 }

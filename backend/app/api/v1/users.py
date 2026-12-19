@@ -36,10 +36,14 @@ async def list_users(
     _admin=Depends(get_current_admin),
     scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """List users with optional filters (paginated). branch_secretary only sees their own org."""
-    # branch_secretary is ALWAYS scoped to their own org (ignore any org_id filter)
-    effective_org = scope_org if scope_org is not None else org_id
-    result = await user_service.get_users(db, params, keyword=keyword, org_id=effective_org, role=role, status=status)
+    """List users. branch_secretary 可见本组织及下级组织的人员。"""
+    if scope_org is not None:
+        from app.services import org_service  # noqa: PLC0415
+
+        allowed = await org_service.get_subtree_org_ids(db, scope_org)
+        ids = [org_id] if (org_id is not None and org_id in allowed) else list(allowed)
+        return await user_service.get_users(db, params, keyword=keyword, org_ids=ids, role=role, status=status)
+    result = await user_service.get_users(db, params, keyword=keyword, org_id=org_id, role=role, status=status)
     return result
 
 
@@ -161,5 +165,5 @@ async def reset_user_password(
     _admin=Depends(require_role("super_admin", "admin")),
 ):
     """Reset a user's password. super_admin / admin only."""
-    new_password = await user_service.reset_password(db, user_id)
-    return MessageResponse(message=f"密码已重置，新密码为: {new_password}")
+    result = await user_service.reset_password(db, user_id)
+    return MessageResponse(message=f"密码已重置，新密码为: {result.get('new_password', '')}")
