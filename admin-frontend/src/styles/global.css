@@ -187,17 +187,7 @@ body {
   color: var(--c-text-muted);
 }
 
-/* ============================================================
-   指标卡左侧彩条
-   由 Statistics / Dashboard 等页面以 className 使用。
-   注意：原型设计为「左侧 2px 竖条」；此处保持向后兼容的类名，
-   JSX 结构升级为 .stat-card 后由 .stat-card::before 统一绘制。
-   ============================================================ */
-/* ============================================================
-   旧版指标卡类名（Statistics 内层仍以 className 使用）
-   原实现只有 2px 左边框；此处补齐新设计系统的内边距、圆角与描边，
-   使其与 components/StatCard.tsx 的观感一致。
-   ============================================================ */
+/* 旧版指标卡类名（保留兼容） */
 .stat-card-blue,
 .stat-card-green,
 .stat-card-gold,
@@ -268,22 +258,24 @@ body {
   color: var(--c-text-heading);
 }
 
-/* ============================================================
-   指标卡（配合 components/StatCard.tsx）
-   左侧 2px 彩条 + 左标签右大号衬线数字
-   ============================================================ */
+/* 仪表盘与数据统计共用的指标卡（components/StatCard.tsx） */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .stat-card {
-  position: relative;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--r-card);
-  padding: 20px 20px 18px 23px;
+  padding: 20px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 14px;
-  min-height: 92px;
-  overflow: hidden;
+  min-height: 102px;
+  min-width: 0;
   transition: border-color 0.18s;
 }
 
@@ -291,34 +283,44 @@ body {
   border-color: #cfdae6;
 }
 
-/* 左侧彩条由 --stat-bar 变量驱动，由 StatCard 组件按 accent 注入 */
-.stat-card::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--stat-bar, var(--c-primary));
+.stat-card-icon,
+.dashboard-shortcuts .anticon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  color: var(--stat-accent, var(--c-primary));
+  background: var(--c-primary-soft);
+  background: color-mix(in srgb, currentColor 11%, white);
+  font-size: 22px;
 }
 
 .stat-card-label {
-  font-size: 12.5px;
-  color: var(--c-text-muted);
+  flex: 1;
+  min-width: 5em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--c-text-heading);
   line-height: 1.5;
 }
 
 .stat-card-label i {
   display: block;
+  white-space: pre-line;
   font-style: normal;
-  font-size: 11px;
-  color: var(--c-text-faint);
-  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-text-muted);
+  margin-top: 6px;
 }
 
 .stat-card-num {
+  margin-left: auto;
   font-family: var(--font-serif);
-  font-size: 44px;
+  font-size: clamp(30px, 2.5vw, 40px);
   font-weight: 500;
   line-height: 1;
   letter-spacing: -0.01em;
@@ -334,26 +336,31 @@ body {
   color: var(--c-text-muted);
 }
 
-/* 指标卡栅格：默认 4 列，窄屏自动降列 */
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
+@media (min-width: 1110px) and (max-width: 1399px) {
+  .stat-card { padding: 14px; gap: 9px }
+  .stat-card-icon { width: 36px; height: 36px; font-size: 19px }
+  .stat-card-num { font-size: 2.35vw }
+  .stat-card-num small { font-size: 16px }
 }
 
-@media (max-width: 1280px) {
-  .stat-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
+@media (max-width: 1109px) {
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
-@media (max-width: 940px) {
-  .stat-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .stat-card-num {
-    font-size: 36px;
-  }
+/* 手机端将图标和数值排在标题下方，保留完整的指标说明。 */
+@media (max-width: 680px) {
+  .stat-grid { gap: 10px }
+  .stat-card { min-height: 0; padding: 12px 10px; gap: 10px 4px; align-content: space-between }
+  .stat-card-label { flex-basis: 100%; order: -1; min-width: 0 }
+  .stat-card-icon { width: 30px; height: 30px; border-radius: 10px; font-size: 17px }
+  .stat-card-num { font-size: clamp(23px, 7vw, 29px) }
+  .stat-card-num small { font-size: 15px }
+}
+
+body[data-care^="large"] .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+body[data-care^="large"] .stat-card-label { min-width: min(100%, 7em) }
+@media (max-width: 820px) {
+  body[data-care^="large"] .stat-grid { grid-template-columns: minmax(0, 1fr) }
 }
 
 /* ── 筛选栏：一张白色圆角卡，控件统一 34px ─────────────── */

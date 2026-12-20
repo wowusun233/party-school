@@ -24,10 +24,6 @@
 }
 .statistics-scope > span:last-child { font-weight: 400; color: var(--c-text-muted) }
 .statistics-scope > span:last-child::before { content: '·'; margin-inline-end: 8px }
-.statistics-page .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) }
-.statistics-page .stat-card { padding: 18px 16px 18px 21px }
-.statistics-page .stat-card-label i { color: var(--c-text-muted) }
-.statistics-page .stat-card-num { font-size: clamp(26px, 2.4vw, 36px) }
 .statistics-tabs { margin-top: 14px }
 .statistics-tabs > .ant-tabs-nav .ant-tabs-tab { font-size: 15px; font-weight: 500 }
 .statistics-grid {
@@ -114,13 +110,7 @@ body[data-care="large"] .statistics-bars li { grid-template-columns: 1.7em minma
 body[data-care="large"] .statistics-bars strong { grid-column: 2; text-align: left }
 body[data-care="large"] .statistics-bars li > div > span,
 body[data-care="large"] .statistics-bars button span:first-child { white-space: normal; overflow-wrap: anywhere }
-@media (max-width: 1100px) {
-  .statistics-page .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-}
 @media (max-width: 640px) {
-  .statistics-page .stat-grid { gap: 8px }
-  .statistics-page .stat-card { padding: 12px 8px 12px 14px }
-  .statistics-page .stat-card-label { width: 100% }
   .statistics-page .page-head-actions { width: 100%; justify-content: flex-start }
   .statistics-page .statistics-select { flex: auto }
   .statistics-panel { padding: 16px 12px }
@@ -140,7 +130,4 @@ body[data-care="large"] .statistics-panel .ant-segmented-item-label {
 }
 body[data-care="large"] .statistics-panel .ant-table-content > table {
   min-width: max(100%, calc(32 * var(--care-size)));
-}
-@media (max-width: 500px) {
-  body[data-care="large"] .statistics-page .stat-grid { grid-template-columns: minmax(0, 1fr) }
 }

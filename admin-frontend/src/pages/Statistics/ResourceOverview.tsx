@@ -1,4 +1,6 @@
 import { Card, Col, Row, Skeleton, theme } from 'antd'
+import { ApartmentOutlined, BookOutlined, FileTextOutlined, QuestionCircleOutlined } from '@ant-design/icons'
+import StatCard, { type StatCardProps } from '../../components/StatCard'
 import { useMetricResource } from '../../hooks/useMetricResource'
 import { MetricFailure } from '../../components/MetricFeedback'
 import { statisticsAPI } from '../../services/statistics'
@@ -46,94 +48,48 @@ export default function ResourceOverview() {
   )
   if (!data) return null
 
-  const cells = [
+  const cells: StatCardProps[] = [
     {
-      title: '已发布学习内容',
+      icon: <BookOutlined />,
+      label: '已发布学习内容',
       value: data.content_total,
-      unit: '篇',
-      detail: `${breakdown(data.content_by_type)}\n公共 ${data.content_public} · 非公开 ${Math.max(
+      suffix: '篇',
+      hint: `${breakdown(data.content_by_type)}\n公共 ${data.content_public} · 非公开 ${Math.max(
         0,
         data.content_total - data.content_public,
       )}`,
-      accent: token.colorPrimary,
     },
     {
-      title: '题库题目',
+      icon: <QuestionCircleOutlined />,
+      label: '题库题目',
       value: data.question_total,
-      unit: '题',
-      detail: breakdown(data.question_by_type),
-      accent: '#2F86C6',
+      suffix: '题',
+      hint: breakdown(data.question_by_type),
+      accent: 'sky',
     },
     {
-      title: '试卷 / 学习任务',
+      icon: <FileTextOutlined />,
+      label: '试卷 / 学习任务',
       value: data.paper_total,
-      unit: '套',
-      detail: `学习任务 ${data.task_total} 项`,
-      accent: '#2E7D5B',
+      suffix: '套',
+      hint: `学习任务 ${data.task_total} 项`,
+      accent: 'green',
     },
     {
-      title: '组织 / 学员',
+      icon: <ApartmentOutlined />,
+      label: '组织 / 学员',
       value: data.org_total,
-      unit: '个',
-      detail: `在用学员 ${data.member_total} 人`,
-      accent: '#B8860B',
+      suffix: '个',
+      hint: `在用学员 ${data.member_total} 人`,
+      accent: 'gold',
     },
   ]
 
   return (
     <Card title="全校资源与题库概览" style={{ marginTop: 16 }} styles={{ body: { paddingTop: 20 } }}>
-      <Row gutter={[16, 16]}>
-        {cells.map((c) => (
-          <Col xs={24} sm={12} xl={6} key={c.title}>
-            <div
-              style={{
-                border: `1px solid ${token.colorBorderSecondary}`,
-                borderLeft: `2px solid ${c.accent}`,
-                borderRadius: token.borderRadiusLG,
-                padding: '16px 18px',
-                height: '100%',
-              }}
-            >
-              <div style={{ fontSize: 12.5, color: token.colorTextSecondary }}>{c.title}</div>
-              <div
-                style={{
-                  fontFamily: 'var(--font-serif)',
-                  fontSize: 26,
-                  fontWeight: 500,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: token.colorTextHeading,
-                  marginTop: 8,
-                  lineHeight: 1,
-                }}
-              >
-                {c.value}
-                <small
-                  style={{
-                    fontFamily: 'inherit',
-                    fontSize: 12.5,
-                    color: token.colorTextSecondary,
-                    marginLeft: 3,
-                    fontWeight: 400,
-                  }}
-                >
-                  {c.unit}
-                </small>
-              </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: token.colorTextTertiary,
-                  marginTop: 8,
-                  lineHeight: 1.7,
-                  whiteSpace: 'pre-line',
-                }}
-              >
-                {c.detail}
-              </div>
-            </div>
-          </Col>
-        ))}
-      </Row>
+      <div className="stat-grid">
+        {cells.map(card => <StatCard key={card.label} {...card} />)}
+      </div>
 
       {data.top_categories.length > 0 && (
         <div style={{ marginTop: 18 }}>

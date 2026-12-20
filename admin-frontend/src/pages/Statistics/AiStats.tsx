@@ -18,11 +18,13 @@
  *    这不是 bug，是"日志从那时才开始记"。上线初期数少是正常的。
  */
 import { useEffect, useState } from 'react'
-import { Card, Col, Empty, Row, Select, Skeleton, Statistic, Table, theme } from 'antd'
+import { Card, Col, Empty, Row, Select, Skeleton, Table, theme } from 'antd'
+import { CheckCircleOutlined, ClockCircleOutlined, RobotOutlined, TeamOutlined } from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
 import { statisticsAPI } from '../../services/statistics'
 import { useAuthStore } from '../../stores/authStore'
 import { MetricFailure } from '../../components/MetricFeedback'
+import StatCard from '../../components/StatCard'
 
 interface SourceRow {
   key: string
@@ -168,36 +170,18 @@ export default function AiStats({ orgId }: { orgId?: number }) {
 
   return (
     <>
-      <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-        <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic
-              title={`AI 调用总次数（近 ${data.days} 天）`}
-              value={data.total}
-              suffix="次"
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="使用 AI 的学员" value={data.ai_users} suffix="人" />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="对话与问数成功率"
-              value={data.conversation_count ? data.success_rate : '—'}
-              suffix={data.conversation_count ? '%' : undefined} />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} xl={6}>
-          <Card>
-            <Statistic title="对话与问数平均响应时间"
-              value={data.avg_elapsed_ms || '—'}
-              suffix={data.avg_elapsed_ms ? '毫秒' : undefined} />
-          </Card>
-        </Col>
-      </Row>
+      <div className="stat-grid" style={{ marginTop: 16 }}>
+        <StatCard icon={<RobotOutlined />} label="AI 调用总次数" hint={`近 ${data.days} 天`}
+          value={data.total.toLocaleString('zh-CN')} suffix="次" />
+        <StatCard icon={<TeamOutlined />} accent="sky" label="使用 AI 的学员"
+          value={data.ai_users.toLocaleString('zh-CN')} suffix="人" />
+        <StatCard icon={<CheckCircleOutlined />} accent="green" label="对话与问数成功率"
+          value={data.conversation_count ? data.success_rate : '—'}
+          suffix={data.conversation_count ? '%' : undefined} />
+        <StatCard icon={<ClockCircleOutlined />} accent="gold" label="对话与问数平均响应时间"
+          value={data.avg_elapsed_ms ? data.avg_elapsed_ms.toLocaleString('zh-CN') : '—'}
+          suffix={data.avg_elapsed_ms ? '毫秒' : undefined} />
+      </div>
 
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         <Col xs={24} xl={15}>

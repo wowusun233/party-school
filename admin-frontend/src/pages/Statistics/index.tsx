@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { App, Button, Result, Select, Skeleton, Tabs } from 'antd'
-import { ApartmentOutlined, ExportOutlined, LockOutlined } from '@ant-design/icons'
+import { ApartmentOutlined, BarChartOutlined, ExportOutlined, FileDoneOutlined, LockOutlined } from '@ant-design/icons'
 import { useAuthStore, type User } from '../../stores/authStore'
 import { orgAPI } from '../../services/organization'
 import { statisticsAPI, type OverviewStats } from '../../services/statistics'
 import { useMetricResource } from '../../hooks/useMetricResource'
 import PageHeader from '../../components/PageHeader'
-import StatCard, { type StatCardProps } from '../../components/StatCard'
+import StatCard, { overviewCardStyles, type StatCardProps } from '../../components/StatCard'
 import { MetricFailure } from '../../components/MetricFeedback'
 import ResourceOverview from './ResourceOverview'
 import StudentLearning from './StudentLearning'
@@ -47,25 +47,28 @@ function metricCards(data: OverviewStats | null, exam: boolean): StatCardProps[]
   const total = data?.learning_record_count
   const completed = data?.completed_record_count
   const members: StatCardProps = {
+    ...overviewCardStyles.total_users,
     label: '在用学员', hint: '党员及支部书记', value: data?.total_users ?? '—', suffix: '人',
   }
   const passRate: StatCardProps = {
-    label: '正式考试通过率', accent: 'green',
+    ...overviewCardStyles.pass_rate,
+    label: '正式考试通过率',
     hint: data && data.pass_rate == null ? '暂无已判定成绩' : '按人、按场去重',
     value: data?.pass_rate?.toFixed(1) ?? '—', suffix: data?.pass_rate == null ? undefined : '%',
   }
   return exam ? [
     members,
-    { label: '正式考试计分人次', value: data?.total_exams ?? '—', hint: '同一人每场计一次', accent: 'sky' },
-    { label: '正式考试均分', value: data?.avg_score?.toFixed(1) ?? '—',
-      suffix: data?.avg_score == null ? undefined : '分', hint: '每场最高分折算百分制', accent: 'gold' },
+    { icon: <FileDoneOutlined />, accent: 'sky', label: '正式考试计分人次',
+      value: data?.total_exams ?? '—', hint: '同一人每场计一次' },
+    { icon: <BarChartOutlined />, accent: 'gold', label: '正式考试均分', value: data?.avg_score?.toFixed(1) ?? '—',
+      suffix: data?.avg_score == null ? undefined : '分', hint: '每场最高分折算百分制' },
     passRate,
   ] : [
     members,
-    { label: '近 30 天活跃', value: data?.active_users ?? '—', suffix: '人', accent: 'sky',
+    { ...overviewCardStyles.active_users, label: '近 30 天活跃', value: data?.active_users ?? '—', suffix: '人',
       hint: data?.total_users ? '占在用学员 ' + (100 * data.active_users / data.total_users).toFixed(1) + '%' : '有有效学习时长的学员' },
-    { label: '学习记录完成率', value: data && total ? data.completion_rate.toFixed(1) : '—',
-      suffix: total ? '%' : undefined, accent: 'gold',
+    { ...overviewCardStyles.completion_rate, label: '学习记录完成率', value: data && total ? data.completion_rate.toFixed(1) : '—',
+      suffix: total ? '%' : undefined,
       hint: total && completed != null ? '已完成 ' + completed + ' / ' + total + ' 条' : total === 0 ? '暂无学习记录' : '已完成记录占比' },
     passRate,
   ]

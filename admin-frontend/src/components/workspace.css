@@ -45,19 +45,8 @@
   border-radius: var(--r-card);
 }
 .panel-shell .stat-card {
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 8px;
-  background-image: linear-gradient(120deg, #ffffff38, color-mix(in srgb, var(--stat-bar, #1b4f8a) 6%, transparent));
+  background-image: linear-gradient(120deg, #ffffff38, color-mix(in srgb, var(--stat-accent, #1b4f8a) 6%, transparent));
 }
-.panel-shell .stat-card::before {
-  inset: 20px auto 20px 0;
-  width: 4px;
-  border-radius: 0 6px 6px 0;
-}
-.panel-shell .stat-card-label { font-size: 14px; font-weight: 600 }
-.panel-shell .stat-card-label i { font-size: 12px; font-weight: 400 }
-.panel-shell .stat-card-num { font-size: clamp(32px, 2.8vw, 42px) }
 
 .panel-shell .table-card .ant-table { background: #ffffffa8 }
 .panel-shell .ant-table-wrapper .ant-table-thead > tr > th {
@@ -124,12 +113,7 @@
   margin: 5px 0 20px;
 }
 
-@media (max-width: 1280px) {
-  .panel-shell .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-}
 @media (max-width: 680px) {
-  .panel-shell .stat-grid { grid-template-columns: minmax(0, 1fr); gap: 10px }
-  .panel-shell .stat-card { min-height: 78px; padding: 14px 16px }
   .panel-shell .page-title { font-size: 27px }
   .panel-shell .ant-table-content { overflow-x: auto }
   .panel-shell .filter-bar { padding: 12px }

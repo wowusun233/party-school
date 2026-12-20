@@ -1,15 +1,18 @@
-/**
- * 指标卡：左侧 2px 彩条 + 左标签右大号衬线数字
- *
- * 视觉基准 docs/ui-redesign/prototype.html
- * 数字用思源宋体 tabular-nums，字号随 stat-grid 列数自适应。
- */
 import type { CSSProperties, ReactNode } from 'react'
+import { AuditOutlined, CheckCircleOutlined, TeamOutlined, ThunderboltOutlined } from '@ant-design/icons'
 
 export type StatAccent = 'blue' | 'sky' | 'green' | 'gold' | 'red'
 
+/** 同一项指标在仪表盘和数据统计中使用相同的图标和颜色。 */
+export const overviewCardStyles = {
+  total_users: { icon: <TeamOutlined />, accent: 'blue' },
+  active_users: { icon: <ThunderboltOutlined />, accent: 'sky' },
+  completion_rate: { icon: <CheckCircleOutlined />, accent: 'green' },
+  pass_rate: { icon: <AuditOutlined />, accent: 'red' },
+} as const
+
 export interface StatCardProps {
-  icon?: ReactNode
+  icon: ReactNode
   /** 主标签，如「总成员数」 */
   label: string
   /** 副标签，说明统计口径 */
@@ -30,7 +33,7 @@ const ACCENT_COLOR: Record<StatAccent, string> = {
   red: 'var(--c-accent)',
 }
 
-/** 数字着色只用于「正向/负向」两张卡，其余保持墨色，避免颜色泛滥 */
+/** 仅绿色和红色卡片的数字跟随图标配色。 */
 const ACCENT_NUM_COLOR: Partial<Record<StatAccent, string>> = {
   green: '#26664A',
   red: '#9E1C21',
@@ -48,9 +51,9 @@ export default function StatCard({
   return (
     <div
       className="stat-card"
-      style={{ ['--stat-bar' as string]: ACCENT_COLOR[accent], ...style }}
+      style={{ ['--stat-accent' as string]: ACCENT_COLOR[accent], ...style }}
     >
-      {icon && <span className="stat-card-icon" aria-hidden="true">{icon}</span>}
+      <span className="stat-card-icon" aria-hidden="true">{icon}</span>
       <div className="stat-card-label">
         {label}
         {hint && <i>{hint}</i>}

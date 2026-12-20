@@ -1,15 +1,12 @@
 import { useState, useEffect } from 'react'
 import { Skeleton, theme } from 'antd'
 import { Link } from 'react-router-dom'
-import {
-  ApartmentOutlined, ArrowRightOutlined, AuditOutlined, CheckCircleOutlined,
-  LineChartOutlined, TeamOutlined, ThunderboltOutlined,
-} from '@ant-design/icons'
+import { ApartmentOutlined, ArrowRightOutlined, LineChartOutlined } from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
 import { activitySeries } from '../Statistics/chartData'
 import { Welcome, Workspace } from './Workspace'
 import './dashboard.css'
-import StatCard from '../../components/StatCard'
+import StatCard, { overviewCardStyles } from '../../components/StatCard'
 import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
 import { useMetricResource } from '../../hooks/useMetricResource'
 import { statisticsAPI } from '../../services/statistics'
@@ -166,39 +163,31 @@ export default function Dashboard() {
   const statCards = [
     {
       key: 'total_users',
-      icon: <TeamOutlined />,
       label: '在用学员',
       hint: isAdmin ? '全校在用学员' : '本支部直属学员',
       value: overview?.total_users ?? '—',
-      accent: 'blue' as const,
     },
     {
       key: 'active_users',
-      icon: <ThunderboltOutlined />,
       label: '活跃学员',
       hint: '近 30 天有学习时长',
       value: overview?.active_users ?? '—',
-      accent: 'sky' as const,
     },
     {
       key: 'completion_rate',
-      icon: <CheckCircleOutlined />,
       label: '学习完成率',
       hint: overview?.learning_record_count === 0 ? '暂无学习记录' : '已完成记录占比',
       value: hasCompletion ? overview!.completion_rate.toFixed(1) : '—',
       suffix: hasCompletion ? '%' : undefined,
-      accent: 'green' as const,
     },
     {
       key: 'pass_rate',
-      icon: <AuditOutlined />,
       label: '考试通过率',
       hint: overview && overview.pass_rate == null ? '暂无有效正式考试成绩' : '按有效正式考试统计',
       value: overview?.pass_rate == null ? '—' : overview.pass_rate.toFixed(1),
       suffix: overview?.pass_rate == null ? undefined : '%',
-      accent: 'red' as const,
     },
-  ]
+  ] as const
 
   return (
     <div className="page-enter dashboard">
@@ -212,16 +201,8 @@ export default function Dashboard() {
                 <Skeleton active title={false} paragraph={{ rows: 2 }} />
               </div>
             ))
-          : statCards.map((card) => (
-              <StatCard
-                key={card.key}
-                icon={card.icon}
-                label={card.label}
-                hint={card.hint}
-                value={card.value}
-                suffix={card.suffix}
-                accent={card.accent}
-              />
+          : statCards.map(({ key, ...card }) => (
+              <StatCard key={key} {...overviewCardStyles[key]} {...card} />
             ))}
       </div>
 
