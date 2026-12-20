@@ -35,7 +35,7 @@ export const LOGIN_ENTRIES: LoginEntry[] = [
   {
     key: 'admin',
     title: '管理员入口',
-    desc: '适用于系统管理、组织维护、内容与题库管理的账号。',
+    desc: '管理全校组织、学习内容与题库',
     roles: ['super_admin', 'admin'],
     formTitle: '管理员登录',
     formDesc: '请使用管理员账号登录',
@@ -46,7 +46,7 @@ export const LOGIN_ENTRIES: LoginEntry[] = [
   {
     key: 'secretary',
     title: '支部书记入口',
-    desc: '适用于查看本支部学习进度、人员情况与考试结果的账号。',
+    desc: '管理支部成员，跟进学习与考试',
     roles: ['branch_secretary'],
     formTitle: '支部书记登录',
     formDesc: '请使用支部书记账号登录',

@@ -37,7 +37,7 @@ def bundle(destination: Path):
         str(binary), "assistant-preview.tsx", "--bundle", "--platform=browser",
         "--format=iife", "--jsx=automatic", "--target=es2020", "--minify",
         "--charset=utf8", "--legal-comments=inline", "--loader:.png=dataurl",
-        "--loader:.jpg=dataurl", "--loader:.svg=dataurl", "--loader:.woff2=dataurl",
+        "--loader:.jpg=dataurl", "--loader:.webp=dataurl", "--loader:.svg=dataurl", "--loader:.woff2=dataurl",
         "--define:import.meta.env=" + json.dumps(env, separators=(",", ":")),
         "--outfile=" + str(destination / "app.js"),
     ], cwd=FRONTEND, check=True)

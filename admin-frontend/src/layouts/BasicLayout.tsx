@@ -20,6 +20,8 @@ import {
 import { useAuthStore } from '../stores/authStore'
 import assistantIcon from '../assets/ai-assistant.png'
 import TodoBell from '../components/TodoBell'
+import { useMetricResource } from '../hooks/useMetricResource'
+import { adminAPI } from '../services/admin'
 import './layout.css'
 import '../components/workspace.css'
 
@@ -53,6 +55,8 @@ export default function BasicLayout() {
   const { user, logout } = useAuthStore()
   const navigate = useNavigate()
   const location = useLocation()
+  // 仪表盘和铃铛共用同一份待办，每两分钟更新。
+  const todos = useMetricResource(adminAPI.getTodos, undefined, !!user, 120_000)
 
   const visibleItems = useMemo(
     () => menuItems.filter((item) => user && item.roles.includes(user.role)),
@@ -181,7 +185,7 @@ export default function BasicLayout() {
 
         <div className="topbar-right">
           {user && <PanelMode key={user.id} id={user.id} />}
-          <TodoBell />
+          <TodoBell todos={todos} />
           <Dropdown trigger={['click']} menu={{ items: userMenuItems, onClick: handleUserMenuClick }}>
             <button type="button" className="topbar-user" aria-haspopup="menu"
               aria-label={`${identity}，账号菜单`}>
@@ -216,7 +220,7 @@ export default function BasicLayout() {
 
       <Content className="content-area">
         <div className="content-inner">
-          <Outlet />
+          <Outlet context={todos} />
         </div>
         {/* 备案信息（工信部要求网站首页底部展示并链接到工信部） */}
         <div className="beian-footer">

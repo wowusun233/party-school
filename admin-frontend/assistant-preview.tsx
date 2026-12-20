@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { ConfigProvider, App, Button } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { antdTheme } from './src/theme/antdTheme'
+import { chooseLandscape } from './src/theme/landscape'
 import './src/styles/global.css'
 import { useAuthStore } from './src/stores/authStore'
 import request from './src/services/request'
@@ -329,7 +330,9 @@ function PreviewBar(){
     {current && voiceOpen && <VoiceCheck/>}
   </aside>
 }
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!
+root.dataset.landscape = chooseLandscape()
+ReactDOM.createRoot(root).render(
   <ConfigProvider theme={antdTheme} locale={zhCN}><App>
     <MemoryRouter initialEntries={['/ai-query']}><PreviewBar/><School/></MemoryRouter>
   </App></ConfigProvider>

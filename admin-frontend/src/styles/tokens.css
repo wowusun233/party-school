@@ -21,6 +21,10 @@
   --c-divider: #eff3f7;
   --c-table-head: #f8fafc;
   --c-row-hover: #fafcfe;
+  --glass-surface: #fdfefe;
+  --glass-filter: none;
+  --glass-edge: #dbe6f0;
+  --glass-shadow: 0 6px 24px #2448660c, 0 1px 3px #24486609;
 
   /* ── 文字三级灰阶 ───────────────────────────────────── */
   --c-text: #1f2937;
@@ -49,4 +53,14 @@
   /* ── 分区标题 eyebrow ───────────────────────────────── */
   --eyebrow-size: 11px;
   --eyebrow-spacing: 0.16em;
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  @media screen and (forced-colors: none) and (not (prefers-contrast: more)) and (not (prefers-reduced-transparency: reduce)) {
+    :root {
+      --glass-surface: rgb(255 255 255 / 78%);
+      --glass-filter: blur(18px) saturate(115%);
+      --glass-edge: #ffffffe0;
+    }
+  }
 }

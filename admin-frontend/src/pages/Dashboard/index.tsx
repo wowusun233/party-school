@@ -1,8 +1,14 @@
 import { useState, useEffect } from 'react'
 import { Skeleton, theme } from 'antd'
+import { Link } from 'react-router-dom'
+import {
+  ApartmentOutlined, ArrowRightOutlined, AuditOutlined, CheckCircleOutlined,
+  LineChartOutlined, TeamOutlined, ThunderboltOutlined,
+} from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
 import { activitySeries } from '../Statistics/chartData'
-import PageHeader from '../../components/PageHeader'
+import { Welcome, Workspace } from './Workspace'
+import './dashboard.css'
 import StatCard from '../../components/StatCard'
 import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
 import { useMetricResource } from '../../hooks/useMetricResource'
@@ -51,6 +57,7 @@ export default function Dashboard() {
   const chartHeight = useChartHeight(300)
   const branches = learningStats?.completion_by_org ?? []
   const activity = activitySeries(learningStats?.daily_active ?? [], 30)
+  const hasActivity = activity.some(day => day.count > 0)
   const visibleRows = Math.floor((chartHeight - 36) / 30)
   const scrollBranches = branches.length > visibleRows
 
@@ -156,10 +163,10 @@ export default function Dashboard() {
     ],
   }
 
-  /* 指标卡定义：accent 决定左侧彩条颜色，语义与设计规范一致 */
   const statCards = [
     {
       key: 'total_users',
+      icon: <TeamOutlined />,
       label: '在用学员',
       hint: isAdmin ? '全校在用学员' : '本支部直属学员',
       value: overview?.total_users ?? '—',
@@ -167,6 +174,7 @@ export default function Dashboard() {
     },
     {
       key: 'active_users',
+      icon: <ThunderboltOutlined />,
       label: '活跃学员',
       hint: '近 30 天有学习时长',
       value: overview?.active_users ?? '—',
@@ -174,6 +182,7 @@ export default function Dashboard() {
     },
     {
       key: 'completion_rate',
+      icon: <CheckCircleOutlined />,
       label: '学习完成率',
       hint: overview?.learning_record_count === 0 ? '暂无学习记录' : '已完成记录占比',
       value: hasCompletion ? overview!.completion_rate.toFixed(1) : '—',
@@ -182,6 +191,7 @@ export default function Dashboard() {
     },
     {
       key: 'pass_rate',
+      icon: <AuditOutlined />,
       label: '考试通过率',
       hint: overview && overview.pass_rate == null ? '暂无有效正式考试成绩' : '按有效正式考试统计',
       value: overview?.pass_rate == null ? '—' : overview.pass_rate.toFixed(1),
@@ -191,15 +201,10 @@ export default function Dashboard() {
   ]
 
   return (
-    <div className="page-enter">
-      <PageHeader
-        eyebrow="Dashboard / 数据总览"
-        title="今日学习概况"
-        subtitle={isAdmin ? "汇总全校学习进度、活跃情况和考试结果，每 30 秒刷新。" : "查看本支部直属学员的学习进度、活跃情况和考试结果，每 30 秒刷新。"}
-      />
+    <div className="page-enter dashboard">
+      <Welcome name={user?.real_name || user?.username || '老师'} isAdmin={isAdmin} />
 
       {overviewState.failed && <MetricFailure title="仪表盘指标加载失败" retry={overviewState.retry} />}
-      {/* 指标卡：标签在左、大号衬线数字在右，左侧 2px 彩条标识语义 */}
       <div className="stat-grid">
         {overviewState.loading
           ? Array.from({ length: 4 }).map((_, i) => (
@@ -210,6 +215,7 @@ export default function Dashboard() {
           : statCards.map((card) => (
               <StatCard
                 key={card.key}
+                icon={card.icon}
                 label={card.label}
                 hint={card.hint}
                 value={card.value}
@@ -219,6 +225,8 @@ export default function Dashboard() {
             ))}
       </div>
 
+      <Workspace isAdmin={isAdmin} />
+
       {learningState.failed && <div style={{ marginTop: 16 }}>
         <MetricFailure title="学习趋势加载失败，以上仪表盘指标不受影响" retry={learningState.retry} />
       </div>}
@@ -226,19 +234,27 @@ export default function Dashboard() {
       <div className="overview-charts">
         {isAdmin && (
           <section className="card-flat">
-            <h2>各支部学习完成率</h2>
-            <p>按已完成的学习记录占比统计，低于 60% 以金色标示。{scrollBranches && '拖动右侧滑块查看更多支部。'}</p>
+            <h2><ApartmentOutlined />各支部学习完成率</h2>
+            {branches.length > 0 && <p>按已完成的学习记录占比统计，低于 60% 以金色标示。{scrollBranches && '拖动右侧滑块查看更多支部。'}</p>}
             <MetricPanel loading={learningState.loading} failed={learningState.failed}
-              hasRows={branches.length > 0} empty="暂无支部学习记录" height={chartHeight}>
+              hasRows={branches.length > 0} height={branches.length ? chartHeight : 136}
+              empty={<>
+                暂无支部学习记录
+                <Link to="/tasks">查看学习任务 <ArrowRightOutlined /></Link>
+              </>}>
               <ReactECharts option={barOption} replaceMerge={['dataZoom']} style={{ height: chartHeight }} />
             </MetricPanel>
           </section>
         )}
         <section className="card-flat">
-          <h2>近 30 天活跃学员趋势</h2>
-          <p>每日产生学习行为的去重人数</p>
+          <h2><LineChartOutlined />近 30 天活跃学员趋势</h2>
+          {hasActivity && <p>按天统计有学习行为的学员人数，同一学员每天只计一次。</p>}
           <MetricPanel loading={learningState.loading} failed={learningState.failed}
-            hasRows={!!learningStats?.daily_active?.length} empty="近 30 天暂无有效学习记录" height={chartHeight}>
+            hasRows={hasActivity} height={hasActivity ? chartHeight : 136}
+            empty={<>
+              近 30 天暂无学习活动
+              <Link to="/statistics" state={{ tab: 'students' }}>查看学员明细 <ArrowRightOutlined /></Link>
+            </>}>
             <ReactECharts option={lineOption} style={{ height: chartHeight }} />
           </MetricPanel>
         </section>

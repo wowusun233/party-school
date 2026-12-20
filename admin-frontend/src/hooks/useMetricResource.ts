@@ -4,7 +4,7 @@ type FetchMetrics<T> = (params?: { org_id?: number }, signal?: AbortSignal) => P
 type Snapshot<T> = { orgId?: number; data: T | null; pending: boolean; failed: boolean }
 
 /** Each statistics panel owns its request, including cancellation on a filter change. */
-export function useMetricResource<T>(fetcher: FetchMetrics<T>, orgId?: number, enabled = true) {
+export function useMetricResource<T>(fetcher: FetchMetrics<T>, orgId?: number, enabled = true, intervalMs = 30_000) {
   const [snapshot, setSnapshot] = useState<Snapshot<T> | null>(null)
   const [revision, refresh] = useState(0)
   const retry = useCallback(() => refresh(value => value + 1), [])
@@ -29,9 +29,9 @@ export function useMetricResource<T>(fetcher: FetchMetrics<T>, orgId?: number, e
         .finally(() => { if (request === controller) request = undefined })
     }
     load()
-    const timer = setInterval(load, 30_000)
+    const timer = setInterval(load, intervalMs)
     return () => { clearInterval(timer); request?.abort() }
-  }, [enabled, fetcher, orgId, revision])
+  }, [enabled, fetcher, orgId, revision, intervalMs])
 
   const state = snapshot?.orgId === orgId ? snapshot : null
   return {

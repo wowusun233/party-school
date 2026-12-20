@@ -9,6 +9,7 @@ import type { CSSProperties, ReactNode } from 'react'
 export type StatAccent = 'blue' | 'sky' | 'green' | 'gold' | 'red'
 
 export interface StatCardProps {
+  icon?: ReactNode
   /** 主标签，如「总成员数」 */
   label: string
   /** 副标签，说明统计口径 */
@@ -36,6 +37,7 @@ const ACCENT_NUM_COLOR: Partial<Record<StatAccent, string>> = {
 }
 
 export default function StatCard({
+  icon,
   label,
   hint,
   value,
@@ -48,6 +50,7 @@ export default function StatCard({
       className="stat-card"
       style={{ ['--stat-bar' as string]: ACCENT_COLOR[accent], ...style }}
     >
+      {icon && <span className="stat-card-icon" aria-hidden="true">{icon}</span>}
       <div className="stat-card-label">
         {label}
         {hint && <i>{hint}</i>}

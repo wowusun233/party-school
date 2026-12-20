@@ -37,6 +37,7 @@ dayjs.extend(utc)
 dayjs.extend(timezone)
 import ReactECharts from 'echarts-for-react'
 import { testAPI } from '../../services/test'
+import { useOpenCreate } from '../../hooks/useOpenCreate'
 import { paperAPI, paperGroupAPI } from '../../services/paper'
 import { orgAPI } from '../../services/organization'
 import { userAPI } from '../../services/user'
@@ -227,16 +228,12 @@ export default function Tests() {
   // ===== Create =====
 
   const handleOpenCreate = () => {
-    createForm.resetFields()
-    createForm.setFieldsValue({
-      test_type: 'formal_exam',
-      max_attempts: 1,
-      assignee_type: 'org',
-    })
     setAssigneeType('org')
     setPaperMode('single')
     setCreateModalOpen(true)
   }
+
+  useOpenCreate(handleOpenCreate)
 
   const handleCreateSubmit = async () => {
     try {
@@ -767,7 +764,8 @@ export default function Tests() {
         width={700}
         destroyOnHidden
       >
-        <Form form={createForm} layout="vertical" style={{ marginTop: 16 }}>
+        <Form form={createForm} layout="vertical" clearOnDestroy style={{ marginTop: 16 }}
+          initialValues={{ test_type: 'formal_exam', max_attempts: 1, assignee_type: 'org' }}>
           <Form.Item
             name="title"
             label="考试标题"

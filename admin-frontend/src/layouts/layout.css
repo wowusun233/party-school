@@ -10,8 +10,9 @@
   height: auto;
   line-height: normal;
   padding: 8px 28px;
-  background: #fbfdff;
-  border-bottom: 1px solid var(--c-border);
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-filter);
+  border-bottom: 1px solid var(--glass-edge);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "brand nav controls";
@@ -194,17 +195,20 @@
   display: flex;
   flex-direction: column;
   line-height: 1.3;
-  max-width: 8em;
+  max-width: max(8em, calc(5 * var(--care-size, 14px)));
   min-width: 0;
+}
+
+.topbar-user-meta > * {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .topbar-user-meta b {
   font-size: 13px;
   font-weight: 600;
   color: var(--c-text);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .topbar-user-meta span {
@@ -230,8 +234,9 @@
   align-items: center;
   gap: 8px;
   padding: 4px max(36px, (100% - var(--content-max)) / 2);
-  background: #edf5fc;
-  border-bottom: 1px solid var(--c-border);
+  background: color-mix(in srgb, var(--glass-surface) 75%, #ebf5ff44);
+  backdrop-filter: var(--glass-filter);
+  border-bottom: 1px solid var(--glass-edge);
   font-size: 13px;
 }
 

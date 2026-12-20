@@ -20,10 +20,27 @@ body {
   isolation: isolate;
 }
 
-/* Ben Duchac, Snow surface in Chamonix (2016), CC0 1.0
-   https://commons.wikimedia.org/wiki/File:Snow_surface_in_Chamonix.jpg
-   https://creativecommons.org/publicdomain/zero/1.0/
-   固定取景，使用原图顶部约 74% 的雪面，避开下方的人群。 */
+/* 照片来源见 assets/landscapes/README.md。雪原取上部，海岸取右侧，避开人群和木桩。 */
+#root[data-landscape="snowfield"]::before {
+  --landscape: url('../assets/snowfield.jpg') center top / max(100%, 204vh) auto;
+}
+
+#root[data-landscape="coast"]::before {
+  --landscape: url('../assets/landscapes/coast.webp') right 31% / max(176%, 258vh) auto;
+}
+
+#root[data-landscape="meadow"]::before {
+  --landscape: url('../assets/landscapes/meadow.webp') 58% center / cover;
+}
+
+#root[data-landscape="summit"]::before {
+  --landscape: url('../assets/landscapes/summit.webp') center 65% / cover;
+}
+
+#root[data-landscape="tulips"]::before {
+  --landscape: url('../assets/landscapes/tulips.webp') center / cover;
+}
+
 #root::before {
   content: '';
   position: fixed;
@@ -31,8 +48,9 @@ body {
   z-index: -1;
   pointer-events: none;
   background:
-    linear-gradient(165deg, #98c8e9e0, #dceefb8c 27%, #fff0d960 48%, #deedfb45 80%),
-    url('../assets/snowfield.jpg') center top / max(100%, 204vh) auto no-repeat;
+    radial-gradient(ellipse 56% 59% at 22% 50%, #edf7ffce, #edf7ff88 46%, transparent),
+    linear-gradient(165deg, #cbe5f990, #fff6e84d 52%, #deedfb55),
+    var(--landscape, none) no-repeat;
 }
 
 @media print, (forced-colors: active) {
@@ -452,38 +470,52 @@ body {
   color: inherit;
 }
 
+.login-brand h1 small {
+  font: 500 clamp(15px, 1.35vw, 20px)/1.3 var(--font-sans);
+  letter-spacing: .08em;
+  padding-left: 18px;
+  border-left: 1px solid #234f7166;
+}
+
 .login-brand p {
-  margin: 20px 0 32px;
-  font-size: 15px;
-  line-height: 2;
+  margin: 22px 0 30px;
+  font-size: 16px;
+  line-height: 1.8;
 }
 
-.login-stats {
+.login-features {
+  list-style: none;
   display: flex;
-  gap: 34px;
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 16px 26px;
+  font-size: 14px;
+  font-weight: 500;
 }
 
-.login-stats b {
-  display: block;
-  margin-bottom: 6px;
-  font: 600 24px/1.2 var(--font-serif);
-  font-variant-numeric: tabular-nums;
+.login-features li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
+
+.login-features .anticon { font-size: 19px }
 
 .login-card {
   padding: clamp(20px, 3vw, 38px);
-  background: #ffffffed;
-  border: 1px solid #fff;
-  border-radius: 18px;
-  box-shadow: 0 16px 48px #1b4f8a1a;
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid #ffffffd9;
+  border-radius: 24px;
+  box-shadow: 0 20px 56px #153f641c;
 }
 
 @media (max-width: 800px) {
   .login-page { padding: 32px 16px }
   .login-layout { max-width: 424px; grid-template-columns: 100%; gap: 24px }
   .login-brand h1 { justify-content: center; font-size: 30px; gap: 10px }
-  .login-brand p, .login-stats { display: none }
+  .login-brand p { font-size: 14px; text-align: center; margin: 10px 0 0 }
+  .login-features { display: none }
+  .login-brand h1 small { padding-left: 10px; font-size: 14px }
 }
 
 .login-entry-list {
@@ -494,14 +526,14 @@ body {
 
 .login-entry-card {
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
+  align-items: center;
+  gap: 12px;
   width: 100%;
   text-align: left;
-  padding: 18px 20px;
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-card);
+  padding: 20px 16px;
+  background: #ffffffcf;
+  border: 1px solid #cfdfed;
+  border-radius: 14px;
   cursor: pointer;
   font-family: inherit;
   transition: border-color 0.18s, background 0.18s, transform 0.18s;
@@ -551,20 +583,10 @@ body {
   margin-top: 5px;
 }
 
-.login-entry-cta {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 12px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--c-primary);
-}
-
 .login-entry-arrow {
   color: var(--c-text-faint);
   flex: 0 0 auto;
-  margin-top: 14px;
+  font-size: 15px;
   transition: color 0.18s, transform 0.18s;
 }
 
@@ -1012,6 +1034,7 @@ textarea.ai-ask-input {
   cursor: pointer;
   text-align: left;
   font-family: inherit;
+  text-decoration: none;
   transition: background 0.16s;
 }
 
@@ -1021,6 +1044,7 @@ textarea.ai-ask-input {
 
 .todo-item-icon {
   width: 32px;
+  font-size: 16px;
   height: 32px;
   border-radius: var(--r-ctrl);
   flex: 0 0 auto;
@@ -1069,6 +1093,14 @@ textarea.ai-ask-input {
 
 .todo-item-count.is-alert {
   color: var(--c-accent);
+}
+
+.todo-bell-idle {
+  display: inline-flex;
+  justify-content: center;
+  width: 34px;
+  font-size: 16px;
+  color: var(--c-text-faint);
 }
 
 .todo-empty {

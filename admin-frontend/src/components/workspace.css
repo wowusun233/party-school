@@ -14,7 +14,7 @@
 .ant-layout.panel-shell {
   min-height: 100vh;
   min-height: 100dvh;
-  background: #f5faff52;
+  background: #f5faff38;
 }
 
 .panel-shell .content-area.ant-layout-content {
@@ -35,18 +35,20 @@
 .panel-shell .page-eyebrow { color: #1b4f80 }
 .panel-shell .page-subtitle { line-height: 1.65 }
 .panel-shell :is(.card-flat, .table-card, .stat-card, .filter-bar, .ant-card) {
-  box-shadow: 0 4px 16px #224d7d0a;
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-filter);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow);
 }
 .panel-shell .ant-card.ant-card-bordered {
-  border-color: var(--c-border);
+  border-color: var(--glass-edge);
   border-radius: var(--r-card);
 }
 .panel-shell .stat-card {
   min-width: 0;
   flex-wrap: wrap;
   gap: 8px;
-  background: linear-gradient(118deg, #fff 20%, #ecf5ff);
-  background: linear-gradient(118deg, #fff 20%, color-mix(in srgb, var(--stat-bar, #1b4f8a) 7%, white));
+  background-image: linear-gradient(120deg, #ffffff38, color-mix(in srgb, var(--stat-bar, #1b4f8a) 6%, transparent));
 }
 .panel-shell .stat-card::before {
   inset: 20px auto 20px 0;
@@ -57,17 +59,45 @@
 .panel-shell .stat-card-label i { font-size: 12px; font-weight: 400 }
 .panel-shell .stat-card-num { font-size: clamp(32px, 2.8vw, 42px) }
 
+.panel-shell .table-card .ant-table { background: #ffffffa8 }
 .panel-shell .ant-table-wrapper .ant-table-thead > tr > th {
-  background: #eaf3fc;
-  color: #244664;
+  font-weight: 600;
+  white-space: nowrap;
 }
-/* 已勾选行和固定列仍由表格组件控制。 */
-.panel-shell .ant-table-tbody > tr:nth-child(even):not(.ant-table-row-selected) > td:not(.ant-table-cell-row-hover) {
-  background: #f5f9fd;
+.panel-shell .ant-table-tbody > tr:last-child > td { border-bottom: none }
+.panel-shell .ant-table .pill {
+  min-height: 24px;
+  padding: 2px 10px;
+  font-size: 12px;
+  line-height: 1.5;
 }
-.panel-shell .ant-table-tbody > tr:not(.ant-table-row-selected) > td.ant-table-cell-row-hover {
-  background: #e8f3ff;
+.panel-shell .ant-table .pill-plain { border-radius: 6px }
+.panel-shell .ant-table .pill-gold { color: #865307; background: #fff3d9 }
+.panel-shell .ant-table .pill-green { color: #1e704d; background: #e3f5ec }
+.panel-shell .ant-table .pill-red { color: #a3252a; background: #ffecee }
+.panel-shell .table-card .ant-table-cell .ant-btn-link.ant-btn-sm {
+  padding-inline: 6px;
+  gap: 4px;
+  font-size: 13px;
+  border-radius: 7px;
 }
+.panel-shell .table-card .ant-btn-link.ant-btn-sm:not(:disabled):hover { background: #d9ebfc; color: #123f75 }
+.panel-shell .table-card .ant-btn-link.ant-btn-sm.ant-btn-dangerous:not(:disabled):hover {
+  background: #ffe3e3;
+  color: #991d26;
+}
+.panel-shell .table-card .ant-space:has(> .ant-space-item > .ant-btn-link) {
+  flex-wrap: wrap;
+  gap: 4px !important;
+}
+.panel-shell .table-card .ant-table-pagination {
+  margin: 0;
+  padding: 14px 18px;
+  border-top: 1px solid #e5edf5;
+  background: #ffffff8c;
+}
+.panel-shell .table-card .ant-pagination-total-text { margin-right: auto; color: var(--c-text-muted) }
+.panel-shell .filter-bar .ant-select-selection-placeholder, .panel-shell .filter-bar .ant-input::placeholder { color: #64788d }
 .panel-shell :focus-visible {
   outline: 3px solid #2371b3;
   outline-offset: 2px;
@@ -82,7 +112,6 @@
 .panel-shell .overview-charts > section {
   padding: clamp(16px, 2vw, 24px);
   min-width: 0;
-  background: #ffffffe0;
 }
 .panel-shell .overview-charts h2 {
   font-size: 16px;
@@ -105,6 +134,12 @@
   .panel-shell .ant-table-content { overflow-x: auto }
   .panel-shell .filter-bar { padding: 12px }
   .panel-shell .filter-bar > * { max-width: 100% }
+  /* 窄屏的固定操作列会遮住数据，和其他列一起横向滚动。 */
+  .panel-shell .table-card .ant-table-cell:is(.ant-table-cell-fix-left, .ant-table-cell-fix-right) {
+    position: static !important;
+  }
+  .panel-shell .table-card .ant-table-cell:is(.ant-table-cell-fix-left, .ant-table-cell-fix-right)::after { display: none }
+  .panel-shell .table-card .ant-table-pagination { padding: 12px; row-gap: 8px }
 }
 @media (prefers-reduced-motion: reduce) {
   .panel-shell .page-enter { animation: none }

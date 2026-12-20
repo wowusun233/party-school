@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { App, Button, Result, Select, Skeleton, Tabs } from 'antd'
 import { ApartmentOutlined, ExportOutlined, LockOutlined } from '@ant-design/icons'
 import { useAuthStore, type User } from '../../stores/authStore'
@@ -101,7 +102,8 @@ function Report({ data, global }: { data: OverviewStats; global: boolean }) {
 function Workbench({ user }: { user: User }) {
   const isAdmin = user.role === 'super_admin' || user.role === 'admin'
   const [selected, selectOrg] = useState<number>()
-  const [tab, setTab] = useState('learning')
+  const { state } = useLocation()
+  const [tab, setTab] = useState(state?.tab === 'students' ? 'students' : 'learning')
   const [exporting, setExporting] = useState(false)
   const { message } = App.useApp()
   const { orgs, failed, retry } = useOrganizations(isAdmin)

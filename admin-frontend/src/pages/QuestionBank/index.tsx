@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { useOpenCreate } from '../../hooks/useOpenCreate'
 import {
   Table,
   Button,
@@ -198,10 +199,10 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
 
   const handleAdd = () => {
     setEditingRecord(null)
-    form.resetFields()
-    form.setFieldsValue(NEW_QUESTION)
     setModalOpen(true)
   }
+
+  useOpenCreate(handleAdd)
 
   const handleEdit = async (record: Question) => {
     setEditingRecord(record)
@@ -669,7 +670,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
         width={800}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" style={{ marginTop: 16 }} initialValues={editingRecord ? undefined : NEW_QUESTION}>
+        <Form form={form} layout="vertical" clearOnDestroy style={{ marginTop: 16 }} initialValues={editingRecord ? undefined : NEW_QUESTION}>
           <Row gutter={16}>
             <Col span={8}>
               <Form.Item

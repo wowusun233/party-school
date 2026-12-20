@@ -54,17 +54,17 @@ export const antdTheme: ThemeConfig = {
   },
 
   components: {
-    /* 表格：无竖线、表头浅灰、行高 60、hover 淡蓝 */
+    /* 仅保留行分隔线。固定列和勾选行使用实色，滚动时不会透出后面的文字。 */
     Table: {
-      headerBg: '#F8FAFC',
-      headerColor: '#6B7280',
+      headerBg: '#EDF5FC',
+      headerColor: '#284867',
       headerSplitColor: 'transparent',
-      borderColor: '#EFF3F7',
-      rowHoverBg: '#FAFCFE',
-      rowSelectedBg: '#EAF1F8',
-      rowSelectedHoverBg: '#E1EBF5',
-      cellPaddingBlock: 14,
-      cellPaddingInline: 16,
+      borderColor: '#EAF0F6',
+      rowHoverBg: '#F1F7FD',
+      rowSelectedBg: '#E5F1FD',
+      rowSelectedHoverBg: '#D8EAFB',
+      cellPaddingBlock: 12,
+      cellPaddingInline: 14,
       headerBorderRadius: 0,
     },
 

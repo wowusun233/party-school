@@ -10,6 +10,9 @@ import {
   ArrowRightOutlined,
   LeftOutlined,
   WarningOutlined,
+  ScheduleOutlined,
+  FormOutlined,
+  BarChartOutlined,
 } from '@ant-design/icons'
 import { useAuthStore } from '../../stores/authStore'
 import { authAPI } from '../../services/auth'
@@ -96,24 +99,13 @@ export default function Login() {
     <div className="login-page">
       <div className="login-layout">
         <div className="login-brand">
-          <h1><ReadOutlined />数智党校</h1>
-          <p>
-            AI 驱动的智慧党建学习平台
-            <br />
-            管理后台 · 组织 / 学习 / 考试 / 数据一体化
-          </p>
-          <div className="login-stats">
-            {[
-              ['546', '在册党员'],
-              ['6', '基层支部'],
-              ['24h', '智能答疑'],
-            ].map(([num, label]) => (
-              <div key={label}>
-                <b>{num}</b>
-                <span>{label}</span>
-              </div>
-            ))}
-          </div>
+          <h1><ReadOutlined aria-hidden />数智党校 <small>管理后台</small></h1>
+          <p>安排支部学习与考试，跟进每位学员的进度。</p>
+          <ul className="login-features">
+            <li><ScheduleOutlined aria-hidden />学习任务</li>
+            <li><FormOutlined aria-hidden />考试管理</li>
+            <li><BarChartOutlined aria-hidden />数据统计</li>
+          </ul>
         </div>
 
         <div className="login-card">
@@ -121,7 +113,7 @@ export default function Login() {
             /* ── 表单态 ─────────────────────────────────── */
             <>
               <button type="button" className="login-back" onClick={() => goEntry()}>
-                <LeftOutlined style={{ fontSize: 11 }} />
+                <LeftOutlined aria-hidden style={{ fontSize: 11 }} />
                 返回身份选择
               </button>
 
@@ -144,7 +136,7 @@ export default function Login() {
 
               <Form name={`login-${entry.key}`} onFinish={onFinish} autoComplete="off">
                 <div style={{ marginBottom: 17 }}>
-                  <label style={labelStyle}>账号</label>
+                  <label htmlFor={`login-${entry.key}_username`} style={labelStyle}>账号</label>
                   <Form.Item
                     name="username"
                     rules={[{ required: true, message: '请输入用户名' }]}
@@ -159,7 +151,7 @@ export default function Login() {
                 </div>
 
                 <div style={{ marginBottom: 26 }}>
-                  <label style={labelStyle}>密码</label>
+                  <label htmlFor={`login-${entry.key}_password`} style={labelStyle}>密码</label>
                   <Form.Item
                     name="password"
                     rules={[{ required: true, message: '请输入密码' }]}
@@ -237,7 +229,7 @@ export default function Login() {
                   lineHeight: 1.7,
                 }}
               >
-                不同身份可使用的功能不同，请按账号实际角色选择。
+                请按账号所属角色选择入口
               </div>
 
               <div className="login-entry-list">
@@ -248,15 +240,12 @@ export default function Login() {
                     className="login-entry-card"
                     onClick={() => goEntry(item.key)}
                   >
-                    <span className="login-entry-icon">{ENTRY_ICON[item.key]}</span>
+                    <span aria-hidden className="login-entry-icon">{ENTRY_ICON[item.key]}</span>
                     <span className="login-entry-body">
                       <b>{item.title}</b>
                       <p>{item.desc}</p>
-                      <span className="login-entry-cta">
-                        前往登录
-                        <ArrowRightOutlined style={{ fontSize: 10 }} />
-                      </span>
                     </span>
+                    <ArrowRightOutlined aria-hidden className="login-entry-arrow" />
                   </button>
                 ))}
               </div>

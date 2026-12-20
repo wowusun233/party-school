@@ -7,9 +7,9 @@ export function MetricFailure({ title, retry }: { title: string; retry: () => vo
 }
 
 export function MetricPanel({ loading, failed, hasRows, empty, height = 300, children }: {
-  loading: boolean; failed: boolean; hasRows: boolean; empty: string; height?: number; children: ReactNode
+  loading: boolean; failed: boolean; hasRows: boolean; empty: ReactNode; height?: number; children: ReactNode
 }) {
-  if (loading) return <div style={{ minHeight: height }}><Skeleton active title={false} paragraph={{ rows: 6 }} /></div>
+  if (loading) return <div style={{ minHeight: height }}><Skeleton active title={false} paragraph={{ rows: height < 180 ? 3 : 6 }} /></div>
   if (failed || !hasRows) return (
     <div style={{ display: 'grid', placeItems: 'center', minHeight: height }}>
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={failed ? '数据暂不可用' : empty} />

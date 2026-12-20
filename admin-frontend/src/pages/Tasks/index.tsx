@@ -32,6 +32,7 @@ import { orgAPI } from '../../services/organization'
 import { contentAPI } from '../../services/content'
 import { useAuthStore } from '../../stores/authStore'
 import PageHeader from '../../components/PageHeader'
+import { useOpenCreate } from '../../hooks/useOpenCreate'
 import StatusPill from '../../components/StatusPill'
 import type { PillTone } from '../../components/StatusPill'
 
@@ -294,10 +295,10 @@ export default function Tasks() {
   const openCreateModal = () => {
     setEditingItem(null)
     setTargetKeys([])
-    form.resetFields()
-    form.setFieldsValue({ is_mandatory: false })
     setModalOpen(true)
   }
+
+  useOpenCreate(openCreateModal)
 
   const openEditModal = (item: TaskItem) => {
     setEditingItem(item)
@@ -547,7 +548,7 @@ export default function Tasks() {
         width={800}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" initialValues={{ is_mandatory: false }}>
+        <Form form={form} layout="vertical" clearOnDestroy initialValues={{ is_mandatory: false }}>
           <Form.Item
             name="title"
             label="任务标题"

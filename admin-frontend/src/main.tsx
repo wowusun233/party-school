@@ -5,9 +5,12 @@ import { ConfigProvider, App as AntdApp } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import App from './App'
 import { antdTheme } from './theme/antdTheme'
+import { chooseLandscape } from './theme/landscape'
 import './styles/global.css'
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!
+root.dataset.landscape = chooseLandscape()
+ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ConfigProvider locale={zhCN} theme={antdTheme}>
       <AntdApp>
