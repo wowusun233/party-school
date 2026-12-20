@@ -17,6 +17,26 @@ body {
 
 #root {
   min-height: 100vh;
+  isolation: isolate;
+}
+
+/* Ben Duchac, Snow surface in Chamonix (2016), CC0 1.0
+   https://commons.wikimedia.org/wiki/File:Snow_surface_in_Chamonix.jpg
+   https://creativecommons.org/publicdomain/zero/1.0/
+   固定取景，使用原图顶部约 74% 的雪面，避开下方的人群。 */
+#root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(165deg, #98c8e9e0, #dceefb8c 27%, #fff0d960 48%, #deedfb45 80%),
+    url('../assets/snowfield.jpg') center top / max(100%, 204vh) auto no-repeat;
+}
+
+@media print, (forced-colors: active) {
+  #root::before { display: none }
 }
 
 /* ── 页面过渡 ──────────────────────────────────────────── */
@@ -399,6 +419,73 @@ body {
 /* ============================================================
    登录页：双身份入口
    ============================================================ */
+.login-page {
+  --c-text-heading: #14395e;
+  --c-text-muted: #395570;
+  --c-text-faint: #536b82;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 5vw, 72px);
+}
+
+.login-layout {
+  width: min(100%, 1080px);
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(360px, 424px);
+  align-items: center;
+  gap: 40px;
+}
+
+.login-brand {
+  color: var(--c-text-heading);
+  text-shadow: 0 1px 8px #ffffffb3;
+}
+
+.login-brand h1 {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font: 600 clamp(34px, 3.5vw, 48px)/1.25 var(--font-serif);
+  letter-spacing: .1em;
+  color: inherit;
+}
+
+.login-brand p {
+  margin: 20px 0 32px;
+  font-size: 15px;
+  line-height: 2;
+}
+
+.login-stats {
+  display: flex;
+  gap: 34px;
+  font-size: 13px;
+}
+
+.login-stats b {
+  display: block;
+  margin-bottom: 6px;
+  font: 600 24px/1.2 var(--font-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.login-card {
+  padding: clamp(20px, 3vw, 38px);
+  background: #ffffffed;
+  border: 1px solid #fff;
+  border-radius: 18px;
+  box-shadow: 0 16px 48px #1b4f8a1a;
+}
+
+@media (max-width: 800px) {
+  .login-page { padding: 32px 16px }
+  .login-layout { max-width: 424px; grid-template-columns: 100%; gap: 24px }
+  .login-brand h1 { justify-content: center; font-size: 30px; gap: 10px }
+  .login-brand p, .login-stats { display: none }
+}
+
 .login-entry-list {
   display: flex;
   flex-direction: column;

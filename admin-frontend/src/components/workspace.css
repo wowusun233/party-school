@@ -14,30 +14,25 @@
 .ant-layout.panel-shell {
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--c-bg);
+  background: #f5faff52;
 }
 
 .panel-shell .content-area.ant-layout-content {
   position: relative;
   isolation: isolate;
-  background:
-    radial-gradient(ellipse 55% 350px at 86% 0%, #d2e7ff, transparent),
-    radial-gradient(ellipse 35% 350px at 15% 0%, #e3f2ff, transparent),
-    linear-gradient(155deg, #f6faff, #e9f2fc 62%, #e1f1f4);
+  background: transparent;
 }
 
-/* 两层远山只在内容背后绘制。长页面无需随滚动重绘固定背景。 */
-.panel-shell .content-area::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: min(38vh, 380px);
-  z-index: -1;
-  pointer-events: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 310' preserveAspectRatio='none'%3E%3Cpath fill='%239dc5e6' fill-opacity='.22' d='M0 84 Q72 42 130 68 T217 94 Q252 99 296 80 T392 87 Q497 162 546 137 T660 151 Q768 228 859 178 T1007 149 Q1066 162 1159 96 T1298 61 Q1370 86 1440 32 V310 H0Z'/%3E%3Cpath fill='%2387bcd9' fill-opacity='.2' d='M0 134 Q70 144 166 183 T368 190 Q476 165 545 201 T756 218 Q846 196 904 220 T1084 193 Q1170 143 1215 145 T1304 122 Q1374 87 1440 111 V310 H0Z'/%3E%3C/svg%3E") center bottom / 100% 100% no-repeat;
+.panel-shell .beian-footer {
+  color: var(--c-text-heading);
+  text-shadow: 0 1px 4px white;
 }
 
-.panel-shell .page-eyebrow { color: #215d91 }
+@media (orientation: portrait), (prefers-contrast: more) {
+  .ant-layout.panel-shell { background: #f5faff99 }
+}
+
+.panel-shell .page-eyebrow { color: #1b4f80 }
 .panel-shell .page-subtitle { line-height: 1.65 }
 .panel-shell :is(.card-flat, .table-card, .stat-card, .filter-bar, .ant-card) {
   box-shadow: 0 4px 16px #224d7d0a;
@@ -87,6 +82,7 @@
 .panel-shell .overview-charts > section {
   padding: clamp(16px, 2vw, 24px);
   min-width: 0;
+  background: #ffffffe0;
 }
 .panel-shell .overview-charts h2 {
   font-size: 16px;
@@ -114,6 +110,5 @@
   .panel-shell .page-enter { animation: none }
 }
 @media print, (forced-colors: active) {
-  .panel-shell .content-area::before { display: none }
   .panel-shell .nav-pill.is-active { outline: 2px solid currentColor }
 }

@@ -93,148 +93,30 @@ export default function Login() {
   }
 
   return (
-    <div style={{ display: 'flex', minHeight: '100vh' }}>
-      {/* ── 左：品牌面板 ───────────────────────────────── */}
-      <div
-        style={{
-          flex: '0 0 46%',
-          background:
-            'linear-gradient(158deg, #0E2E52 0%, var(--c-primary) 52%, var(--c-primary-mid) 100%)',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          padding: '64px 58px',
-          position: 'relative',
-          overflow: 'hidden',
-        }}
-      >
-        {/* 细网格纹理 */}
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            backgroundImage:
-              'linear-gradient(rgba(255,255,255,.055) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.055) 1px, transparent 1px)',
-            backgroundSize: '46px 46px',
-            pointerEvents: 'none',
-          }}
-        />
-        {/* 两处柔光 */}
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background:
-              'radial-gradient(circle at 18% 22%, rgba(255,255,255,.10) 0%, transparent 46%), radial-gradient(circle at 78% 84%, rgba(120,190,255,.14) 0%, transparent 42%)',
-            pointerEvents: 'none',
-          }}
-        />
-
-        <div style={{ position: 'relative', zIndex: 2, maxWidth: 400, color: '#fff' }}>
-          <div
-            style={{
-              width: 56,
-              height: 56,
-              borderRadius: 15,
-              background: 'rgba(255,255,255,.13)',
-              border: '1px solid rgba(255,255,255,.22)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              marginBottom: 30,
-            }}
-          >
-            <ReadOutlined style={{ fontSize: 26 }} />
-          </div>
-
-          <h1
-            style={{
-              fontFamily: 'var(--font-serif)',
-              fontSize: 40,
-              fontWeight: 600,
-              letterSpacing: '0.1em',
-              lineHeight: 1.2,
-              marginBottom: 16,
-              color: '#fff',
-            }}
-          >
-            数智党校
-          </h1>
-          <div
-            style={{ fontSize: 14, lineHeight: 1.95, color: 'rgba(255,255,255,.74)' }}
-          >
+    <div className="login-page">
+      <div className="login-layout">
+        <div className="login-brand">
+          <h1><ReadOutlined />数智党校</h1>
+          <p>
             AI 驱动的智慧党建学习平台
             <br />
             管理后台 · 组织 / 学习 / 考试 / 数据一体化
-          </div>
-
-          <div
-            style={{
-              width: 44,
-              height: 2,
-              background: 'rgba(255,255,255,.34)',
-              margin: '30px 0',
-            }}
-          />
-
-          <div style={{ display: 'flex', gap: 34 }}>
+          </p>
+          <div className="login-stats">
             {[
               ['546', '在册党员'],
               ['6', '基层支部'],
               ['24h', '智能答疑'],
             ].map(([num, label]) => (
               <div key={label}>
-                <b
-                  style={{
-                    display: 'block',
-                    fontFamily: 'var(--font-serif)',
-                    fontSize: 23,
-                    fontWeight: 600,
-                    fontVariantNumeric: 'tabular-nums',
-                    color: '#fff',
-                    marginBottom: 6,
-                  }}
-                >
-                  {num}
-                </b>
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: 'rgba(255,255,255,.56)',
-                    letterSpacing: '0.04em',
-                  }}
-                >
-                  {label}
-                </span>
+                <b>{num}</b>
+                <span>{label}</span>
               </div>
             ))}
           </div>
         </div>
-      </div>
 
-      {/* ── 右：身份选择 / 登录表单 ─────────────────────── */}
-      <div
-        style={{
-          flex: 1,
-          background: 'var(--c-bg)',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          alignItems: 'center',
-          padding: 48,
-        }}
-      >
-        <div
-          style={{
-            width: '100%',
-            maxWidth: 424,
-            background: 'var(--c-surface)',
-            border: '1px solid var(--c-border)',
-            borderRadius: 12,
-            padding: '38px 38px 34px',
-            boxShadow: 'var(--shadow-card)',
-          }}
-        >
+        <div className="login-card">
           {entry ? (
             /* ── 表单态 ─────────────────────────────────── */
             <>
