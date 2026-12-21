@@ -1,3 +1,4 @@
+<import src="../answer-table.wxml" />
 <!-- 关怀模式不显示 AI 悬浮窗：老人不需要，且语音播报已覆盖同类需求 -->
 <block wx:if="{{!careMode}}">
 
@@ -30,9 +31,11 @@
             <view class="af-task" wx:for="{{item.tasks}}" wx:for-item="task" wx:key="id" data-id="{{task.id}}" bindtap="onAssignedTask">
               <view class="af-task-title">{{task.title}}</view>
               <view class="af-task-info">{{task.deadline ? '截止 ' + task.deadline : '无截止日期'}} · {{task.state}} {{task.time}} · {{task.progressText || '已完成 ' + task.progress + '%'}}</view>
+              <view wx:if="{{task.progress != null}}" class="at-track"><view class="at-fill" style="width:{{task.progress}}%"></view></view>
               <view class="af-task-link">{{task.action}} ›</view>
             </view>
           </view>
+          <view wx:elif="{{item.table}}" class="af-plan"><template is="answerTable" data="{{table: item.table}}" /></view>
           <view wx:elif="{{item.content || item.streaming}}" class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content || '正在整理回答…'}}</view>
           <view class="af-error" wx:if="{{item.error}}">
             <view>未能完成回复</view>

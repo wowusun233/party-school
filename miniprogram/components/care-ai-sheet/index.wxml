@@ -1,3 +1,4 @@
+<import src="../answer-table.wxml" />
 <!-- 关怀版 AI 助手（打字版 + 悬浮球）。
      全部包在 wx:if="{{careMode}}" 里 —— 关怀版专用,标准模式走 components/ai-float。 -->
 <block wx:if="{{careMode}}">
@@ -32,7 +33,8 @@
 
       <scroll-view class="cs-body" scroll-y bindtouchmove="onReadHistory" bindscrolltolower="onFollowLatest" scroll-into-view="{{scrollTarget}}" scroll-with-animation>
         <view wx:for="{{messages}}" wx:key="idx" wx:for-index="idx" id="cs-msg-{{idx}}">
-          <view class="cs-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
+          <view wx:if="{{item.table}}" class="cs-msg at-wide"><template is="answerTable" data="{{table: item.table}}" /></view>
+          <view wx:else class="cs-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content}}</view>
           <!-- 依据：RAG 检索到的出处。关怀模式**不做折叠**（老人不会去点开），
                只平铺一行大字，且只挂在本轮（最后一条）回答下面 ——
                basisLine 是单个字段，挂在每条上会同时显示在提问气泡下面。 -->

@@ -1,0 +1,21 @@
+<template name="answerTable">
+  <text wx:if="{{table.before}}" class="at-text">{{table.before}}</text>
+  <view class="at-grid">
+    <view class="at-row at-head">
+      <view class="at-name">{{table.headers[0]}}</view>
+      <view class="at-score">{{table.headers[1]}}</view>
+      <view class="at-result">{{table.headers[2]}}</view>
+    </view>
+    <view wx:for="{{table.rows}}" wx:key="index" wx:for-item="row" class="at-entry">
+      <view class="at-row">
+        <view class="at-name">{{row.name}}<view wx:if="{{row.date}}" class="at-date">{{row.date}}</view></view>
+        <view class="at-score">{{row.score}}</view>
+        <view class="at-result">{{row.result}}</view>
+      </view>
+      <view wx:if="{{row.percent != null}}" class="at-track" aria-label="得分比例 {{row.percent}}%">
+        <view class="at-fill" style="width:{{row.percent}}%"></view>
+      </view>
+    </view>
+  </view>
+  <text wx:if="{{table.after}}" class="at-text">{{table.after}}</text>
+</template>

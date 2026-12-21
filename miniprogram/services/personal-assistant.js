@@ -23,7 +23,9 @@ function learningIntent(value) {
   if (/党委|党支部|党组|理论学习中心组/.test(q) && !/我的|我该|我先|帮我|给我|本人|个人/.test(q)) return ''
   if (/(我的|个人)(学习计划|学习安排)|学习计划|学习规划|学习安排|安排.*学|今天.*(怎么学|学什么|学点|该干什么)|先学什么|半小时.*学|分钟.*(学|计划)|(?:七天|7天|一周).{0,4}计划|(?:根据|结合).*(?:任务|进度|记录).*(?:计划|安排)|安排.*计划/.test(q)
       && !/查看.*(党委|党组|支部).*学习计划|学习计划(范文|模板)/.test(q)) return 'plan'
-  if (/(我的|个人|我有|我还|查|看).*(任务|必修|选修)|学习任务|必修任务|选修任务|待完成任务|任务(.*(截止|逾期|进度|补学|完成)|列表|详情)|逾期.*补学/.test(q)) return 'tasks'
+  // 评估维度交由报告查询处理，避免被任务列表拦截。
+  if (/任务完成度|评估报告/.test(q)) return ''
+  if (/(我的|个人|我有|我还|查|看).*(任务|必修|选修)|学习任务|必修任务|选修任务|待完成任务|(?:已经?完成|完成了|已做完|做完了|未完成|没有?完成)了?(?:的|哪些|多少)?任务|任务(.*(截止|逾期|进度|补学|完成)|列表|详情)|逾期.*补学/.test(q)) return 'tasks'
   return ''
 }
 
@@ -47,7 +49,7 @@ function normalizeTask(row, now) {
     deadline: date(row.end_date),
     days: dayFor(row.end_date) - day(now),
     progress,
-    progressText: progress == null ? '进度待核实' : '已完成 ' + progress + '%',
+    progressText: progress == null ? '进度待核实' : (state.code === 'completed' ? '' : '已完成 ') + progress + '%',
     state: state.label,
     status: state.code,
     canStudy: state.can_study === true,
@@ -91,7 +93,8 @@ function taskFilter(q, list) {
     result = result.filter(t => t.canStudy && (t.status === 'today' || t.status === 'soon' && !/(今日|今天)/.test(q)))
   }
   if (/逾期|补学/.test(q)) result = result.filter(t => t.status === 'overdue' || (!/补学/.test(q) && t.status === 'expired'))
-  if (/未完成|没完成|还有哪些.*没|待完成/.test(q)) result = result.filter(t => t.status !== 'completed')
+  if (/未完成|没有?完成|还有哪些.*没|待完成|没有?做完/.test(q)) result = result.filter(t => t.status !== 'completed')
+  else if (/已经?完成|完成了|已做完|做完了/.test(q)) result = result.filter(t => t.status === 'completed')
   return result
 }
 

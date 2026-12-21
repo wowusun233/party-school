@@ -120,7 +120,14 @@ async def scenario():
             return r
         with patch.object(ai_service,"_retrieve_or_degrade",AsyncMock()) as rag:
             assert "平均分" in (await ask("我的考试成绩"))["reply"]
-            assert "平均 0 分" in (await ask("我的考试成绩",other))["reply"]
+            exam = (await ask("我的考试成绩", other))["reply"]
+            assert "平均 0 分" in exam and "考试及日期｜得分/满分｜结果" in exam
+            assert "｜0/50｜未通过" in exam
+            evaluation = (await ask("帮我看看评估报告"))["reply"]
+            assert "评估维度｜得分｜实际权重" in evaluation and "任务完成度｜0｜" in evaluation
+            assert "评估维度｜得分｜实际权重" in (await ask("我的任务完成度为什么低"))["reply"]
+            assert "必修课" in (await ask("还没有完成的任务"))["reply"]
+            assert "暂无" in (await ask("我的已完成的学习任务"))["reply"]
             assert "未找到" in (await ask("解读评估",other,report_id=report["id"]))["reply"]
             assert "关注" in (await ask("我还需要提升哪些方面"))["reply"]
             assert len((await ask("我哪里学得不好"))["actions"]) == 3

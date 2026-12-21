@@ -1,3 +1,4 @@
+const { answerTable } = require('../../utils/answer-table')
 const credentials = require('../../services/session-credentials')
 /**
  * AI 助手悬浮窗。两个形态由 globalData.aiFloat 驱动:
@@ -318,6 +319,15 @@ Component({
           if (this._streamDone) this.finishAssistant()
           return
         }
+        // 结构化查询一次返回完整表格，避免逐字展示分隔符。
+        if (this._streamDone && answerTable(buf)) {
+          clearInterval(this._revealTimer)
+          this._revealTimer = null
+          this._pending = ''
+          this.patchLastAssistant(cur => cur + buf)
+          this.finishAssistant()
+          return
+        }
         const n = buf.length > 200 ? 8 : 2
         const take = buf.slice(0, n)
         this._pending = buf.slice(n)
@@ -516,7 +526,7 @@ Component({
       const list = (st.messages || []).slice()
       for (let i = list.length - 1; i >= 0; i--) {
         if (list[i].role === 'assistant') {
-          const patch = { streaming: false }
+          const patch = { streaming: false, table: answerTable(list[i].content) }
           if (errorText) patch.error = errorText
           if (localAnswer && localAnswer.tasks && localAnswer.tasks.length) {
             patch.tasks = localAnswer.tasks

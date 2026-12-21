@@ -1,3 +1,4 @@
+<import src="../../components/answer-table.wxml" />
 <view class="agent-page {{careRootClass}}">
   <nav-bar title="AI 助教" />
 
@@ -19,7 +20,8 @@
     <!-- 消息列表 -->
     <view class="msg-row {{item.role}}" wx:for="{{messages}}" wx:key="id" id="msg-{{item.id}}">
       <view class="bubble {{item.role}} {{item.failed ? 'failed' : ''}}">
-        <text class="bubble-text">{{item.content}}</text>
+        <block wx:if="{{item.table}}"><template is="answerTable" data="{{table: item.table}}" /></block>
+        <text wx:else class="bubble-text">{{item.content}}</text>
         <text class="cursor" wx:if="{{item.streaming}}">▌</text>
         <text class="stopped" wx:if="{{item.stopped}}">· 已停止</text>
       </view>

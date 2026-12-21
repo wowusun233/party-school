@@ -11,7 +11,7 @@ from app.models.study_log import StudyLog
 from app.models.test import Test
 from app.models.test_result import TestResult as Result, TestAnswer as Answer
 from app.services import record_service, review_service, task_service
-from app.services.learning_metrics import NAMES, bounds, today, scored_result, report_dimensions
+from app.services.learning_metrics import NAMES, bounds, local_day, today, scored_result, report_dimensions
 from app.services.participation import organization_stats, exam_summary
 from app.services.record_service import duration_text, remaining_text
 from app.services.recommendation_engine import recommend
@@ -46,6 +46,8 @@ def intent(q, context):
         return "plan"
     if has("推荐|找.*资料|来.*篇") and has("文章|篇|视频|学习|资料|课程|内容|薄弱|评估"):
         return "materials"
+    if has("任务完成度|评估报告"):
+        return "report"
     if has("学习任务|必修任务|选修任务|待完成任务|我的.*任务|任务.*(截止|逾期|进度|补学|完成)|逾期.*补学"):
         return "tasks"
     if has("组织|支部|班级") and has("几人|人数|多少人|多少名|成员数|多少位"):
@@ -125,6 +127,17 @@ async def explain(db, user, q, context, resolve, report_id=None):
             lines.append("各项折算贡献（分）：" + "、".join(f"{d['name']} {d['contribution']}（配置 {d['weight']}%，实际 {100*d['weight']/ev['denominator']:.2f}%）" for d in weighted))
     else:
         lines.append("历史报告未保存完整权重和指标，无法还原当时的计算过程。")
+    # Keep the table readable in plain-text history, clipboard and older clients.
+    rows = ["评估维度｜得分｜实际权重"]
+    for name in NAMES.values():
+        if name not in details and name not in checked[log.id]:
+            continue
+        value = f"{dims[name]:g}" if name in dims else "暂无"
+        weight = details.get(name, {}).get("effective_weight")
+        share = f"{weight:g}%" if name in dims and weight is not None else "—"
+        rows.append(f"{name}｜{value}｜{share}")
+    if len(rows) > 1:
+        lines.append("\n".join(rows))
     named = next((name for name in NAMES.values() if name in q), None)
     if not named and "这个维度" in q:
         mentions = re.findall("关注「([^」]+)」", context)
@@ -228,10 +241,19 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
         lines.append(f"正式考试 {stats['completed_tests']} 场，每场取最高有效成绩，百分制平均 {stats['avg_score']:g} 分。")
         if stats["pass_rate"] is not None:
             lines.append(f"通过率 {stats['pass_rate']:g}%。")
-        recent = await db.execute(select(Test.title, Result.total_score, Result.max_score)
-                .join(Result, Result.test_id==Test.id).where(Result.user_id==user.id,
-                Test.test_type=="formal_exam", *scored_result()).order_by(Result.submit_time.desc()).limit(3))
-        lines.extend(f"《{name}》{float(score):g}/{float(maximum):g}分" for name,score,maximum in recent)
+        recent = (await db.execute(
+            select(Test.title, Result.submit_time, Result.total_score, Result.max_score, Result.is_passed)
+            .join(Result, Result.test_id == Test.id)
+            .where(Result.user_id == user.id, Test.test_type == "formal_exam", *scored_result())
+            .order_by(Result.submit_time.desc(), Result.id.desc()).limit(9)
+        )).all()
+        lines.append("最近 8 次有效交卷，更多请查看考试记录。" if len(recent) > 8 else "有效交卷明细（含重考）。")
+        rows = ["考试及日期｜得分/满分｜结果"]
+        for name, submitted, score, maximum, passed in recent[:8]:
+            title = " ".join(name.split()).replace("｜", "|")
+            status = "暂无" if passed is None else "通过" if passed else "未通过"
+            rows.append(f"{title} {local_day(submitted)}｜{float(score):g}/{float(maximum):g}｜{status}")
+        lines.append("\n".join(rows))
         actions.append(button("考试记录","subpkg-exam/results"))
     elif kind == "organization":
         stats = await organization_stats(db,user,day-timedelta(days=89),day)
@@ -278,7 +300,10 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
                 lines.append(f"累计《{content.title}》{read}已学{duration_text(facts['studied_seconds'])}，{remaining_text(facts)}。")
         actions.append(RECORDS)
     elif kind == "tasks":
-        tasks = await task_list(db, user, include_completed=not bool(re.search("未完成|没完成|待完成", q)))
+        unfinished = re.search("未完成|没有?完成|还有哪些.*没|待完成|没有?做完", q)
+        tasks = await task_list(db, user, include_completed=not unfinished)
+        if not unfinished and re.search("已经?完成|完成了|已做完|做完了", q):
+            tasks = [t for t in tasks if t["task_state"]["code"] == "completed"]
         if "必修" in q and "选修" not in q:
             tasks = [t for t in tasks if t["is_mandatory"]]
         if "选修" in q and "必修" not in q:

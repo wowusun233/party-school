@@ -1,3 +1,4 @@
+@import "../../components/answer-table.wxss";
 /* 本页自己处理底部安全区（放在 .agent-foot 上），不给 page 留内边距，
    整页正好一屏，不会多出可滚动高度。
    注意：这里**不能**写 page{height:100%;overflow:hidden} ——

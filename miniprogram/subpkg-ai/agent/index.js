@@ -1,3 +1,4 @@
+const { answerTable } = require('../../utils/answer-table')
 const credentials = require('../../services/session-credentials')
 const store = require('../../stores/userStore')
 const { authorized } = require('../../services/session')
@@ -276,6 +277,12 @@ Page({
       if (this.networkDone) this.finalizeStream()
       return
     }
+    if (this.networkDone && answerTable(this.pendingText)) {
+      this.patchMessage(idx, { content: (msg.content || '') + this.pendingText })
+      this.finalizeStream()
+      this.scrollToBottom()
+      return
+    }
     // 网络已经结束时加速播完（内容都已收到，没必要再慢悠悠地放）
     const step = (this.networkDone || this.pendingText.length > REVEAL_BACKLOG)
       ? REVEAL_CHARS_FAST
@@ -300,7 +307,7 @@ Page({
     if (msg && !msg.content) {
       this.patchMessage(idx, { content: 'AI 这次没有返回内容，请再问一次。', failed: true })
     }
-    if (msg) this.patchMessage(idx, { streaming: false })
+    if (msg) this.patchMessage(idx, { streaming: false, table: answerTable(msg.content) })
     this.networkDone = false
     this.pendingText = ''
     this.setData({ sending: false })

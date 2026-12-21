@@ -1,3 +1,4 @@
+const { answerTable } = require('../../utils/answer-table')
 /**
  * 关怀版 AI 助手面板（打字版）。
  *
@@ -312,6 +313,15 @@ Component({
           if (this._streamDone) this.finish()
           return
         }
+        // 结构化查询一次返回完整表格，避免逐字展示分隔符。
+        if (this._streamDone && answerTable(buf)) {
+          clearInterval(this._revealTimer)
+          this._revealTimer = null
+          this._pending = ''
+          this.appendToLast(buf)
+          this.finish()
+          return
+        }
         const n = buf.length > REVEAL_BACKLOG ? REVEAL_CHARS_FAST : REVEAL_CHARS
         const take = buf.slice(0, n)
         this._pending = buf.slice(n)
@@ -350,7 +360,7 @@ Component({
           const content = errorText
             ? ((list[i].content || '') + (list[i].content ? '\n' : '') + errorText)
             : list[i].content
-          list[i] = Object.assign({}, list[i], { content })
+          list[i] = Object.assign({}, list[i], { content, table: answerTable(content) })
           break
         }
       }

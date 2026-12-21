@@ -30,7 +30,7 @@ test('计划与任务分流，混合问句中的行动安排优先，不拦一�
   for (const q of ['我的学习任务','哪些必修任务快到期？','哪些学习任务还没完成？','有哪些任务逾期可以补学']) {
     assert.equal(learningIntent(q), 'tasks', q)
   }
-  for (const q of ['党章有哪些主要内容？','为什么推荐这篇文章？','学习计划模板怎么写？','我的考试成绩']) {
+  for (const q of ['党章有哪些主要内容？','为什么推荐这篇文章？','学习计划模板怎么写？','我的考试成绩','我的任务完成度为什么低','评估报告中的任务完成度']) {
     assert.equal(learningIntent(q), '', q)
   }
 })
@@ -145,4 +145,30 @@ test('复习摘要仅同账号、同日且在有效期内读取，未区分到�
   const generation = store.generation
   try { store.generation++; assert.equal(latestReview(),null) }
   finally { store.generation = generation; invalidateReview() }
+})
+
+test('已完成任务只列完成项，避免重复状态', () => {
+  for (const q of ['还没有完成的任务', '哪些学习任务还没做完']) {
+    assert.equal(learningIntent(q), 'tasks')
+    assert.deepEqual(taskAnswer(q, tasks, now).tasks.map(t => t.id).sort(), [101,102,104,105])
+  }
+  for (const q of ['我的已完成的学习任务', '已完成任务', '我已经完成了哪些任务']) {
+    assert.equal(learningIntent(q), 'tasks')
+    const answer = taskAnswer(q, tasks, now)
+    assert.deepEqual(answer.tasks.map(t => t.id), [103])
+    assert.equal(answer.tasks[0].progressText, '100%')
+  }
+})
+
+test('成绩按满分换算，评估缺项与零分分开，保留解读', () => {
+  const { answerTable } = require('../utils/answer-table')
+  const exam = answerTable('两次交卷\n\n考试及日期｜得分/满分｜结果\n考试 A 2026-01-01｜44/50｜通过\n考试 A 2025-12-31｜0/50｜未通过')
+  assert.equal(exam.before, '两次交卷')
+  assert.deepEqual(exam.rows.map(r => r.percent), [88, 0])
+  assert.equal(exam.rows[0].name, '考试 A')
+  assert.equal(exam.rows[0].date, '2026-01-01')
+  const report = answerTable('评估维度｜得分｜实际权重\n知识掌握度｜暂无｜—\n任务完成度｜0｜30%\n建议')
+  assert.deepEqual(report.rows.map(r => r.percent), [null, 0])
+  assert.equal(report.after, '建议')
+  assert.equal(answerTable('普通回复'), null)
 })
