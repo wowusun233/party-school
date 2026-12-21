@@ -4,6 +4,9 @@ const store = require('../../stores/userStore')
 
 // 与 record_service 中的文章完成规则一致，最终状态仍取自服务端。
 const REQUIRED_READ = 0.9
+// timeupdate 通常约 250ms 一次。长间隔内无法确认实际播放，重新采样。
+const VIDEO_SAMPLE_GAP_MS = 2000
+const VIDEO_REPORT_MS = 10000
 const ARTICLE_IDLE_MS = 3 * 60 * 1000
 const requiredSeconds = target => Math.ceil((target || 0) * 0.8)
 const config = require('../../config/index')
@@ -75,6 +78,9 @@ Page({
   lastHeartbeatTime: 0,   // track actual elapsed time for accurate duration
   lastScrollAt: 0,
   videoPlaying: false,
+  videoPendingMs: 0,
+  videoPosition: 0,
+  videoSampleAt: null,
 
   onLoad(options) {
     this._owner = store.generation
@@ -105,10 +111,6 @@ Page({
     if (this._owner != null && this._owner !== store.generation) return wx.switchTab({ url: '/pages/learning/learning' })
     this._hidden = false
     careModeUtil.applyCare(this)
-    if (this.data.contentType === 'video' && this.videoPlaying && !this.heartbeatTimer) {
-      this.lastHeartbeatTime = Date.now()
-      this.startHeartbeat()
-    }
     // 回到前台恢复文章计时（离开时暂停，避免后台挂机刷时长）
     if (this.data.contentType === 'article' && this.data.content && !this.heartbeatTimer) {
       this.lastScrollAt = Date.now()
@@ -323,17 +325,12 @@ Page({
     })
   },
 
-  // Video heartbeat - send every 10 seconds with actual elapsed time
-  startHeartbeat() {
-    this.stopHeartbeat()
-    this.lastHeartbeatTime = Date.now()
-    // Don't send immediately — wait for the first interval
-    this.heartbeatTimer = setInterval(() => {
-      this.sendHeartbeat()
-    }, 10000)
-  },
-
   stopHeartbeat() {
+    if (this.data.contentType === 'video') {
+      this.videoSampleAt = null
+      this.flushVideoTime()
+      return
+    }
     if (this.heartbeatTimer) {
       // Send final heartbeat with actual elapsed time before stopping
       this.sendHeartbeat()
@@ -342,8 +339,8 @@ Page({
     }
   },
 
-  // 串行上报，避免定时心跳和手动完成同时写入，旧响应覆盖新进度。
   sendHeartbeat(manual = false) {
+    if (this.data.contentType === 'video') return this.flushVideoTime()
     if (this._owner != null && this._owner !== store.generation) return Promise.resolve(false)
     // 入队时就冻结本段时长，网络排队或切后台的时间不应计入。
     const now = Date.now()
@@ -355,6 +352,12 @@ Page({
       if (idle && !manual) return Promise.resolve(false)
       if (idle) elapsed = 0
     }
+    return this.queueHeartbeat(elapsed)
+  },
+
+  // 文章、视频共用串行队列，避免旧响应覆盖新进度。
+  queueHeartbeat(elapsed) {
+    if (this._owner != null && this._owner !== store.generation) return Promise.resolve(false)
     const payload = {
       content_id: this.data.contentId,
       elapsed_seconds: Math.min(elapsed, 60),
@@ -395,11 +398,37 @@ Page({
     return false
   },
 
-  // Video playback events
+  // 播放事件只建立采样起点，不用定时器推断播放器仍在播放。
   onVideoPlay() {
+    if (this.videoPlaying || this._hidden || this._unloaded || this.data.videoError) return
     this.videoPlaying = true
-    this.lastHeartbeatTime = Date.now()
-    this.startHeartbeat()
+    this.videoSampleAt = Date.now()
+  },
+
+  onVideoProgress(e) {
+    if (!this.videoPlaying || this._hidden || this._unloaded) return
+    const position = e.detail.currentTime
+    if (!Number.isFinite(position) || position < 0) return
+    const now = Date.now()
+    const gap = this.videoSampleAt == null ? 0 : now - this.videoSampleAt
+    const advanced = position - this.videoPosition
+    this.videoPosition = position
+    this.videoSampleAt = now
+    // 倍速只计真实经过的时间。允许两倍速和少量回调抖动，跳转只更新起点。
+    if (gap <= 0 || gap > VIDEO_SAMPLE_GAP_MS || advanced <= 0 || advanced > 2 * gap / 1000 + 0.5) return
+    this.videoPendingMs += gap
+    if (this.videoPendingMs >= VIDEO_REPORT_MS) this.flushVideoTime()
+  },
+
+  flushVideoTime() {
+    const seconds = Math.floor(this.videoPendingMs / 1000)
+    if (!seconds) return Promise.resolve(false)
+    this.videoPendingMs -= seconds * 1000
+    return this.queueHeartbeat(seconds)
+  },
+
+  onVideoWaiting() {
+    this.stopHeartbeat()
   },
 
   onVideoPause() {
@@ -408,20 +437,14 @@ Page({
   },
 
   onVideoEnded() {
-    this.videoPlaying = false
-    this.stopHeartbeat()      // 停止计时并补发最后一次心跳
-    this.sendHeartbeat()      // 再补一次，确保播放时长入账
-    wx.showToast({ title: '视频播放结束', icon: 'success' })
+    this.onVideoPause()
+    this.videoPosition = 0
+    if (!this._hidden && !this._unloaded) wx.showToast({ title: '视频播放结束', icon: 'success' })
   },
 
   onVideoError() {
-    // Video failed to load — switch to external link fallback
-    this.stopHeartbeat()
-    this.setData({ videoError: true })
-  },
-
-  onVideoProgress(e) {
-    // 拖动进度条不再改变"完成进度"：进度只由真实观看时长决定（服务端心跳计算）
+    this.onVideoPause()
+    if (!this._unloaded) this.setData({ videoError: true })
   },
 
   // Handle external video URL

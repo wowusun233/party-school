@@ -21,6 +21,7 @@
           show-center-play-btn="{{false}}"
           object-fit="contain"
           bindplay="onVideoPlay"
+          bindwaiting="onVideoWaiting"
           bindpause="onVideoPause"
           bindended="onVideoEnded"
           bindtimeupdate="onVideoProgress"
