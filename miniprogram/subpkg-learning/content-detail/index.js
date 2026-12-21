@@ -4,6 +4,7 @@ const store = require('../../stores/userStore')
 
 // 与 record_service 中的文章完成规则一致，最终状态仍取自服务端。
 const REQUIRED_READ = 0.9
+const ARTICLE_IDLE_MS = 3 * 60 * 1000
 const requiredSeconds = target => Math.ceil((target || 0) * 0.8)
 const config = require('../../config/index')
 const careModeUtil = require('../../utils/care-mode')
@@ -233,8 +234,21 @@ Page({
     })
   },
 
+  // 中途停留三分钟才暂停，已达阅读比例或正在朗读时继续计时。
+  isArticleIdle(now) {
+    return (this.data.readRatio || 0) < REQUIRED_READ && !this.data.reading
+      && now - (this.lastScrollAt || now) >= ARTICLE_IDLE_MS
+  },
+
+  // 在翻页、读满或开始朗读改变空闲判定前，丢弃上一段暂停时间。
+  resumeArticleClock(now) {
+    if (this.isArticleIdle(now)) this.lastHeartbeatTime = now
+    if (this.data.pausedTip) this.setData({ pausedTip: false })
+  },
+
   updateReadRatio(ratio) {
     if (ratio > this.data.readRatio) {
+      if (ratio >= REQUIRED_READ) this.resumeArticleClock(Date.now())
       this.setData({ readRatio: ratio, readPercent: Math.floor(ratio * 100 + 1e-8) })
     }
   },
@@ -256,8 +270,9 @@ Page({
 
   onPageScroll() {
     if (this.data.contentType !== 'article') return
-    this.lastScrollAt = Date.now()
-    if (this.data.pausedTip) this.setData({ pausedTip: false })
+    const now = Date.now()
+    this.resumeArticleClock(now)
+    this.lastScrollAt = now
     this.scheduleMeasurement()
   },
 
@@ -296,6 +311,7 @@ Page({
       wx.showToast({ title: '本文暂无正文可朗读', icon: 'none' })
       return
     }
+    this.resumeArticleClock(Date.now())
     this.setData({ reading: true })
     // 长文按 500 字分块,播完一块自动取下一块
     tts.playChunks(tts.splitForTTS(text, 500), {
@@ -334,10 +350,7 @@ Page({
     let elapsed = this.lastHeartbeatTime ? Math.max(0, Math.floor((now - this.lastHeartbeatTime) / 1000)) : 0
     this.lastHeartbeatTime = this.lastHeartbeatTime ? this.lastHeartbeatTime + elapsed * 1000 : now
     if (this.data.contentType === 'article') {
-      // 只读不滚动不算挂机：已读到要求的比例（读完）后不再暂停计时；
-      // 中段允许较长停留（3 分钟）再判定为闲置，避免慢读的人被误伤。
-      const reached = (this.data.readRatio || 0) >= REQUIRED_READ
-      const idle = !reached && now - (this.lastScrollAt || now) >= 180000 && !this.data.reading
+      const idle = this.isArticleIdle(now)
       if (!this._unloaded && idle !== this.data.pausedTip) this.setData({ pausedTip: idle })
       if (idle && !manual) return Promise.resolve(false)
       if (idle) elapsed = 0
