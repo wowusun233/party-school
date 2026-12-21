@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 import hashlib
 import shutil
+import subprocess
 import sys
 import tarfile
 import time
@@ -69,7 +70,15 @@ def download_model(destination):
             time.sleep(attempt + 1)
 
 
+def assemble_local():
+    script = ROOT.parents[1] / "assemble-asr.mjs"
+    if (script.parent / "asr-model" / "cn.tar.gz.part0").is_file() and shutil.which("node"):
+        subprocess.run(["node", str(script)], check=True)
+
+
 def prepare(model_zip=None):
+    if model_zip is None:
+        assemble_local()
     if ready():
         print("Local Chinese voice model ready.")
         return

@@ -24,3 +24,6 @@
 *.ttf  binary
 *.woff binary
 *.woff2 binary
+
+admin-frontend/asr-model/*.part* binary
+admin-frontend/static/asr/vosk.js binary

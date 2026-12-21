@@ -57,9 +57,8 @@ backend/asr_debug/
 node_modules/
 admin-frontend/dist/
 admin-frontend/dist-node/
-# 在本机或部署前运行 prepare_asr.py 生成离线语音资源
+# 语音模型与运行库随仓库提供，忽略拼接后的副本和临时目录
 /admin-frontend/static/asr/cn.tar.gz
-/admin-frontend/static/asr/vosk.js
 /admin-frontend/.asr-*/
 /智慧党建管理后台预览.html
 /admin-frontend/public/asr/tmp*/

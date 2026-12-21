@@ -80,7 +80,11 @@ backend/.venv/Scripts/python -m uvicorn app.main:app --host 0.0.0.0 --port 8001 
 
 **准备中文语音资源**
 
-预览启动脚本会检查语音资源。手动启动或部署时，在 `admin-frontend` 中先运行 `python prepare_asr.py`，再运行 `npm run dev` 或 `npm run build`。首次准备需要联网，也可以使用 `--model-zip` 指定已有的 `vosk-model-small-cn-0.22.zip`。运行时和模型保存在 `static/asr`，不随 Git 同步。静态部署时需保留构建产物的 `asr` 目录。
+中文语音模型和运行库与 RAG 模型一样随仓库提供。为适应 GitHub 代签的请求大小限制，模型保存在 `admin-frontend/asr-model/` 的两个分片中。npm 开发、预览和构建命令会在本地校验并合并，正常克隆后无需下载。浏览器首次使用时仍需从本站加载约 48 MB 的文件。模型为 Vosk small-cn 0.22，运行库为 vosk-browser 0.0.8，许可见 `admin-frontend/static/asr/`。
+
+在 `admin-frontend` 中运行 `npm run build`，构建会校验 `dist/asr/` 的模型、运行库和音频处理脚本。发布整个 `dist`，再运行 `npm run verify:asr -- https://站点域名/` 核对实际响应。使用 `更新公网地址.bat` 前请先通过 Netlify CLI 登录并关联演示站点，脚本会重新构建、发布并检查演示站。
+
+文件缺失或损坏时优先从 Git 恢复。也可以在空的资源目录中用 `python prepare_asr.py` 重新生成模型和运行库，或通过 `--model-zip` 指定官方压缩包。升级模型时同步更新校验值并验证浏览器能完成加载。
 
 请在 HTTPS 或本机 localhost、127.0.0.1 上使用麦克风。录音在浏览器内识别，停止后可修改文字再发送。即使语音文件不可用，仍可使用键盘输入。
 

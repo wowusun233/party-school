@@ -4,10 +4,14 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "predev": "node assemble-asr.mjs",
     "dev": "vite",
+    "predev:assistant": "node assemble-asr.mjs",
     "dev:assistant": "vite --config assistant.vite.ts",
     "test:assistant": "node --test --test-isolation=none tests/*.test.mjs",
-    "build": "tsc -b && vite build",
+    "prebuild": "node assemble-asr.mjs",
+    "build": "tsc -b && vite build && node verify-asr.mjs dist",
+    "verify:asr": "node verify-asr.mjs",
     "preview": "vite preview",
     "lint": "eslint ."
   },

@@ -25,7 +25,7 @@ function voiceAsset(name: VoiceAsset) {
   const resolve = embeddedAssets()
   return resolve ? resolve(name) : new URL(root + name, document.baseURI).href
 }
-const missingFiles = '缺少本地语音文件，请联系管理员运行 prepare_asr.py 后重试'
+const missingFiles = '站点缺少语音文件，请联系管理员重新部署，或改用文字输入'
 const loadFailure = '中文语音模型加载失败，请检查语音文件后重试'
 const micUnavailable = '请使用支持麦克风的浏览器，通过 HTTPS 或 localhost 打开'
 const maxSeconds = 60
@@ -188,9 +188,9 @@ function transcript(text: string) {
   })
 }
 
-type Phase = 'idle' | 'loading' | 'permission' | 'recording' | 'finishing'
+type Phase = 'idle' | 'audio' | 'loading' | 'permission' | 'recording' | 'finishing'
 const labels: Record<Phase, string> = {
-  idle: '本地语音输入', loading: '加载本地模型', permission: '等待麦克风权限',
+  idle: '本地语音输入', audio: '初始化音频', loading: '加载本地模型', permission: '等待麦克风权限',
   recording: '停止并填入', finishing: '正在整理文字',
 }
 
@@ -286,7 +286,11 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
 
     active.current = { cancel, flush }
     onBusy(true)
-    setPhase('loading')
+    function startAudioTimer() {
+      setPhase('audio')
+      timer = window.setTimeout(() => fail('音频初始化超时，请换用其他浏览器或输入文字'), 10000)
+    }
+    startAudioTimer()
     let stage: 'audio' | 'model' | 'mic' = 'audio'
     try {
       // Unlock the context in the click handler. Do not start the microphone
@@ -294,10 +298,13 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       audio = new AudioContext({ sampleRate: 16000 })
       await audio.resume()
       if (ended) return
+      window.clearTimeout(timer)
       stage = 'model'
+      setPhase('loading')
       const pack = await model()
       if (ended) return
       stage = 'audio'
+      startAudioTimer()
       if (audio.audioWorklet && window.AudioWorkletNode) {
         try {
           await audio.audioWorklet.addModule(voiceAsset('voice-processor.js'))
@@ -323,6 +330,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
         node = processor
       }
 
+      window.clearTimeout(timer)
       stage = 'mic'
       setPhase('permission')
       stream = await navigator.mediaDevices.getUserMedia({
@@ -335,6 +343,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       }, { once: true }))
 
       stage = 'audio'
+      startAudioTimer()
       decoder = new pack.KaldiRecognizer(audio.sampleRate)
       decoder.on('error', () => fail('本地识别中断，请重试或使用文字输入'))
       decoder.on('result', ({ result }) => {

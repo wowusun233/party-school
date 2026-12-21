@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from prepare_asr import ROOT as SPEECH, ready
+from prepare_asr import ROOT as SPEECH, assemble_local, ready
 
 
 FRONTEND = Path(__file__).resolve().parent
@@ -111,6 +111,7 @@ window.__assistantAsset = name => {
 
 
 def main():
+    assemble_local()
     if not ready():
         raise SystemExit("Run python prepare_asr.py first to install the Chinese speech resources.")
     work = FRONTEND / (".asr-preview-" + uuid4().hex)

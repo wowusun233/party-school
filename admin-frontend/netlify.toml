@@ -1,5 +1,5 @@
 [build]
-  command = "vite build"
+  command = "npm run build"
   publish = "dist"
 
 # ⚠️ 顺序重要:API 反代必须写在 SPA 回退之前,否则会被 /* 规则截胡

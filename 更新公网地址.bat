@@ -1,19 +1,23 @@
 @echo off
+setlocal
 chcp 65001 >nul
 title 更新公网地址 - 数智党校
-echo ============================================================
-echo   隧道地址变更后，用它重新指向前端
-echo   （每次重启"启动公网演示"后都需要跑一次）
-echo ============================================================
-echo.
+cd /d "%~dp0admin-frontend" || exit /b 1
+set "TUNNEL="
 set /p TUNNEL=请粘贴新的隧道地址(形如 https://xxx.trycloudflare.com):
-if "%TUNNEL%"=="" ( echo 未输入，退出 & pause & exit /b 1 )
-
-echo.
-echo 正在更新配置并部署...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$t='%TUNNEL%'.TrimEnd('/'); $p='%~dp0admin-frontend\netlify.toml'; $c=@\"[build]`n  command = `\"vite build`\"`n  publish = `\"dist`\"`n`n[[redirects]]`n  from = `\"/api/*`\"`n  to = `\"$t/api/:splat`\"`n  status = 200`n  force = true`n`n[[redirects]]`n  from = `\"/*`\"`n  to = `\"/index.html`\"`n  status = 200`n\"; [System.IO.File]::WriteAllText($p, $c, (New-Object System.Text.UTF8Encoding($false))); Write-Host '配置已更新'; $env:Path += ';C:\Users\Lenovo\AppData\Roaming\npm'; $env:NETLIFY_AUTH_TOKEN='nfp_9NCYc97AjG53WBXRTtPsCuogAREtbTTG77da'; Set-Location '%~dp0admin-frontend'; netlify deploy --dir=dist --prod"
-
-echo.
-echo 完成。访问 https://smart-party-school.netlify.app 验证。
+powershell -NoProfile -Command "$t=$env:TUNNEL.TrimEnd('/'); if ($t -notmatch '^https://[a-z0-9-]+\.trycloudflare\.com$') {exit 1}; $p=(Resolve-Path 'netlify.toml').Path; $c=[IO.File]::ReadAllText($p); $pattern='https://[a-z0-9-]+\.trycloudflare\.com'; if ($c -notmatch $pattern) {exit 1}; [IO.File]::WriteAllText($p, ($c -replace $pattern,$t), (New-Object System.Text.UTF8Encoding($false)))"
+if errorlevel 1 goto failed
+call npm run build
+if errorlevel 1 goto failed
+call netlify deploy --dir=dist --prod
+if errorlevel 1 goto failed
+call npm run verify:asr -- https://smart-party-school.netlify.app
+if errorlevel 1 goto failed
+echo 发布和线上语音文件校验完成。
 pause
+exit /b 0
+
+:failed
+echo 更新或校验失败，请查看上方错误。若已经发布，请检查线上资源。
+pause
+exit /b 1
