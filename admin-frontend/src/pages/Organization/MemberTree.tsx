@@ -154,14 +154,22 @@ export default function MemberTree({ tree, reload, canManage = true, onEditOrg, 
   useEffect(() => {
     if (!ctx) return
     const close = () => setCtx(undefined)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Element && e.target.closest('.ctx-menu'))) close()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        close()
+      }
+    }
     window.addEventListener('mousedown', close)
-    window.addEventListener('scroll', close, true)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('mousedown', close)
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('keydown', onKey)
     }
   }, [ctx])
 
@@ -613,8 +621,8 @@ export default function MemberTree({ tree, reload, canManage = true, onEditOrg, 
       <div
         className="ctx-menu"
         style={{
-          left: Math.min(ctx.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 190),
-          top: Math.min(ctx.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 260),
+          left: `clamp(8px, ${ctx.x}px, 100vw - 176px)`,
+          top: `clamp(8px, ${ctx.y}px, 100vh - 260px)`,
         }}
         onMouseDown={e => e.stopPropagation()}
         onContextMenu={e => e.preventDefault()}

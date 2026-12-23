@@ -1,3 +1,6 @@
+/* 毛玻璃会让卡片成为固定定位的参照，导致大图和右键菜单被卡片裁剪。 */
+.panel-shell .table-card:has(> .org-map) { backdrop-filter: none; }
+
 .org-map {
   --ink: #19344f;
   --muted: #63798e;
@@ -133,7 +136,8 @@
 .secretary-dup small { display: block; color: #8c6d1f; margin-top: 4px; }
 
 .ctx-menu {
-  position: fixed; z-index: 2000; min-width: 168px;
+  position: fixed; z-index: 2000; width: min(168px, 100vw - 16px);
+  max-height: calc(100vh - 16px); overflow-y: auto;
   background: #fff; border: 1px solid #d7e3f4; border-radius: 10px;
   box-shadow: 0 10px 30px rgba(20, 60, 120, 0.18);
   padding: 6px; display: flex; flex-direction: column; gap: 2px;

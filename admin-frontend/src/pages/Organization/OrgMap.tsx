@@ -109,6 +109,17 @@ export function MapCanvas({ graph, children, active, toggle, expanded, canManage
   const [manual, setManual] = useState<number>()
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [large, setLarge] = useState(false)
+  useLayoutEffect(() => {
+    if (!large) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.target !== document.body && !(e.target instanceof Element && e.target.closest('.org-map'))) return
+      setLarge(false)
+      reset()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [large])
   const { width, height, nodes, edges } = graph
   useLayoutEffect(() => {
     const el = viewport.current!
@@ -132,8 +143,7 @@ export function MapCanvas({ graph, children, active, toggle, expanded, canManage
     setManual(undefined)
     viewport.current?.scrollTo(0, 0)
   }
-  return <div className={'org-map' + (large ? ' wide' : '')}
-    onKeyDown={e => { if (e.key === 'Escape') setLarge(false) }}>
+  return <div className={'org-map' + (large ? ' wide' : '')}>
     <div className="map-tools">
       <span className="map-summary"><b>{nodes.length}</b> 个组织 · <b>{nodes.reduce((n, x) => n + x.org.member_count, 0)}</b> 名直属成员</span>
       <button onClick={toggle}>{expanded ? '收起成员' : '展开成员'}</button>
