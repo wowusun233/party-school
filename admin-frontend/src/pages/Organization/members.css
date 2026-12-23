@@ -1,5 +1,4 @@
-/* 毛玻璃会让卡片成为固定定位的参照，导致大图和右键菜单被卡片裁剪。 */
-.panel-shell .table-card:has(> .org-map) { backdrop-filter: none; }
+.org-map-slot, .org-map { height: clamp(530px, calc(100vh - 323px), 940px); }
 
 .org-map {
   --ink: #19344f;
@@ -9,7 +8,6 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: clamp(530px, calc(100vh - 323px), 940px);
   font-size: 13px;
 }
 .org-map.wide { position: fixed; inset: 12px; height: auto; z-index: 900; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 30px #eaf0f7; }
@@ -33,6 +31,7 @@
   background: radial-gradient(#dce6f2 .85px, transparent 1px) 0 0 / 19px 19px, #f8fbff;
   scrollbar-color: #b7cbe0 transparent; scrollbar-width: thin;
 }
+.org-map.wide .map-viewport { overscroll-behavior: contain; }
 .map-viewport:active { cursor: grabbing; }
 .map-sheet { display: flex; align-items: center; justify-content: center; min-width: 100%; min-height: 100%; overflow: clip; }
 .map-world { position: relative; flex: none; }

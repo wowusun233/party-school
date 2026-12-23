@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AimOutlined, MinusOutlined, PlusOutlined, ExpandOutlined } from '@ant-design/icons'
 import type { ReactNode } from 'react'
 
@@ -109,6 +110,14 @@ export function MapCanvas({ graph, children, active, toggle, expanded, canManage
   const [manual, setManual] = useState<number>()
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [large, setLarge] = useState(false)
+  const slot = useRef<HTMLDivElement>(null)
+  const [host] = useState(() => document.createElement('div'))
+  // 移动同一个挂载点，避开卡片裁剪和顶栏层叠，同时保留成员搜索与滚动状态。
+  useLayoutEffect(() => {
+    const parent = large ? document.body : slot.current!
+    parent.appendChild(host)
+    return () => host.remove()
+  }, [host, large])
   useLayoutEffect(() => {
     if (!large) return
     const onKey = (e: KeyboardEvent) => {
@@ -143,7 +152,7 @@ export function MapCanvas({ graph, children, active, toggle, expanded, canManage
     setManual(undefined)
     viewport.current?.scrollTo(0, 0)
   }
-  return <div className={'org-map' + (large ? ' wide' : '')}>
+  const canvas = <div className={'org-map' + (large ? ' wide' : '')}>
     <div className="map-tools">
       <span className="map-summary"><b>{nodes.length}</b> 个组织 · <b>{nodes.reduce((n, x) => n + x.org.member_count, 0)}</b> 名直属成员</span>
       <button onClick={toggle}>{expanded ? '收起成员' : '展开成员'}</button>
@@ -184,4 +193,5 @@ export function MapCanvas({ graph, children, active, toggle, expanded, canManage
       ? '点击成员查看档案　·　拖动成员到目标组织调动　·　拖动组织到另一个组织上调整上级　·　拖动空白处平移'
       : '点击成员查看档案　·　数据范围：本组织（含下级组织）　·　拖动空白处平移'}</div>
   </div>
+  return <><div className="org-map-slot" ref={slot} />{createPortal(canvas, host)}</>
 }

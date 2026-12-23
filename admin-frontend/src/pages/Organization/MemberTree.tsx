@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Col, DatePicker, Empty, Form, Input, Modal, Radio, Row, Select, Spin, message } from 'antd'
 import dayjs from 'dayjs'
 import { ApartmentOutlined, BankOutlined, HolderOutlined, MinusOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
@@ -617,7 +618,7 @@ export default function MemberTree({ tree, reload, canManage = true, onEditOrg, 
       </>}
     </Modal>
 
-    {ctx && (
+    {ctx && createPortal(
       <div
         className="ctx-menu"
         style={{
@@ -692,7 +693,8 @@ export default function MemberTree({ tree, reload, canManage = true, onEditOrg, 
             )}
           </>
         )}
-      </div>
+      </div>,
+      document.body
     )}
   </>
 }
