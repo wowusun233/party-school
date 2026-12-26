@@ -5,7 +5,8 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_current_user, get_admin_or_scope_org, get_db, require_role
+from app.dependencies import get_current_admin, get_current_user, get_db, require_role
+from app.services.org_scope import resolve_org_filter, scope_ids
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.user import (
     UserBatchImportResponse,
@@ -34,17 +35,13 @@ async def list_users(
     status: Optional[UserStatus] = Query(None, description="按状态筛选"),
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """List users. branch_secretary 可见本组织及下级组织的人员。"""
-    if scope_org is not None:
-        from app.services import org_service  # noqa: PLC0415
-
-        allowed = await org_service.get_subtree_org_ids(db, scope_org)
-        ids = [org_id] if (org_id is not None and org_id in allowed) else list(allowed)
-        return await user_service.get_users(db, params, keyword=keyword, org_ids=ids, role=role, status=status, exclude_admin=True)
-    result = await user_service.get_users(db, params, keyword=keyword, org_id=org_id, role=role, status=status)
-    return result
+    scope = await resolve_org_filter(db, _admin, org_id)
+    if _role(_admin) == "branch_secretary":
+        ids = scope_ids(scope)
+        return await user_service.get_users(db, params, keyword=keyword, org_ids=list(ids), role=role,
+                                            status=status, exclude_admin=True)
+    return await user_service.get_users(db, params, keyword=keyword, org_id=org_id, role=role, status=status)
 
 
 @router.post("/", response_model=UserResponse)
@@ -113,7 +110,7 @@ async def update_user(
             raise ForbiddenException("无权修改管理员账号")
         if body.role is not None and _role(body) != target_role:
             raise ForbiddenException("支部书记不能修改成员角色")
-        if body.status is not None and _role(body) != _role(target):
+        if body.status is not None and body.status != target.status:
             raise ForbiddenException("支部书记不能停用或启用成员账号")
         if body.org_id is not None and body.org_id != getattr(target, "org_id", None):
             raise ForbiddenException("支部书记不能调整成员的组织归属")

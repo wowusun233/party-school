@@ -64,7 +64,10 @@ async def _check_scope():
                 m.AiChatLog(user_id=2, source="care", elapsed_ms=999, created_at=until),
             ])
             await db.flush()
-            stats = await api.get_ai_stats(org_id=2, days=7, db=db, _admin=secretary, scope_org=scope)
+            with pytest.raises(HTTPException) as denied:
+                await api.get_ai_stats(org_id=2, days=7, db=db, current_user=secretary)
+            assert denied.value.status_code == 403
+            stats = await api.get_ai_stats(days=7, db=db, current_user=secretary)
             assert (stats["total"], stats["ai_users"], stats["avg_elapsed_ms"]) == (4, 2, 300)
             assert (stats["conversation_count"], stats["success_rate"]) == (3, 66.7)
             assert {r["role"] for r in stats["by_role"]} == {"member", "branch_secretary"}
@@ -92,8 +95,13 @@ async def _check_scope():
                         report(6, 5, 100, other_period), report(7, 6, 50),
                         report(8, 3, 99, other_period), report(9, 2, None, other_period)])
             await db.commit()
+            with pytest.raises(HTTPException) as denied:
+                await api.get_evaluation_ranking(
+                    org_id=2, page=1, size=2, db=db, current_user=secretary, period_start=None
+                )
+            assert denied.value.status_code == 403
             page = await api.get_evaluation_ranking(
-                org_id=2, page=1, size=2, db=db, _admin=secretary, scope_org=scope, period_start=None
+                org_id=None, page=1, size=2, db=db, current_user=secretary, period_start=None
             )
             assert page["periods"] == [first.isoformat()]
             assert page["total"] == 3

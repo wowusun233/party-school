@@ -1,3 +1,4 @@
+import { BranchScopeSelect, useBranchScope, type BranchScope } from '../Statistics/BranchScope'
 import { useState, useEffect, useCallback } from 'react'
 import {
   Table,
@@ -11,7 +12,7 @@ import {
   Radio,
   Popconfirm,
   Space,
-  message,
+  App,
   Row,
   Col,
   Empty,
@@ -143,7 +144,15 @@ const { useToken } = theme
 
 type PersonnelProps = { embedded?: boolean; initialAction?: 'newPerson' | 'importPeople' }
 
-export default function Personnel({ embedded = false, initialAction }: PersonnelProps = {}) {
+export default function Personnel(props: PersonnelProps = {}) {
+  const scope = useBranchScope()
+  if (!scope.ready) return <BranchScopeSelect scope={scope} />
+  // 切换组织时清空列表和详情，旧请求只会回到已卸载的组件。
+  return <PersonnelView key={scope.viewKey} scope={scope} {...props} />
+}
+
+function PersonnelView({ scope, embedded = false, initialAction }: PersonnelProps & { scope: BranchScope }) {
+  const { message } = App.useApp()
   // ─── Auth ─────────────────────────────────────────
   const { token } = useToken()
   const user = useAuthStore((s) => s.user)
@@ -180,7 +189,7 @@ export default function Personnel({ embedded = false, initialAction }: Personnel
         page_size: searchParams.page_size,
       }
       if (searchParams.keyword) params.keyword = searchParams.keyword
-      if (searchParams.org_id) params.org_id = searchParams.org_id
+      if (scope.orgId ?? searchParams.org_id) params.org_id = scope.orgId ?? searchParams.org_id
       if (searchParams.role) params.role = searchParams.role
       if (searchParams.status) params.status = searchParams.status
 
@@ -203,7 +212,7 @@ export default function Personnel({ embedded = false, initialAction }: Personnel
     } finally {
       setLoading(false)
     }
-  }, [searchParams])
+  }, [searchParams, scope.orgId])
 
   const loadOrgOptions = useCallback(async () => {
     try {
@@ -237,6 +246,7 @@ export default function Personnel({ embedded = false, initialAction }: Personnel
   }
 
   const handleReset = () => {
+    if (scope.isSecretary) scope.select()
     setSearchParams({
       keyword: '',
       org_id: undefined,
@@ -585,6 +595,7 @@ export default function Personnel({ embedded = false, initialAction }: Personnel
 
       {/* ── Search / Filter Bar ─────────────────── */}
       <div className="filter-bar">
+        <BranchScopeSelect scope={scope} />
         <Input
           style={{ width: 236 }}
           placeholder="搜索姓名/用户名"

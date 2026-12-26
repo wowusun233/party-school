@@ -2,14 +2,14 @@
 
 from typing import Any, Optional
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
 from app.core.sql_compat import sql_if
-from app.models.exam_paper import ExamPaper, PaperGroup
+from app.models.exam_paper import ExamPaper, PaperGroup, PaperStatusEnum
 from app.models.organization import Organization
 from app.models.test import (
     AssigneeTypeEnum,
@@ -21,7 +21,9 @@ from app.models.test import (
 from app.models.test_result import TestResult
 from app.models.user import User
 from app.repositories.base import BaseRepository
-from app.schemas.test import TestAssignRequest, TestCreate, TestUpdate
+from app.schemas.test import TestAssignRequest, TestCreate, TestResponse, TestUpdate
+from app.services.org_scope import OrgFilter, resolve_org_filter, scope_ids
+from app.services.paper_service import check_paper_questions
 
 
 async def _attach_first_papers(db: AsyncSession, tests: list[Test]) -> None:
@@ -50,6 +52,100 @@ async def _attach_first_papers(db: AsyncSession, tests: list[Test]) -> None:
             )
 
 
+def _assigned_to(scope: set[int]):
+    users = select(User.id).where(User.org_id.in_(scope))
+    return or_(
+        and_(TestAssignment.assignee_type == "org", TestAssignment.assignee_id.in_(scope)),
+        and_(TestAssignment.assignee_type == "user", TestAssignment.assignee_id.in_(users)),
+    )
+
+
+def _visible_exam(scope: set[int], creator_id: int | None):
+    assigned = select(TestAssignment.test_id).where(_assigned_to(scope))
+    visible = Test.id.in_(assigned)
+    # 默认视图保留本人创建的考试。明确选定组织时只按接收人筛选。
+    if scope and creator_id is not None:
+        visible = or_(visible, Test.created_by == creator_id)
+    return visible
+
+
+async def resolve_exam_scope(db: AsyncSession, user: User, test_id: int, org_id: int | None) -> OrgFilter:
+    """详情、成绩及其导出统一核对组织和考试的可见范围。"""
+    selection = await resolve_org_filter(db, user, org_id)
+    scope = scope_ids(selection)
+    if scope is not None and not await test_in_scope(db, test_id, scope, user.id if org_id is None else None):
+        raise ForbiddenException("只能查看所选组织范围内的考试")
+    return selection
+
+
+def _crosses_scope(scope: set[int]):
+    """同时检查发放对象与历史答卷。部分可见的共考只能看成绩。"""
+    others = select(TestAssignment.id).where(
+        TestAssignment.test_id == Test.id, ~_assigned_to(scope),
+    )
+    attempts = select(TestResult.id).where(
+        TestResult.test_id == Test.id,
+        ~TestResult.user_id.in_(select(User.id).where(User.org_id.in_(scope))),
+    )
+    return or_(others.exists(), attempts.exists())
+
+
+async def check_exam_write(db: AsyncSession, user: User, test_id: int, *, require_assigned=False) -> set[int] | None:
+    """修改影响整场考试，不能仅依据当前页面可见的部分分配判断。"""
+    scope = scope_ids(await resolve_org_filter(db, user))
+    if scope is None:
+        return None
+    assignments = select(TestAssignment.id).where(TestAssignment.test_id == test_id)
+    permitted = select(Test.id).where(
+        Test.id == test_id, ~_crosses_scope(scope),
+        assignments.exists() if require_assigned else or_(assignments.exists(), Test.created_by == user.id),
+    ).with_for_update()
+    if await db.scalar(permitted) is None:
+        raise ForbiddenException("请联系管理员处理未分配或涉及其他组织的考试")
+    return scope
+
+
+async def _exam_views(db: AsyncSession, exams: list[Test], scope: set[int] | None) -> list[TestResponse]:
+    """名单和人数使用相同的组织边界，响应副本不会修改有级联删除的分配关系。"""
+    if not exams:
+        return []
+    ids = [e.id for e in exams]
+    direct = select(TestAssignment.test_id, TestAssignment.assignee_id.label("uid")).where(
+        TestAssignment.test_id.in_(ids), TestAssignment.assignee_type == "user")
+    by_org = (select(TestAssignment.test_id, User.id.label("uid"))
+              .join(User, User.org_id == TestAssignment.assignee_id)
+              .where(TestAssignment.test_id.in_(ids), TestAssignment.assignee_type == "org", User.status == "active"))
+    practice = select(func.count(User.id)).where(User.status == "active")
+    if scope is not None:
+        direct = direct.where(TestAssignment.assignee_id.in_(select(User.id).where(User.org_id.in_(scope))))
+        by_org = by_org.where(User.org_id.in_(scope))
+        practice = practice.where(User.org_id.in_(scope))
+        read_only = set(await db.scalars(select(Test.id).where(Test.id.in_(ids), _crosses_scope(scope))))
+        visible_ids = set(await db.scalars(select(TestAssignment.id).where(
+            TestAssignment.test_id.in_(ids), _assigned_to(scope))))
+        creators = set(await db.scalars(select(User.id).where(
+            User.id.in_([e.created_by for e in exams]), User.org_id.in_(scope))))
+    assigned = union_all(direct, by_org).subquery()
+    counts = dict((await db.execute(select(assigned.c.test_id, func.count(func.distinct(assigned.c.uid)))
+                                    .group_by(assigned.c.test_id))).all())
+    practice_count = await db.scalar(practice) if any(e.test_type == "practice" for e in exams) else 0
+    views = []
+    for exam in exams:
+        view = TestResponse.model_validate(exam)
+        if scope is not None:
+            view.read_only = exam.id in read_only
+            view.assignments = [a for a in view.assignments if a.id in visible_ids]
+            if view.created_by not in creators:
+                view.created_by = None
+        view.assignment_count = practice_count if exam.test_type == "practice" else counts.get(exam.id, 0)
+        views.append(view)
+    return views
+
+
+async def exam_view(db: AsyncSession, exam: Test, scope: set[int] | None) -> TestResponse:
+    return (await _exam_views(db, [exam], scope))[0]
+
+
 async def get_tests(
     db: AsyncSession,
     params: PaginationParams,
@@ -57,84 +153,22 @@ async def get_tests(
     scope_org_ids: Optional[set[int]] = None,
     creator_id: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Return a paginated list of tests. scope_org_ids 限定支部书记可见范围。"""
-    query = (
-        select(Test)
-        .options(
-            selectinload(Test.paper),
-            selectinload(Test.paper_group).selectinload(PaperGroup.papers),
-            selectinload(Test.assignments),
-        )
-    )
-
+    """分页和总数均只统计当前范围内的考试。"""
+    query = select(Test).options(
+        selectinload(Test.paper),
+        selectinload(Test.paper_group).selectinload(PaperGroup.papers),
+        selectinload(Test.assignments),
+    ).execution_options(populate_existing=True)
     if status is not None:
         query = query.where(Test.status == status)
-
     if scope_org_ids is not None:
-        org_ids = list(scope_org_ids) or [-1]
-        in_scope_users = select(User.id).where(User.org_id.in_(org_ids))
-        assigned_ids = select(TestAssignment.test_id).where(
-            or_(
-                and_(
-                    TestAssignment.assignee_type == AssigneeTypeEnum.org,
-                    TestAssignment.assignee_id.in_(org_ids),
-                ),
-                and_(
-                    TestAssignment.assignee_type == AssigneeTypeEnum.user,
-                    TestAssignment.assignee_id.in_(in_scope_users),
-                ),
-            )
-        )
-        conds = [Test.id.in_(assigned_ids)]
-        if creator_id is not None:
-            conds.append(Test.created_by == creator_id)
-        query = query.where(or_(*conds))
-
-    # Sort: practice test (自主练习) first, then by created_at desc
+        query = query.where(_visible_exam(scope_org_ids, creator_id))
     query = query.order_by(
         sql_if(Test.test_type == TestTypeEnum.practice, 0, 1),
-        Test.created_at.desc()
+        Test.created_at.desc(), Test.id.desc(),
     )
-
     result = await paginate(db=db, query=query, page=params.page, page_size=params.page_size)
-
-    # 预加载直接指定多张试卷的考试的"首套卷"(供时长/分值属性回退)
-    await _attach_first_papers(db, result["items"])
-
-    # Compute real assignment counts for each test
-    test_ids = [t.id for t in result["items"]]
-    if test_ids:
-        from app.models.user import UserStatusEnum
-
-        for item in result["items"]:
-            if item.test_type == TestTypeEnum.practice:
-                # Practice test: all active users
-                user_count_result = await db.execute(
-                    select(func.count(User.id)).where(User.status == UserStatusEnum.active)
-                )
-                item._assignment_count = user_count_result.scalar() or 0
-                continue
-
-            # Formal exams: count unique users via assignments
-            if not item.assignments:
-                item._assignment_count = 0
-                continue
-
-            org_ids = [a.assignee_id for a in item.assignments if a.assignee_type == AssigneeTypeEnum.org]
-            user_ids = [a.assignee_id for a in item.assignments if a.assignee_type == AssigneeTypeEnum.user]
-
-            # Count unique users: direct assignments + org members (deduped)
-            all_user_ids = set(user_ids)
-            if org_ids:
-                org_users_result = await db.execute(
-                    select(User.id).where(
-                        User.org_id.in_(org_ids),
-                        User.status == UserStatusEnum.active,
-                    )
-                )
-                all_user_ids.update(row[0] for row in org_users_result)
-            item._assignment_count = len(all_user_ids)
-
+    result["items"] = await _exam_views(db, result["items"], scope_org_ids)
     return result
 
 
@@ -148,6 +182,7 @@ async def get_test(db: AsyncSession, test_id: int) -> Test:
             selectinload(Test.assignments),
         )
         .where(Test.id == test_id)
+        .execution_options(populate_existing=True)
     )
     test = result.scalar_one_or_none()
     if test is None:
@@ -161,23 +196,8 @@ async def test_in_scope(
     scope_org_ids: set[int],
     user_id: Optional[int] = None,
 ) -> bool:
-    """支部书记能否管理该考试：自己创建，或发给了本组织/下级组织/其人员。"""
-    try:
-        test = await get_test(db, test_id)
-    except NotFoundException:
-        return False
-    if user_id is not None and getattr(test, "created_by", None) == user_id:
-        return True
-    org_ids = set(scope_org_ids or set())
-    for a in test.assignments or []:
-        t = a.assignee_type.value if hasattr(a.assignee_type, "value") else str(a.assignee_type)
-        if t == "org" and a.assignee_id in org_ids:
-            return True
-        if t == "user":
-            u = await db.get(User, a.assignee_id)
-            if u is not None and u.org_id in org_ids:
-                return True
-    return False
+    """判断是否可以查看考试，写操作还需要检查全部分配和既有答卷。"""
+    return await db.scalar(select(Test.id).where(Test.id == test_id, _visible_exam(scope_org_ids, user_id))) is not None
 
 
 async def create_test(
@@ -305,7 +325,7 @@ async def update_test(
         values["shuffle_options"] = data.shuffle_options
 
     if not values:
-        return test
+        return await get_test(db, test_id)
 
     # Re-validate time range if both set
     start = data.start_time or test.start_time
@@ -359,6 +379,19 @@ async def update_status(
     if test is None:
         raise NotFoundException("考试不存在")
 
+    # 历史记录可能不绑定试卷，保留其原有的状态流转。实际领卷仍要求可用试卷。
+    has_paper = test.paper_id is not None or test.paper_group_id is not None or bool(test.paper_ids)
+    if status == TestStatusEnum.published and has_paper:
+        # 调度时先核所有可能发放的卷。开考前题版仍可能到期，首人领卷时再核一次。
+        query = select(ExamPaper.id).where(ExamPaper.status != PaperStatusEnum.archived)
+        if test.paper_group_id:
+            query = query.where(ExamPaper.paper_group_id == test.paper_group_id)
+        else:
+            query = query.where(ExamPaper.id.in_(test.paper_ids or [test.paper_id]))
+        papers = list(await db.scalars(query))
+        if not papers:
+            raise BadRequestException("没有可用试卷，无法发布考试")
+        await check_paper_questions(db, papers)
     rel = await BaseRepository.update(db, test, {"status": status})
     result = await db.execute(
         select(Test)
@@ -406,17 +439,30 @@ async def assign(
         existing_keys.add((assignee_type, assignee_id))
 
     await db.commit()
-    # Reload with eager-loaded paper for Pydantic serialization
-    result = await db.execute(
-        select(Test)
-        .options(
-            selectinload(Test.paper),
-            selectinload(Test.paper_group).selectinload(PaperGroup.papers),
-            selectinload(Test.assignments),
-        )
-        .where(Test.id == test_id)
-    )
-    return result.scalar_one()
+    return await get_test(db, test_id)
+
+
+async def remove_assignment(db: AsyncSession, test_id: int, assignment_id: int) -> None:
+    """已发布的正式考试不能因撤销最后一项分配而变成开放场次。"""
+    exam = (await db.execute(
+        select(Test.test_type, Test.status).where(Test.id == test_id).with_for_update()
+    )).one_or_none()
+    if exam is None:
+        raise NotFoundException("考试不存在")
+    removed = await db.execute(delete(TestAssignment).where(
+        TestAssignment.test_id == test_id, TestAssignment.id == assignment_id,
+    ))
+    if not removed.rowcount:
+        raise NotFoundException("考试分配不存在")
+    if exam.test_type == TestTypeEnum.formal_exam and exam.status == TestStatusEnum.published:
+        # SQLite 不支持行锁，在同一写事务中检查，避免两次并发撤销各自以为还剩一项。
+        remaining = await db.scalar(select(TestAssignment.id).where(
+            TestAssignment.test_id == test_id,
+        ).limit(1).with_for_update())
+        if remaining is None:
+            await db.rollback()
+            raise ConflictException("已发布的正式考试至少要保留一项分配，请先添加新的发放对象或结束考试")
+    await db.commit()
 
 
 async def get_user_tests(
@@ -474,7 +520,10 @@ async def get_user_tests(
             select(
                 TestResult.test_id,
                 func.count(TestResult.id).label("attempt_count"),
-                func.max(TestResult.total_score).label("best_score"),
+                func.max(sql_if(TestResult.status.in_(("submitted", "graded")),
+                                TestResult.total_score, None)).label("best_score"),
+                func.max(sql_if(TestResult.status == "in_progress",
+                                TestResult.id, None)).label("in_progress_attempt_id"),
             )
             .where(
                 TestResult.test_id.in_(test_ids),
@@ -486,12 +535,14 @@ async def get_user_tests(
         for row in stats_result:
             stats_map[row.test_id] = {
                 "attempt_count": row.attempt_count,
-                "best_score": float(row.best_score) if row.best_score else None,
+                "best_score": float(row.best_score) if row.best_score is not None else None,
+                "in_progress_attempt_id": row.in_progress_attempt_id,
             }
         # Attach to each test response item
         for item in result["items"]:
             s = stats_map.get(item.id, {})
             item._attempt_count = s.get("attempt_count", 0)
             item._best_score = s.get("best_score")
+            item.in_progress_attempt_id = s.get("in_progress_attempt_id")
 
     return result

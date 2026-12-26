@@ -35,8 +35,8 @@
   padding: 0 24rpx; font-size: 30rpx; color: #24211C; box-sizing: border-box;
 }
 .current-org { display: flex; align-items: center; margin-bottom: 20rpx; padding: 16rpx 20rpx; background: #F1E2BE; border-radius: 10rpx; }
-.org-label { font-size: 26rpx; color: #9A6111; }
-.org-name { font-size: 28rpx; font-weight: 600; color: #9A6111; }
+.org-label { flex-shrink: 0; font-size: 26rpx; color: #9A6111; }
+.org-name { min-width: 0; word-break: break-all; font-size: 28rpx; font-weight: 600; color: #9A6111; }
 
 .form-row { display: flex; align-items: center; gap: 16rpx; }
 /* min-width:0 让输入框能正常收缩,不再被内容宽度顶开 */

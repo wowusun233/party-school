@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
-import { Skeleton, theme } from 'antd'
+import { Result, Skeleton, theme } from 'antd'
 import { Link } from 'react-router-dom'
 import { ApartmentOutlined, ArrowRightOutlined, LineChartOutlined } from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
+import { useBranchScope } from '../Statistics/BranchScope'
 import { activitySeries } from '../Statistics/chartData'
 import { Welcome, Workspace } from './Workspace'
 import './dashboard.css'
@@ -46,12 +47,19 @@ export default function Dashboard() {
   const isAdmin = user?.role === 'super_admin' || user?.role === 'admin'
   const { token } = useToken()
 
-  const overviewState = useMetricResource(statisticsAPI.getOverview)
-  const learningState = useMetricResource(statisticsAPI.getLearning)
+  const scope = useBranchScope()
+  const link = scope.isSecretary && scope.orgId != null
+    ? { scopeOrgId: scope.orgId, scopeUser: user?.id, scopeRoot: user?.org_id } : undefined
+  const enabled = scope.ready && (isAdmin || scope.isSecretary)
+  const overviewState = useMetricResource(statisticsAPI.getOverview, scope.orgId, enabled)
+  const learningState = useMetricResource(statisticsAPI.getLearning, scope.orgId, enabled)
   const overview = overviewState.data
   const learningStats = learningState.data
   const hasCompletion = overview?.completion_rate != null && overview.learning_record_count !== 0
   const chartHeight = useChartHeight(300)
+  if (!isAdmin && !scope.isSecretary) return <Result status="403" title="当前账号无权查看仪表盘" />
+  const welcome = <Welcome name={user?.real_name || user?.username || '老师'} isAdmin={isAdmin} scope={scope} link={link} />
+  if (!enabled) return <div className="page-enter dashboard">{welcome}</div>
   const branches = learningStats?.completion_by_org ?? []
   const activity = activitySeries(learningStats?.daily_active ?? [], 30)
   const hasActivity = activity.some(day => day.count > 0)
@@ -164,7 +172,7 @@ export default function Dashboard() {
     {
       key: 'total_users',
       label: '在用学员',
-      hint: isAdmin ? '全校在用学员' : '本支部直属学员',
+      hint: isAdmin ? '全校在用学员' : scope.orgId == null ? '本级及全部下级' : '所选组织直属学员',
       value: overview?.total_users ?? '—',
     },
     {
@@ -191,7 +199,7 @@ export default function Dashboard() {
 
   return (
     <div className="page-enter dashboard">
-      <Welcome name={user?.real_name || user?.username || '老师'} isAdmin={isAdmin} />
+      {welcome}
 
       {overviewState.failed && <MetricFailure title="仪表盘指标加载失败" retry={overviewState.retry} />}
       <div className="stat-grid">
@@ -206,16 +214,15 @@ export default function Dashboard() {
             ))}
       </div>
 
-      <Workspace isAdmin={isAdmin} />
+      <Workspace isAdmin={isAdmin} link={link} />
 
       {learningState.failed && <div style={{ marginTop: 16 }}>
         <MetricFailure title="学习趋势加载失败，以上仪表盘指标不受影响" retry={learningState.retry} />
       </div>}
-      {/* 图表：管理员看完成率分布，支部书记只看活跃趋势 */}
       <div className="overview-charts">
-        {isAdmin && (
+        {(isAdmin || (scope.orgId == null && scope.options.length > 2)) && (
           <section className="card-flat">
-            <h2><ApartmentOutlined />各支部学习完成率</h2>
+            <h2><ApartmentOutlined />{isAdmin ? '各支部学习完成率' : '各组织学习完成率'}</h2>
             {branches.length > 0 && <p>按已完成的学习记录占比统计，低于 60% 以金色标示。{scrollBranches && '拖动右侧滑块查看更多支部。'}</p>}
             <MetricPanel loading={learningState.loading} failed={learningState.failed}
               hasRows={branches.length > 0} height={branches.length ? chartHeight : 136}
@@ -234,7 +241,7 @@ export default function Dashboard() {
             hasRows={hasActivity} height={hasActivity ? chartHeight : 136}
             empty={<>
               近 30 天暂无学习活动
-              <Link to="/statistics" state={{ tab: 'students' }}>查看学员明细 <ArrowRightOutlined /></Link>
+              <Link to="/statistics" state={{ ...link, tab: 'students' }}>查看学员明细 <ArrowRightOutlined /></Link>
             </>}>
             <ReactECharts option={lineOption} style={{ height: chartHeight }} />
           </MetricPanel>

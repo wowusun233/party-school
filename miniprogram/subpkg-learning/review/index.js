@@ -1,5 +1,6 @@
 const { beijingTime, askTutor, related } = require('../../utils/study-links')
 const api = require('../../services/api')
+const { questionOptions, answerKeys } = require('../../utils/question-options')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
 const { buildQueueScript, summarize, cardIntroText, pickBodyText } = require('../../utils/voice-review')
@@ -12,30 +13,12 @@ const TABS = [
 
 // WXML 的表达式不支持方法调用（写 quiz.selected.indexOf(x) 不会生效），
 // 所以选中态/正确态一律在 JS 里算成布尔字段，模板只做属性读取。
-function parseAnswerKeys(answer, questionType) {
-  const s = String(answer || '').trim()
-  if (!s) return []
-  if (s.indexOf(',') >= 0 || s.indexOf('，') >= 0) {
-    return s.replace(/，/g, ',').split(',').map(function (x) { return x.trim() }).filter(Boolean)
-  }
-  if (questionType === 'multi_choice') return s.split('')
-  return [s]
-}
-
 function markOptions(options, selectedKeys, correctAnswer, questionType, showRight) {
-  const keys = parseAnswerKeys(correctAnswer, questionType)
-  const raw = String(correctAnswer || '').trim()
-  return (options || []).map(function (o) {
-    const key = String(o.key)
-    const text = String(o.text)
-    let right = false
-    if (showRight) {
-      right = keys.indexOf(key) >= 0
-      // 判断题库里可能直接存中文（正确/错误），而选项键是 A/B，用文本兜底比对
-      if (!right && questionType === 'true_false') right = text === raw
-    }
-    return { key: key, text: text, on: selectedKeys.indexOf(key) >= 0, right: right }
-  })
+  const keys = showRight ? answerKeys(correctAnswer, questionType, options) : []
+  return (options || []).map(o => ({
+    key: String(o.key), text: String(o.text),
+    on: selectedKeys.includes(String(o.key)), right: keys.includes(String(o.key))
+  }))
 }
 
 Page({
@@ -108,6 +91,9 @@ Page({
       if (seq !== this._loadSeq) return
       this._items = {}
       this._all = (res.items || []).map(it => {
+        // 点击答题与语音队列共用同一份选项，判断题未显式保存选项时也可作答。
+        if (it.quiz) it.quiz = { ...it.quiz, options: questionOptions(it.quiz) }
+        if (it.original) it.original = { ...it.original, options: questionOptions(it.original) }
         this._items[it.id] = it
         const dots = [0, 1, 2].map(n => ({ id: n, cls: n < it.step ? 'done' : n === it.step ? 'now' : 'todo' }))
         return { ...it, dots, dueText: beijingTime(it.due_at).slice(5),
@@ -149,7 +135,7 @@ Page({
       groups.push({ key: 'overdue', label: '待补复习', items: due.filter(i => i.group === 'overdue') })
       groups.push({ key: 'today', label: '今天到期', items: due.filter(i => i.group === 'today') })
     }
-    const parts = [{ text: '今天已复习' + completed + '项，还有' + (todayTotal - completed) + '项到期。' }]
+    const parts = [{ text: '修订补学，可单独查看新旧条款和复测安排。我的学习路径，可以查看个性化复习安排。今天已复习' + completed + '项，还有' + (todayTotal - completed) + '项到期。' }]
     groups.forEach(g => g.items.forEach(it => {
       it._si = parts.length
       parts.push({ text: it.title + '。' + it.stepText })
@@ -330,9 +316,14 @@ Page({
       })
       .catch((err) => {
         this.setData({ 'quiz.submitting': false })
-        if (err.statusCode === 409 && !done) {
-          this.setData({ quiz: null })
-          this.load()
+        if (err.statusCode === 404 || err.statusCode === 409) {
+          // 题目可能在复习中途被新版替换，不再重试旧题或按错误作答累计。
+          if (this.data.reviewVoiceMode) this.stopReviewVoice()
+          else {
+            this.setData({ quiz: null })
+            this.load()
+          }
+          if (err.statusCode === 404) wx.showToast({ title: '题目已更新，请查看最新复习安排', icon: 'none' })
           return
         }
         wx.showToast({ title: '提交失败', icon: 'none' })

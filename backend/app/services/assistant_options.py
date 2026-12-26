@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from app.core.exceptions import ForbiddenException
 from app.models.learning_content import LearningContent
+from app.services.question_versions import available_question
 from app.models.question import Question
 from app.models.user import User
 from app.models.test import Test, TestAssignment
@@ -43,7 +44,7 @@ async def options(db, user, org_id, days):
                     unread=len(people)-readers[i]) for i, title in await db.execute(articles)]
     catalog.sort(key=lambda a: (a["readers"], -a["count"], a["id"]))
     stmt = select(Question.id, Question.stem).where(
-        Question.status == "active", Question.stem.is_not(None))
+        available_question(), Question.stem.is_not(None))
     ids = [i for i, _ in errors.most_common(100)]
     rows = dict((await db.execute(stmt.where(Question.id.in_(ids)))).all())
     rows.update((await db.execute(stmt.order_by(Question.id.desc()).limit(100))).all())

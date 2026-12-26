@@ -5,7 +5,7 @@ import type {
 } from './src/services/statistics'
 
 type DemoDB = Record<string, any[]>
-type Query = { org_id?: number; keyword?: string; page?: number; size?: number }
+type Query = { scopeIds?: number[]; org_id?: number; keyword?: string; page?: number; size?: number }
 type Score = StudentExamItem & { score_percent: number; submit_time: string }
 
 const round = (n: number) => Math.round(n * 10) / 10
@@ -113,16 +113,20 @@ function studentDetail(db: DemoDB, now: Dayjs, user: any): StudentDetail {
 }
 
 export function previewStatistics(db: DemoDB, now: Dayjs, path: string, p: Query) {
-  const orgs = db.orgs.filter(o => p.org_id == null || o.id === p.org_id)
+  const global = p.org_id == null && !p.scopeIds
+  const matches = (id: number) => (!p.scopeIds || p.scopeIds.includes(id)) && (p.org_id == null || p.org_id === id)
+  const orgs = db.orgs.filter(o => matches(o.id))
   const users = db.users.filter(u => u.status === 'active' && ['member', 'branch_secretary'].includes(u.role)
-    && (p.org_id == null || u.org_id === p.org_id))
+    && matches(u.org_id))
+  // 离线数据只有试卷得分，无法还原知识点作答和复习记录。
+  if (path === '/statistics/knowledge') return { learners: users.length, observed: 0, due: 0, topics: [] }
   if (path.startsWith('/statistics/students/')) {
     const user = users.find(u => u.id === Number(path.split('/').pop()))
     if (!user) throw new Error('未找到该学员')
     return studentDetail(db, now, user)
   }
-  const tasks = db.tasks.filter(t => t.status !== 'draft' && (p.org_id == null || t.org_id === p.org_id))
-  const contents = db.contents.filter(c => c.status === 'published' && (p.org_id == null || c.is_public ||
+  const tasks = db.tasks.filter(t => t.status !== 'draft' && matches(t.org_id))
+  const contents = db.contents.filter(c => c.status === 'published' && (global || c.is_public ||
     tasks.some(t => t.content_items?.some((a: any) => a.content_id === c.id))))
   if (path === '/statistics/resources') {
     const countBy = (items: any[], key: string) => items.reduce((totals, row) => {
@@ -131,9 +135,9 @@ export function previewStatistics(db: DemoDB, now: Dayjs, path: string, p: Query
     }, {})
     return {
       content_total: contents.length, content_by_type: countBy(contents, 'content_type'),
-      content_public: contents.filter(c => c.is_public).length, question_total: p.org_id == null ? db.questions.length : null,
-      question_by_type: p.org_id == null ? countBy(db.questions, 'question_type') : {},
-      paper_total: p.org_id == null ? db.papers.length : null,
+      content_public: contents.filter(c => c.is_public).length, question_total: global ? db.questions.length : null,
+      question_by_type: global ? countBy(db.questions, 'question_type') : {},
+      paper_total: global ? db.papers.length : null,
       task_total: tasks.length, org_total: orgs.length, member_total: users.length, top_categories: [],
     } satisfies ResourceStats
   }
@@ -184,7 +188,7 @@ export function previewStatistics(db: DemoDB, now: Dayjs, path: string, p: Query
         total: records.length, rate: rate(completed(records), records.length) })),
       duration_by_org: active.map(({ org_id, org_name, records }) => ({ org_id, org_name,
         seconds: seconds(records), hours: round(seconds(records) / 3600) })),
-      top_contents: p.org_id == null
+      top_contents: global
         ? contents.filter(c => c.view_count).sort((a, b) => b.view_count - a.view_count).slice(0, 10)
           .map(c => ({ content_id: c.id, title: c.title, view_count: c.view_count }))
         : resources.slice(0, 10).map(c => ({ content_id: c.content_id, title: c.title, learner_count: c.learners })),
@@ -199,7 +203,7 @@ export function previewStatistics(db: DemoDB, now: Dayjs, path: string, p: Query
     const months = [...new Set(formal.map(r => r.submit_time.slice(0, 7)))].sort()
     const best = profiles.flatMap(r => r.best)
     const tests = db.tests.filter(t => t.status !== 'draft' &&
-      (p.org_id == null || profiles.some(r => r.exams.some(e => e.test_id === t.id))))
+      (global || profiles.some(r => r.exams.some(e => e.test_id === t.id))))
     return {
       score_distribution: formal.length ? ['0-59', '60-69', '70-79', '80-89', '90-100']
         .map((range, i) => ({ range, count: distribution[i] })) : [],

@@ -19,6 +19,7 @@ from app.schemas.ai import (
     RecommendationResponse,
 )
 from app.services.ai_service import ai_service
+from app.services.org_scope import org_match, resolve_org_filter
 
 router = APIRouter(prefix="/ai", tags=["AI功能"])
 
@@ -168,7 +169,8 @@ async def export_view(log_id: int, format: Literal["xlsx","pdf"], body: QueryVie
 
 
 @router.get("/evaluation/history/{log_id}/pdf")
-async def evaluation_pdf(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
+async def evaluation_pdf(log_id: int, db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                         org_id: int | None = None):
     from app.services.statistics_service import get_evaluation_report
     from app.services.learning_export import pdf, report_lines
     from app.core.exceptions import NotFoundException
@@ -177,9 +179,8 @@ async def evaluation_pdf(log_id: int, db: AsyncSession = Depends(get_db), user=D
     owner = await db.scalar(select(AiEvaluationLog.user_id).where(AiEvaluationLog.id == log_id))
     if user.id != owner and user.role not in ("admin","super_admin","branch_secretary"):
         raise NotFoundException("报告不存在")
-    if user.role == "branch_secretary" and not user.org_id:
-        raise NotFoundException("请先绑定组织")
-    report = await get_evaluation_report(db, log_id, user.org_id if user.role == "branch_secretary" else None)
+    scope = None if user.role == "member" else await resolve_org_filter(db, user, org_id)
+    report = await get_evaluation_report(db, log_id, scope)
     return pdf("数智党校 · 学习评估报告", report_lines(report))
 
 
@@ -220,12 +221,16 @@ async def trigger_evaluation(
     _admin=Depends(get_current_admin),
 ):
     """Trigger an AI evaluation for a specific user. Admin role required."""
-    from app.dependencies import get_admin_or_scope_org
+    from sqlalchemy import select
     from app.models.user import User
     from app.core.exceptions import NotFoundException
-    scope = await get_admin_or_scope_org(_admin)
-    target = await db.get(User, user_id)
-    if not target or (scope is not None and target.org_id != scope):
+    from app.services.participation import learners
+
+    scope = await resolve_org_filter(db, _admin)
+    query = select(User.id).where(User.id == user_id)
+    if scope is not None:
+        query = query.where(learners(), org_match(User.org_id, scope))
+    if await db.scalar(query) is None:
         raise NotFoundException("学员不存在或无权访问")
     result = await ai_service.generate_evaluation(db, user_id, body and body.start_date, body and body.end_date)
     return result

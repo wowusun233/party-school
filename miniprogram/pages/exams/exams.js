@@ -65,7 +65,7 @@ Page({
             ? '还有' + (pendingCount + ongoingCount) + '场考试没有考完。点下面的去考试开始。'
             : '暂时没有要考的试。'
         },
-        { text: '想练一练，可以随机练习一百道题。' }
+        { text: '想练一练，可以随机练习一百道题，也可以打开我的学习路径，按知识点练习。' }
       ]
     })
   },
@@ -73,12 +73,14 @@ Page({
   /** 关怀模式「去考试」:直接进第一场未完成的考试 */
   onCareGoExam() {
     const tests = this.data.tests || []
-    const next = tests.find((t) => t.statusText === 'upcoming' || t.statusText === 'in_progress')
+    const next = tests.find(t => t.in_progress_attempt_id) ||
+      tests.find((t) => t.statusText === 'upcoming' || t.statusText === 'in_progress')
     if (!next) return
     wx.navigateTo({ url: `/subpkg-exam/test-start/index?test_id=${next.id}` })
   },
 
   getStatusText(test, now) {
+    if (test.in_progress_attempt_id) return 'in_progress'
     // If user has already attempted and can't retry → completed
     if (test.attempt_count > 0 && test.attempt_count >= test.max_attempts) return 'completed'
     // If test is ended or past end time → completed

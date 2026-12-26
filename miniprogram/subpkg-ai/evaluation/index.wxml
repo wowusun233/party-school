@@ -133,6 +133,12 @@
       </view>
     </view>
 
+    <view class="card {{speakIndex === 3 ? 'speaking' : ''}}" wx:if="{{transferLines.length}}">
+      <view class="card-title">本期修订补学 · 迁移诊断</view>
+      <view class="basis-text" wx:for="{{transferLines}}" wx:key="*this">{{item}}</view>
+      <navigator class="report-link" url="/subpkg-learning/revisions/index">查看补学与复测安排 ›</navigator>
+    </view>
+
     <view class="card report-actions">
       <view class="card-title">下一步</view>
       <view class="weak-row">

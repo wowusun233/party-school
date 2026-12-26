@@ -55,6 +55,13 @@ def report_lines(report):
         yield line
     if missing:
         yield "缺少数据，未计分：" + "、".join(missing)
+    diagnostic = ev.get("transfer_diagnostic")
+    if diagnostic:
+        if diagnostic["completed"]:
+            yield (f"修订补学（不计分） · 完整题组 {diagnostic['completed']} · 全部答对 {diagnostic['passed']}"
+                   f" · 基题与改写均正确 {diagnostic['paraphrase']} · 基题与条件题均正确 {diagnostic['condition']}")
+        if diagnostic["retested"]:
+            yield f"七日复测（不计分） · 答对 {diagnostic['retained']} / {diagnostic['retested']}"
     if ev.get("weak"):
         yield "优先复习：" + "、".join(w["category"] for w in ev["weak"][:3])[:100]
     for tip in list(dict.fromkeys(report.get("suggestions") or []))[:5]:

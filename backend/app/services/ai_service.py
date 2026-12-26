@@ -266,8 +266,12 @@ class AIService:
         scores = [float(r.composite_score) for r in previous if r.composite_score is not None]
         if score is not None:
             scores.append(score)
-        ev.update(best=max(scores, default=None), average=avg(scores), mode="local",
+        ev.update(best=max(scores, default=None), average=avg(scores), mode="local", organization_id=user.org_id,
                   **await organization_stats(db, user, start_date, end_date, (score, ev)))
+        from app.services.revision_study import period_statistics
+        diagnostic = await period_statistics(db, user_id, start_date, end_date)
+        if diagnostic:
+            ev["transfer_diagnostic"] = diagnostic
         # Automatic period switches may reuse an identical snapshot, never a different date range.
         if reuse:
             prior = next((r for r in previous if r.evaluation_period_start == start_date

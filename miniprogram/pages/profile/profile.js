@@ -24,7 +24,7 @@ Page({
   behaviors: [require('../../behaviors/care-mode')],
   data: {
     avatarSrc: '/images/avatars/boy.png',
-    userInfo: null,
+    userInfo: null, canViewBranch: false,
     roleName: '',
     careBtnTop: 26,     // 「关怀模式」按钮的纵向位置(px),按导航栏实际高度算
     // ── 关怀模式 ──
@@ -72,8 +72,9 @@ Page({
 
 
   onShow() {
-    const owner = require('../../stores/userStore').generation
-    if (owner !== this._owner) {
+    this.setData({ canViewBranch: false })
+    const owner = userStore.generation
+    if (owner !== this._owner || !credentials.getAccess()) {
       this._owner = owner
       this.setData({ userInfo: null, avatarSrc: '', careName:'', careOrg:'', speakParts:[], speakText:'', careStats:{} })
     }
@@ -83,7 +84,7 @@ Page({
     this.layoutCareButton()
     // Always refresh profile stats when returning to this tab
     if (credentials.getAccess()) {
-      this.loadUserInfo()
+      return this.loadUserInfo()
     }
   },
 
@@ -128,11 +129,13 @@ Page({
   },
 
   async loadUserInfo() {
-    const app = getApp()
-    if (!app.globalData.isLoggedIn && !credentials.getAccess()) return
+    if (!credentials.getAccess()) return
+    const owner = this._owner
+    const request = this._request = {}
 
     try {
       const profile = { ...await api.getProfile() }
+      if (owner !== userStore.generation || request !== this._request || !credentials.getAccess()) return
       const roleName = ROLE_MAP[profile.role] || profile.role || '党员'
       const realAvatar = profile.avatar_url
         ? resolveUrl(profile.avatar_url)
@@ -140,6 +143,7 @@ Page({
       profile.avatar_url = realAvatar
       this.setData({
         userInfo: profile,
+        canViewBranch: profile.role === 'branch_secretary' && profile.status === 'active',
         avatarSrc: realAvatar || defaultAvatar(profile.gender),
         roleName
       })
@@ -180,6 +184,13 @@ Page({
         avgScore: stats.avgScore
       })
     })
+  },
+
+  onBranch() {
+    const user = this.data.userInfo
+    if (!this.data.canViewBranch || this._owner !== userStore.generation || !credentials.getAccess() || !user ||
+        user.role !== 'branch_secretary' || user.status !== 'active') return
+    wx.navigateTo({ url: '/subpkg-learning/branch/index' })
   },
 
   onMenuTap(e) {

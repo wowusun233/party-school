@@ -70,6 +70,17 @@ const api = {
   finishReviewCard: (id) => afterReview(post(`/review/${id}/done`)),
   submitReviewQuiz: (id, data) => afterReview(post(`/review/${id}/quiz`, data)),
 
+  // 修订补学按独立会话保存，不推进原有的复习队列。
+  getRevisionCards: () => get('/revision-study/me', undefined, { quiet: true }),
+  startRevision: id => post(`/revision-study/${id}/start`, {}),
+  answerRevision: (id, data) => post(`/revision-study/${id}/answers`, data),
+
+  // 个人学习路径和智能练习。题目、评分和复习日期均以当前学员的服务端记录为准。
+  getAdaptivePath: () => get('/adaptive/me', undefined, { quiet: true }),
+  startAdaptivePractice: data => post('/adaptive/practice', data),
+  getAdaptivePractice: id => get('/adaptive/practice/' + id, undefined, { quiet: true }),
+  submitAdaptivePractice: (id, data) => post('/adaptive/practice/' + id + '/submit', data),
+
   // Practice
   getRandomQuestions: (count) => get(`/questions/random/list?count=${count || 100}`),
   submitPractice: (data) => afterLearning(post('/questions/practice/submit', data)),

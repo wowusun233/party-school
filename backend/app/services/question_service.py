@@ -8,7 +8,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
+from app.models.adaptive import QuestionTransition
+from app.models.policy import PolicyRevision, QuestionRevision
+from app.services.question_versions import attach_holds, replace_question, snapshot
 from app.core.pagination import PaginationParams, paginate
 from app.models.question import (
     DifficultyEnum,
@@ -96,14 +99,16 @@ async def get_questions(
         )
 
     query = query.where(Question.status == QuestionStatusEnum.active)
-    query = query.order_by(Question.created_at.desc())
+    query = query.order_by(Question.created_at.desc(), Question.id.asc())
 
-    return await paginate(
+    page = await paginate(
         db=db,
         query=query,
         page=params.page,
         page_size=params.page_size,
     )
+    await attach_holds(db, page["items"])
+    return page
 
 
 async def get_question(db: AsyncSession, question_id: int) -> Question:
@@ -116,6 +121,7 @@ async def get_question(db: AsyncSession, question_id: int) -> Question:
     question = result.scalar_one_or_none()
     if question is None:
         raise NotFoundException("试题不存在")
+    await attach_holds(db, [question])
     return question
 
 
@@ -161,84 +167,53 @@ async def update_question(
     db: AsyncSession,
     question_id: int,
     data: QuestionUpdate,
+    actor_id: int,
 ) -> Question:
-    """Update a question, re-validating answer format when type/options/answer changes."""
-    question = await BaseRepository.get_by_id(db, Question, question_id)
-    if question is None:
-        raise NotFoundException("试题不存在")
+    question = await get_question(db, question_id)
+    if question.status != "active":
+        raise ConflictException("旧题已归档，请刷新题库")
+    if data.category_id is not None and not await db.get(QuestionCategory, data.category_id):
+        raise BadRequestException("试题分类不存在")
 
-    values: dict[str, Any] = {}
-
-    if data.category_id is not None:
-        category = await BaseRepository.get_by_id(db, QuestionCategory, data.category_id)
-        if category is None:
-            raise BadRequestException("试题分类不存在")
-        values["category_id"] = data.category_id
-
-    if data.question_type is not None:
-        values["question_type"] = data.question_type
-    if data.difficulty is not None:
-        values["difficulty"] = data.difficulty
-    if data.stem is not None:
-        values["stem"] = data.stem
-    if data.options is not None:
-        values["options"] = _options_to_json(data.options)
-    if data.answer is not None:
-        values["answer"] = data.answer
-    if data.analysis is not None:
-        values["analysis"] = data.analysis
-    if data.score is not None:
-        values["score"] = data.score
-    if data.status is not None:
-        values["status"] = data.status
-
-    if not values:
-        return question
-
-    question = await BaseRepository.update(db, question, values)
-
-    # Re-validate after update
-    final_type = data.question_type or question.question_type
-    final_answer = data.answer or question.answer
-    # Normalize options: data.options is list[OptionItem], question.options is dict
-    if data.options is not None:
-        raw_opts = _options_to_json(data.options)
+    before = snapshot(question)
+    draft = {**before, **data.model_dump(include=set(before), exclude_none=True)}
+    metadata = data.model_dump(include={"difficulty", "score", "status", "category_id"},
+                               exclude_none=True)
+    kind = data.question_type or question.question_type
+    if draft != before or kind != question.question_type:
+        if not data.confirmed or not data.before:
+            raise BadRequestException("请对比修改前后的题干、选项、答案与解析并确认")
+        if data.before.model_dump() != before:
+            raise ConflictException("原题已变更，请刷新后重新比较")
+        if await db.scalar(select(QuestionRevision.id).join(PolicyRevision).where(
+            PolicyRevision.confirmed_at.is_not(None), QuestionRevision.question_id == question_id,
+            QuestionRevision.status.not_in(["active", "dismissed"]),
+        ).limit(1)):
+            raise ConflictException("此题正在修订审核中，请到修订审核页处理或确认误报")
+        question = await replace_question(db, question, draft, actor_id,
+                                          question_type=kind, **metadata)
+        db.add(QuestionTransition(old_id=question_id, new_id=question.id))
     else:
-        raw_opts = question.options or {}
-    option_list = [{"key": k, "text": v} for k, v in raw_opts.items()]
-    _validate_answer_format(final_type, final_answer, option_list)
-
-    # Reload with eager-loaded category for Pydantic serialization
-    result = await db.execute(
-        select(Question)
-        .options(selectinload(Question.category))
-        .where(Question.id == question.id)
-    )
-    return result.scalar_one()
+        for field, value in metadata.items():
+            setattr(question, field, value)
+    await db.commit()
+    return await get_question(db, question.id)
 
 
 async def delete_question(db: AsyncSession, question_id: int) -> dict:
-    """Delete a question from the question bank."""
-    question = await BaseRepository.get_by_id(db, Question, question_id)
-    if question is None:
+    if not await batch_delete(db, [question_id]):
         raise NotFoundException("试题不存在")
-
-    await BaseRepository.delete(db, question)
     return {"message": "试题删除成功"}
 
 
 async def batch_delete(db: AsyncSession, ids: list[int]) -> int:
-    """Batch-delete questions by ID list. Returns count deleted."""
-    if not ids:
-        return 0
-    result = await db.execute(
-        select(Question).where(Question.id.in_(ids))
-    )
-    questions = result.scalars().all()
-    for q in questions:
-        await db.delete(q)
+    # 历史试卷、答卷、审核快照引用的 ID 不得删除或复用。
+    from sqlalchemy import update
+    result = await db.execute(update(Question).where(
+        Question.id.in_(ids), Question.status == "active"
+    ).values(status="inactive"))
     await db.commit()
-    return len(questions)
+    return result.rowcount
 
 
 async def batch_import(

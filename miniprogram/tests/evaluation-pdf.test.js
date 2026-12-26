@@ -33,6 +33,17 @@ test('中文、真实零分、6/5维雷达图及不足3维的降级', async () =
   }
 })
 
+test('修订补学作为独立章节导出，历史报告不补推数据', async () => {
+  const canvas = fakeCanvas()
+  const transferLines = ['完成初测 1 组，通过 0 组。']
+  await buildReportPdf({...view, transferLines},canvas,()=>jpg)
+  assert.ok(canvas.labels.includes('本期修订补学 · 迁移诊断'))
+  assert.ok(canvas.labels.includes(transferLines[0]))
+  const legacy = fakeCanvas()
+  await buildReportPdf(view, legacy, ()=>jpg)
+  assert.ok(!legacy.labels.includes('本期修订补学 · 迁移诊断'))
+})
+
 test('各页使用内嵌图像，无外部字体依赖，二进制流与交叉引用完整', async () => {
   const data = await buildReportPdf(view, fakeCanvas(), () => jpg)
   const pdf = Buffer.from(data).toString('latin1')

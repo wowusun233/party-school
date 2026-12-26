@@ -14,6 +14,6 @@ export interface AdminTodos {
 }
 
 export const adminAPI = {
-  // 由服务端按当前身份限定范围，不传入组织筛选。
-  getTodos: (_scope?: unknown, signal?: AbortSignal): Promise<AdminTodos> => request.get('/admin/todos', { signal }),
+  // 顶栏显示授权范围内全部待办，仪表盘可按所选组织筛选。
+  getTodos: (params?: { org_id?: number }, signal?: AbortSignal): Promise<AdminTodos> => request.get('/admin/todos', { params, signal }),
 }

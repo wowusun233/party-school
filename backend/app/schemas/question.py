@@ -2,7 +2,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, StrictBool, field_validator
+
+from app.schemas.policy import Draft
 
 
 class QuestionType(str, Enum):
@@ -75,6 +77,8 @@ class QuestionCreate(BaseModel):
 
 
 class QuestionUpdate(BaseModel):
+    confirmed: StrictBool = False
+    before: Draft | None = None
     category_id: int | None = None
     question_type: QuestionType | None = None
     difficulty: Difficulty | None = None
@@ -99,6 +103,8 @@ class QuestionResponse(BaseModel):
     analysis: str | None = None
     score: float
     status: QuestionStatus
+    held: bool = False
+    held_policy_id: int | None = None
     created_by: int | None = None
     created_at: datetime
     updated_at: datetime

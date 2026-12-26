@@ -10,18 +10,21 @@
 
   <!-- Join Organization -->
   <view class="card {{speakIndex === 0 ? 'speaking' : ''}}">
-    <text class="card-title">加入组织</text>
+    <text class="card-title">{{orgMode === 'join' ? '加入组织' : '所属组织'}}</text>
     <view class="current-org" wx:if="{{currentOrg}}">
       <text class="org-label">当前组织：</text>
       <text class="org-name">{{currentOrg}}</text>
     </view>
-    <view class="form-group">
+    <view class="form-group" wx:if="{{orgMode === 'join'}}">
       <text class="form-label">组织编码</text>
       <view class="form-row">
         <input class="form-input" placeholder="如 BR001" value="{{orgCode}}" bindinput="onOrgCodeInput" />
-        <button class="join-btn" bindtap="onJoinOrg" loading="{{joinLoading}}">加入</button>
+        <button class="join-btn" bindtap="onJoinOrg" loading="{{joinLoading}}" disabled="{{joinLoading}}">加入</button>
       </view>
     </view>
+    <view wx:elif="{{orgMode === 'readonly'}}">如需变更所属组织，请联系管理员。</view>
+    <button wx:elif="{{orgMode === 'error'}}" class="save-btn" bindtap="loadProfile">重新获取组织信息</button>
+    <view wx:else>正在获取组织信息…</view>
   </view>
 
   <!-- Update Profile -->

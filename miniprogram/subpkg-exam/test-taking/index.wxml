@@ -1,5 +1,14 @@
 <view class="test-container {{careRootClass}}">
   <nav-bar title="答题中" />
+  <view wx:if="{{mode === 'practice' && !questionCount}}" class="empty-state">
+    <view class="empty-title">{{practiceMessage || '正在加载练习题…'}}</view>
+    <view wx:if="{{practiceMessage}}" class="reveal-btn" bindtap="loadPracticeQuestions">重新加载</view>
+  </view>
+  <view wx:elif="{{!questionCount}}" class="empty-state">
+    <view class="empty-title">{{examMessage || '正在加载答卷…'}}</view>
+    <view wx:if="{{examMessage}}" class="reveal-btn" bindtap="loadQuestions">重新加载</view>
+  </view>
+  <block wx:else>
   <!-- Top Bar: Timer + Progress -->
   <view class="top-bar">
     <view class="progress-info">
@@ -288,4 +297,5 @@
       </view>
     </view>
   </view>
+  </block>
 </view>

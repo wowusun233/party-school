@@ -296,10 +296,12 @@ async def get_user_records(
 async def get_task_summary(
     db: AsyncSession,
     task_id: int,
+    *,
+    allowed_orgs: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Return learning progress summary per user for a given task."""
     task = await BaseRepository.get_by_id(db, LearningTask, task_id)
-    if task is None:
+    if task is None or (allowed_orgs is not None and task.org_id not in allowed_orgs):
         raise NotFoundException("学习任务不存在")
 
     # Total content items in this task — query directly to avoid async lazy-load
@@ -309,7 +311,10 @@ async def get_task_summary(
     )
     total_items = count_result.scalar() or 0
 
-    # Get all records for this task, grouped by user
+    # 既校验任务归属，也按学员当前所属组织限定明细，防止调离人员跨范围展示。
+    conditions = [LearningRecord.task_id == task_id]
+    if allowed_orgs is not None:
+        conditions.append(User.org_id.in_(allowed_orgs))
     result = await db.execute(
         select(
             LearningRecord.user_id,
@@ -324,7 +329,7 @@ async def get_task_summary(
         )
         .join(User, User.id == LearningRecord.user_id)
         .outerjoin(Organization, Organization.id == User.org_id)
-        .where(LearningRecord.task_id == task_id)
+        .where(*conditions)
         .group_by(LearningRecord.user_id, User.real_name, Organization.name)
     )
 

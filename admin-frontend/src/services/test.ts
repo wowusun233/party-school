@@ -47,6 +47,9 @@ export const testAPI = {
   getResults: (test_id: number, params?: any) =>
     request.get(`/tests/${test_id}/results`, { params }),
 
+  exportResults: (testId: number, orgId?: number) =>
+    request.get(`/tests/${testId}/results/export`, { params: { org_id: orgId }, responseType: 'blob' }),
+
   // Backward-compatible aliases
   end: (id: number) =>
     request.put(`/tests/${id}/status`, { status: 'ended' }),

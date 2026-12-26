@@ -37,7 +37,8 @@ async def test_export_scope_and_metrics():
                     assert response.status_code == 200
                     return load_workbook(BytesIO(response.content))
 
-                branch = await export(2)
+                assert (await client.get("/statistics/export?org_id=2")).status_code == 403
+                branch = await export()
                 assert branch.sheetnames == ["概览", "学习统计", "考试统计", "考试列表", "学员概况"]
                 assert all("一支部" in sheet["A1"].value for sheet in branch)
                 for sheet in branch:

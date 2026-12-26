@@ -1,4 +1,5 @@
 const api = require('../../services/api')
+const userStore = require('../../stores/userStore')
 const config = require('../../config/index')
 
 function resolveUrl(path) {
@@ -23,6 +24,7 @@ Page({
     speakParts: [],
     speakIndex: -1,
     // Join org
+    orgMode: 'loading',
     orgCode: '',
     joinLoading: false,
     currentOrg: '',
@@ -41,14 +43,19 @@ Page({
     pwdLoading: false,
   },
 
-  onLoad() {
-    this.loadProfile()
-  },
-
   onShow() {
     careModeUtil.applyCare(this)
-    this.loadProfile()
+    if (this._owner !== userStore.generation) {
+      this._owner = userStore.generation
+      this.setData({
+        orgCode: '', joinLoading: false, speakParts: [], avatarUrl: '', realName: '',
+        phone: '', email: '', gender: '', oldPwd: '', newPwd: '', newPwd2: ''
+      })
+    }
+    return this.loadProfile()
   },
+
+  onUnload() { this._request = null },
 
   /** 开启关怀模式并回到关怀版首页 */
   onOpenCareMode() {
@@ -65,9 +72,15 @@ Page({
   },
 
   async loadProfile() {
+    const request = this._request = {}
+    this.setData({ orgMode: 'loading', currentOrg: '', speakParts: [] })
     try {
       const profile = await api.getProfile()
+      if (this._request !== request || this._owner !== userStore.generation) return
+      const canJoin = profile.status === 'active' && ['member', 'admin', 'super_admin'].includes(profile.role)
       this.setData({
+        orgMode: canJoin ? 'join' : 'readonly',
+        orgCode: canJoin ? this.data.orgCode : '',
         currentOrg: profile.org_name || '未分配',
         avatarUrl: resolveUrl(profile.avatar_url) || defaultAvatar(profile.gender),
         realName: profile.real_name || '',
@@ -78,7 +91,8 @@ Page({
       // 关怀模式:0 组织信息 → 1 个人信息(与页面的两张卡对应)
       this.setData({
         speakParts: [
-          { text: '您当前的组织是' + (profile.org_name || '未分配') + '。' },
+          { text: '您当前的组织是' + (profile.org_name || '未分配') + '。' +
+            (canJoin ? '' : '如需变更所属组织，请联系管理员。') },
           {
             text: '您的姓名是' + (profile.real_name || '未填写') +
               '，手机号' + (profile.phone || '未填写') +
@@ -86,24 +100,35 @@ Page({
           }
         ]
       })
-    } catch (e) { /* silent */ }
+    } catch (e) {
+      if (this._request === request && this._owner === userStore.generation) this.setData({ orgMode: 'error' })
+    }
   },
 
   // Join org
-  onOrgCodeInput(e) { this.setData({ orgCode: e.detail.value }) },
+  onOrgCodeInput(e) {
+    if (this.data.orgMode === 'join' && this._owner === userStore.generation) this.setData({ orgCode: e.detail.value })
+  },
 
   async onJoinOrg() {
+    if (this.data.orgMode !== 'join' || this.data.joinLoading || this._owner !== userStore.generation) return
+    const owner = this._owner
     const code = this.data.orgCode.trim()
     if (!code) { wx.showToast({ title: '请输入组织编码', icon: 'none' }); return }
     this.setData({ joinLoading: true })
     try {
       await api.joinOrg(code)
+      if (owner !== userStore.generation || !this._request) return
       wx.showToast({ title: '加入成功', icon: 'success' })
       this.setData({ orgCode: '' })
-      this.loadProfile() // Refresh current org display
+      await this.loadProfile()
     } catch (e) {
-      wx.showToast({ title: e.message || '加入失败', icon: 'none' })
-    } finally { this.setData({ joinLoading: false }) }
+      if (owner !== userStore.generation || !this._request) return
+      if (e.statusCode === 403) await this.loadProfile()
+      else wx.showToast({ title: e.message || '加入失败', icon: 'none' })
+    } finally {
+      if (owner === userStore.generation && this._request) this.setData({ joinLoading: false })
+    }
   },
 
   // Profile

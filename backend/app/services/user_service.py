@@ -220,6 +220,17 @@ async def delete_user(db: AsyncSession, user_id: int) -> dict:
         if admin_count <= 1:
             raise BadRequestException("不能删除最后一个超级管理员")
 
+    from app.models.policy import PolicyRevision, QuestionRevision, RevisionStudy
+    if await db.scalar(select(PolicyRevision.id).where(
+        (PolicyRevision.created_by == user_id) | (PolicyRevision.confirmed_by == user_id)
+    ).limit(1)) or await db.scalar(select(QuestionRevision.id).where(
+        QuestionRevision.approved_by == user_id
+    ).limit(1)):
+        raise BadRequestException("请停用该账号，以保留修订审核记录")
+    from app.models.adaptive import AdaptiveRun
+    await db.execute(sa_delete(AdaptiveRun).where(AdaptiveRun.user_id == user_id))
+    await db.execute(sa_delete(RevisionStudy).where(RevisionStudy.user_id == user_id))
+
     # Delete related records in order: answers → results → records → user
     test_result_ids_result = await db.execute(
         select(TestResult.id).where(TestResult.user_id == user_id)

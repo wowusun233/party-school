@@ -1,6 +1,7 @@
 {
   "navigationBarTitleText": "数智党校",
   "usingComponents": {
+    "revision-entry": "/components/revision-entry/index",
     "nav-bar": "/components/nav-bar/index",
     "care-speak-bar": "/components/care-speak-bar/index",
     "care-ai-sheet": "/components/care-ai-sheet/index",

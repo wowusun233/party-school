@@ -3,6 +3,26 @@ const { streamNdjson } = require('../../utils/stream')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 
+const { questionOptions, answerKeys } = require('../../utils/question-options')
+const { optionLabel } = require('../../utils/option-label')
+
+function displayAnswer(a) {
+  const status = a.is_correct === true ? 'correct' : a.is_correct === false ? 'wrong' : 'unanswered'
+  const options = questionOptions(a)
+  const user = answerKeys(a.user_answer, a.question_type, options)
+  const correct = answerKeys(a.correct_answer, a.question_type, options)
+  const opts = options.map((opt, i) => {
+    const isUser = user.includes(opt.key)
+    const isCorrect = correct.includes(opt.key)
+    let optClass = ''
+    if (isUser && isCorrect) optClass = 'correct'
+    else if (isUser) optClass = 'wrong'
+    else if (isCorrect) optClass = 'missed'
+    return { ...opt, _optClass: optClass, _isUser: isUser, _isCorrect: isCorrect, _label: optionLabel(i) }
+  })
+  return { ...a, _status: status, _options: opts }
+}
+
 Page({
   behaviors: [require('../../behaviors/care-mode')],
   onShow() {
@@ -58,22 +78,7 @@ Page({
     const scorePercent = maxScore > 0 ? Math.round(earnedScore / maxScore * 100) : 0
 
     const rawAnswers = result.answers || []
-    const answers = rawAnswers.map(a => {
-      const status = a.is_correct === true ? 'correct' : a.is_correct === false ? 'wrong' : 'unanswered'
-      const userAns = String(a.user_answer || '')
-      const correctAns = String(a.correct_answer || '')
-      const opts = (Array.isArray(a.options) ? a.options : []).map((opt, i) => {
-        const key = String(opt.key || '')
-        const isUser = userAns === key || userAns.split(',').includes(key)
-        const isCorrect = correctAns === key || correctAns.split(',').includes(key)
-        let optClass = ''
-        if (isUser && isCorrect) optClass = 'correct'
-        else if (isUser && !isCorrect) optClass = 'wrong'
-        else if (!isUser && isCorrect) optClass = 'missed'
-        return { ...opt, key, _optClass: optClass, _isUser: isUser, _isCorrect: isCorrect, _label: String.fromCharCode(65 + i) }
-      })
-      return { ...a, _status: status, _options: opts }
-    })
+    const answers = rawAnswers.map(displayAnswer)
     const correctCount = result.correct || answers.filter(a => a._status === 'correct').length
     // For practice: wrong + unanswered = total wrong display
     let wrongCount = result.wrong ?? answers.filter(a => a._status === 'wrong').length
@@ -100,23 +105,7 @@ Page({
 
       const rawAnswers = result.answers || result.questions || []
       // Pre-compute status + option display for each answer (avoid WXML method call issues)
-      const answers = rawAnswers.map(a => {
-        const status = a.is_correct === true ? 'correct' : a.is_correct === false ? 'wrong' : 'unanswered'
-        const userAns = a.user_answer || ''
-        const correctAns = a.correct_answer || ''
-        // Pre-compute option states
-        const opts = (a.options || a.choices || []).map((opt, i) => {
-          const key = opt.key || opt.value || ''
-          const isUser = userAns === key || (typeof userAns === 'string' && userAns.split(',').includes(key))
-          const isCorrect = correctAns === key || (typeof correctAns === 'string' && correctAns.split(',').includes(key))
-          let optClass = ''
-          if (isUser && isCorrect) optClass = 'correct'
-          else if (isUser && !isCorrect) optClass = 'wrong'
-          else if (!isUser && isCorrect) optClass = 'missed'
-          return { ...opt, _optClass: optClass, _isUser: isUser, _isCorrect: isCorrect, _label: String.fromCharCode(65 + i) }
-        })
-        return { ...a, _status: status, _options: opts }
-      })
+      const answers = rawAnswers.map(displayAnswer)
       const correctCount = answers.filter(a => a._status === 'correct').length
       const answerCount = answers.length
       const wrongCount = answers.filter(a => a._status === 'wrong').length

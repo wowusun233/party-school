@@ -13,6 +13,7 @@ from app.models.learning_record import LearningRecord, RecordStatusEnum
 from app.models.organization import Organization
 from app.models.test_result import TestResult
 from app.services.learning_metrics import bounds, scored_result, today
+from app.services.org_scope import OrgFilter, org_match
 from app.models.study_log import StudyLog
 from app.models.learning_task import LearningTask, TaskContentItem
 from app.models.test import Test
@@ -22,25 +23,25 @@ from app.models.user import User
 # ── Overview ────────────────────────────────────────────────────────────────────
 
 
-def _learner_ids(org_id: Optional[int]):
+def _learner_ids(org_id: OrgFilter):
     query = select(User.id).where(eligible_member())
     if org_id is not None:
-        query = query.where(User.org_id == org_id)
+        query = query.where(org_match(User.org_id, org_id))
     return query
 
 
-def _published_contents(org_id: Optional[int]):
+def _published_contents(org_id: OrgFilter):
     """全校统计已发布资源，组织内只统计公共资源和已分配资源。"""
     query = select(LearningContent.id).where(LearningContent.status == "published")
     if org_id is not None:
         assigned = (select(TaskContentItem.content_id)
                     .join(LearningTask, LearningTask.id == TaskContentItem.task_id)
-                    .where(LearningTask.org_id == org_id, LearningTask.status != "draft"))
+                    .where(org_match(LearningTask.org_id, org_id), LearningTask.status != "draft"))
         query = query.where(LearningContent.is_public.is_(True) | LearningContent.id.in_(assigned))
     return query
 
 
-def _recent_activity(org_id: Optional[int]):
+def _recent_activity(org_id: OrgFilter):
     """近 30 个北京时间自然日的有效学习流水，历史无流水记录用最后学习时间补足。"""
     end = today()
     lo, hi = bounds(end - timedelta(days=29), end)
@@ -64,7 +65,7 @@ def _recent_activity(org_id: Optional[int]):
 
 async def get_overview(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> dict[str, Any]:
     """概览、学习图表和导出使用同一学员范围。"""
     members = _learner_ids(org_id)
@@ -99,7 +100,7 @@ async def get_overview(
 
 async def get_learning_stats(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> dict[str, Any]:
     """Return detailed learning statistics."""
     # Daily active users (last 30 days)
@@ -123,7 +124,7 @@ async def get_learning_stats(
     }
 
 
-async def _get_daily_active(db: AsyncSession, org_id: Optional[int]) -> list[dict]:
+async def _get_daily_active(db: AsyncSession, org_id: OrgFilter) -> list[dict]:
     activity = _recent_activity(org_id)
     day = (func.date(activity.c.ts, "+8 hours") if db.get_bind().dialect.name == "sqlite"
            else func.date(func.timestampadd(text("HOUR"), 8, activity.c.ts)))
@@ -133,7 +134,7 @@ async def _get_daily_active(db: AsyncSession, org_id: Optional[int]) -> list[dic
 
 
 async def _get_completion_by_org(
-    db: AsyncSession, org_id: Optional[int] = None
+    db: AsyncSession, org_id: OrgFilter = None
 ) -> list[dict]:
     """Return completion rates grouped by organization.
 
@@ -158,7 +159,7 @@ async def _get_completion_by_org(
         .where(eligible_member())
     )
     if org_id is not None:
-        query = query.where(User.org_id == org_id)
+        query = query.where(org_match(User.org_id, org_id))
     query = query.group_by(Organization.id, Organization.name).order_by(
         Organization.sort_order, Organization.id
     )
@@ -181,7 +182,7 @@ async def _get_completion_by_org(
 
 
 async def _get_duration_by_org(
-    db: AsyncSession, org_id: Optional[int] = None
+    db: AsyncSession, org_id: OrgFilter = None
 ) -> list[dict]:
     """Return total learning duration grouped by organization.
 
@@ -198,7 +199,7 @@ async def _get_duration_by_org(
         .where(eligible_member())
     )
     if org_id is not None:
-        query = query.where(User.org_id == org_id)
+        query = query.where(org_match(User.org_id, org_id))
     query = query.group_by(Organization.id, Organization.name).order_by(
         Organization.sort_order, Organization.id
     )
@@ -216,7 +217,7 @@ async def _get_duration_by_org(
 
 
 async def _get_content_ranking(
-    db: AsyncSession, org_id: Optional[int]
+    db: AsyncSession, org_id: OrgFilter
 ) -> list[dict]:
     """Use global views only at global scope; member counts are available by org."""
     if org_id is not None:
@@ -225,7 +226,7 @@ async def _get_content_ranking(
             select(LearningContent.id.label("content_id"), LearningContent.title, learners)
             .join(LearningRecord, LearningRecord.content_id == LearningContent.id)
             .join(User, User.id == LearningRecord.user_id)
-            .where(eligible_member(), User.org_id == org_id, LearningRecord.duration_seconds > 0)
+            .where(eligible_member(), org_match(User.org_id, org_id), LearningRecord.duration_seconds > 0)
             .group_by(LearningContent.id, LearningContent.title)
             .order_by(learners.desc(), LearningContent.id)
             .limit(10)
@@ -256,7 +257,7 @@ async def _get_content_ranking(
 # ── Exam Stats ──────────────────────────────────────────────────────────────────
 
 
-def _exam_aggregates(org_id: Optional[int], *, by_paper: bool):
+def _exam_aggregates(org_id: OrgFilter, *, by_paper: bool):
     """按考试或实际领取的试卷分组，同一学员仅以最高百分制成绩参与一次。"""
     from sqlalchemy import Integer
 
@@ -290,7 +291,7 @@ def _exam_aggregates(org_id: Optional[int], *, by_paper: bool):
 
 
 async def _get_test_stats(
-    db: AsyncSession, org_id: Optional[int]
+    db: AsyncSession, org_id: OrgFilter
 ) -> list[dict]:
     """按场次统计；指定组织时只展示该组织的应考或有效交卷场次。"""
     from app.models.exam_paper import ExamPaper
@@ -309,7 +310,7 @@ async def _get_test_stats(
         .where(TestAssignment.assignee_type == AssigneeTypeEnum.org, eligible_member())
     )
     if org_id is not None:
-        by_org = by_org.where(User.org_id == org_id)
+        by_org = by_org.where(org_match(User.org_id, org_id))
     assigned = union_all(direct, by_org).subquery()
     expected = (
         select(assigned.c.test_id, func.count(func.distinct(assigned.c.uid)).label("expected"))
@@ -355,7 +356,7 @@ async def _get_test_stats(
 
 async def get_exam_stats(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> dict[str, Any]:
     """Return detailed exam statistics."""
     return {
@@ -368,7 +369,7 @@ async def get_exam_stats(
 
 
 async def _get_score_distribution(
-    db: AsyncSession, org_id: Optional[int]
+    db: AsyncSession, org_id: OrgFilter
 ) -> list[dict]:
     """先取每人每场正式考试最高百分制成绩，再按个人均分划段。"""
     best = formal_best(TestResult.user_id.in_(_learner_ids(org_id)))
@@ -396,7 +397,7 @@ async def _get_score_distribution(
 
 
 async def _get_pass_rate_by_org(
-    db: AsyncSession, org_id: Optional[int] = None
+    db: AsyncSession, org_id: OrgFilter = None
 ) -> list[dict]:
     """正式考试按人按场去重，未判定通过状态的不进入分母。"""
     best = formal_best(TestResult.user_id.in_(_learner_ids(org_id)))
@@ -413,7 +414,7 @@ async def _get_pass_rate_by_org(
         .where(best.c.passed.isnot(None))
     )
     if org_id is not None:
-        query = query.where(User.org_id == org_id)
+        query = query.where(org_match(User.org_id, org_id))
     query = query.group_by(Organization.id, Organization.name).order_by(
         Organization.sort_order, Organization.id
     )
@@ -430,7 +431,7 @@ async def _get_pass_rate_by_org(
 
 
 async def _get_score_trend(
-    db: AsyncSession, org_id: Optional[int]
+    db: AsyncSession, org_id: OrgFilter
 ) -> list[dict]:
     """以首次取得最高分的交卷月份（北京时间）归属成绩，按人场次加权。"""
     from collections import Counter
@@ -463,7 +464,7 @@ async def _get_score_trend(
 
 
 async def _get_paper_stats(
-    db: AsyncSession, org_id: Optional[int]
+    db: AsyncSession, org_id: OrgFilter
 ) -> list[dict]:
     """正式考试按试卷统计。平行卷使用交卷快照，旧记录回退到考试指定的试卷。"""
     from app.models.exam_paper import ExamPaper
@@ -491,20 +492,32 @@ async def _get_paper_stats(
 # ── Export ──────────────────────────────────────────────────────────────────────
 
 
+async def _export_scope(db: AsyncSession, org_id: OrgFilter) -> str:
+    if org_id is None:
+        return "全校"
+    if isinstance(org_id, int):
+        name = await db.scalar(select(Organization.name).where(Organization.id == org_id))
+        return f"{name or f'组织 {org_id}'}（仅本级）"
+
+    # 子树根是唯一父组织不在范围中的组织，不能按编号或排序猜测。
+    rows = (await db.execute(select(Organization.parent_id, Organization.name)
+                             .where(org_match(Organization.id, org_id)))).all()
+    roots = [r.name for r in rows if r.parent_id not in org_id]
+    if len(roots) == 1:
+        return f"{roots[0]}（含下级，共 {len(rows)} 个组织）"
+    return f"所选组织（共 {len(rows)} 个组织）"
+
+
 async def export_report(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> bytes:
     """Export the same organization and learner population as the statistics page."""
     from asyncio import to_thread
 
     from app.services.statistics_export import build_workbook
 
-    scope = "全校"
-    if org_id is not None:
-        scope = await db.scalar(select(Organization.name).where(Organization.id == org_id))
-        scope = scope or f"组织 {org_id}"
-
+    scope = await _export_scope(db, org_id)
     overview = await get_overview(db, org_id)
     learning = await get_learning_stats(db, org_id)
     exams = await get_exam_stats(db, org_id)
@@ -541,9 +554,9 @@ async def export_report(
 
 async def get_resource_overview(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> dict[str, Any]:
-    """组织范围仅统计可用资源和本组织任务，全校题库与试卷仅出现在全校视图。"""
+    """组织范围仅统计可用资源和范围内的任务，全校题库与试卷仅出现在全校视图。"""
     from app.models.exam_paper import ExamPaper
     from app.models.question import Question
 
@@ -578,17 +591,17 @@ async def get_resource_overview(
     # 任务：可选按组织限定（任务本身挂组织）
     task_q = select(func.count(LearningTask.id)).where(LearningTask.status != "draft")
     if org_id is not None:
-        task_q = task_q.where(LearningTask.org_id == org_id)
+        task_q = task_q.where(org_match(LearningTask.org_id, org_id))
     task_total = (await db.execute(task_q)).scalar() or 0
 
     org_q = select(func.count(Organization.id))
     if org_id is not None:
-        org_q = org_q.where(Organization.id == org_id)
+        org_q = org_q.where(org_match(Organization.id, org_id))
     org_total = (await db.execute(org_q)).scalar() or 0
 
     member_q = select(func.count(User.id)).where(eligible_member())
     if org_id is not None:
-        member_q = member_q.where(User.org_id == org_id)
+        member_q = member_q.where(org_match(User.org_id, org_id))
     member_total = (await db.execute(member_q)).scalar() or 0
 
     # 内容分类 Top 5（按内容数）
@@ -624,7 +637,7 @@ async def get_resource_overview(
 
 async def get_student_learning(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
     page: int = 1,
     size: int = 20,
     keyword: str | None = None,
@@ -640,7 +653,7 @@ async def get_student_learning(
 
 async def get_content_learning(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
     page: int = 1,
     size: int = 20,
 ) -> dict[str, Any]:
@@ -653,7 +666,7 @@ async def get_content_learning(
                          .join(LearningTask, LearningTask.id == TaskContentItem.task_id)
                          .where(LearningTask.is_mandatory.is_(True), LearningTask.status != "draft"))
     if org_id is not None:
-        required_contents = required_contents.where(LearningTask.org_id == org_id)
+        required_contents = required_contents.where(org_match(LearningTask.org_id, org_id))
 
     agg = (
         select(
@@ -711,7 +724,7 @@ async def get_content_learning(
 
 async def get_ai_stats(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
     days: int = 30,
 ) -> dict[str, Any]:
     """AI 使用统计：各入口用量、趋势、成功率、耗时。
@@ -885,7 +898,7 @@ async def get_ai_stats(
 
 async def get_evaluation_ranking(
     db: AsyncSession,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
     period_start: Optional[str] = None,
     latest: bool = False,
     page: int = 1,
@@ -906,7 +919,7 @@ async def get_evaluation_ranking(
      **排除管理员**：`super_admin` / `admin` 是运维者不是学习者，
         把他们排进"党员综合评价排名"既不合理，也会让党员看到自己的名次被压低。
 
-     `org_id` 必须限定 —— 支部书记只能看本支部党员的排名。
+     `org_id` 必须限定 —— 支部书记只能看授权组织内的学员排名。
     """
     from app.models.ai_log import AiEvaluationLog  # noqa: PLC0415
 
@@ -1017,10 +1030,19 @@ async def get_evaluation_ranking(
     }
 
 
+# 未记录生成组织或学员已调动时，只保留个人评分依据。原始来源文本可能含原组织任务名。
+_PERSONAL_EVIDENCE = {
+    "seconds", "completed", "records", "completion_rate", "practice_count", "practice_average",
+    "exam_count", "exam_average", "weak", "mastered_count", "active", "overdue", "version",
+    "eligible_days", "weights", "details", "denominator", "grade", "scored_dimensions",
+    "sufficiency", "rule", "best", "average", "mode", "transfer_diagnostic",
+}
+
+
 async def get_evaluation_report(
     db: AsyncSession,
     log_id: int,
-    org_id: Optional[int] = None,
+    org_id: OrgFilter = None,
 ) -> dict[str, Any]:
     """按报告 id 取**某一份** AI 评价报告的完整内容。
 
@@ -1056,6 +1078,7 @@ async def get_evaluation_report(
             AiEvaluationLog.evidence, AiEvaluationLog.dimensions,
             AiEvaluationLog.created_at,
             User.real_name.label("real_name"),
+            User.org_id,
             Organization.name.label("org_name"),
         )
         .join(User, User.id == AiEvaluationLog.user_id)
@@ -1068,6 +1091,9 @@ async def get_evaluation_report(
 
     from app.services.learning_metrics import report_dimensions, report_narrative
     checked, counts = await report_dimensions(db, [row], lambda row: resolve_dimensions(row))
+    evidence = row.evidence
+    if org_id is not None and evidence and evidence.get("organization_id") != row.org_id:
+        evidence = {k: v for k, v in evidence.items() if k in _PERSONAL_EVIDENCE}
 
     def _d(v):
         if v is None:
@@ -1088,7 +1114,7 @@ async def get_evaluation_report(
         "test_score": checked[row.id].get("知识掌握度"),
         "exam_score": float(row.exam_score) if counts.get(row.id) and row.exam_score is not None else None,
         **report_narrative(row),
-        "evidence": row.evidence,
+        "evidence": evidence,
         "dimensions": checked[row.id],
         "created_at": _d(row.created_at),
     }

@@ -8,7 +8,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions import BadRequestException, NotFoundException
+from app.core.exceptions import BadRequestException, ConflictException, NotFoundException
+from app.models.policy import PolicyRevision
 from app.core.pagination import PaginationParams, paginate
 from app.models.learning_content import (
     ContentCategory,
@@ -269,6 +270,12 @@ async def delete_content(db: AsyncSession, content_id: int) -> dict:
     if content is None:
         raise NotFoundException("学习内容不存在")
 
+    if await db.scalar(select(PolicyRevision.id).where(PolicyRevision.content_id == content_id).limit(1)):
+        raise ConflictException("该原文已关联修订记录，需保留访问范围。可将原文下架。")
+    # SQLite 旧连接可能未启用外键级联，显式解绑，避免 ID 复用串联资料。
+    from app.models.adaptive import PointMaterial
+    from sqlalchemy import delete
+    await db.execute(delete(PointMaterial).where(PointMaterial.content_id == content_id))
     await BaseRepository.delete(db, content)
     return {"message": "学习内容删除成功"}
 

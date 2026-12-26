@@ -99,9 +99,8 @@ Page({
           : '当前没有学习任务。'
       )
     }
-    this.setData({
-      speakParts: texts.filter(Boolean).map((t) => ({ text: t }))
-    })
+    if (credentials.getAccess()) texts.push('修订补学，查看新旧条款，参加诊断或复测。我的学习路径，可以按知识点练习和复习。')
+    this.setData({ speakParts: texts.filter(Boolean).map((t) => ({ text: t })) })
   },
 
   onGoReview() {

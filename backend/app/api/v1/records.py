@@ -17,6 +17,7 @@ from app.schemas.record import (
 )
 from app.schemas.task import TaskProgressResponse
 from app.services import record_service
+from app.services.org_scope import resolve_org_filter, scope_ids
 
 router = APIRouter(prefix="/records", tags=["学习记录"])
 
@@ -113,7 +114,7 @@ async def get_task_progress_summary(
     task_id: int,
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_current_admin),
+    org_id: int | None = None,
 ):
-    """Get progress summary for a task — per-user completion stats. Admin role required."""
-    result = await record_service.get_task_summary(db, task_id)
-    return result
+    scope = await resolve_org_filter(db, _admin, org_id)
+    return await record_service.get_task_summary(db, task_id, allowed_orgs=scope_ids(scope))

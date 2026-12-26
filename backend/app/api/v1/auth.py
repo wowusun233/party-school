@@ -233,6 +233,9 @@ async def join_organization(
     """Join an organization by org code."""
     from app.models.organization import Organization
     from app.repositories.base import BaseRepository
+    # 书记的所属组织决定两端的管理范围，不能通过自助加入来变更授权。
+    if current_user.role == "branch_secretary":
+        raise HTTPException(403, "请联系管理员调整支部书记的所属组织")
     code = body.get("code", "").strip()
     if not code:
         raise HTTPException(400, "请输入组织编码")

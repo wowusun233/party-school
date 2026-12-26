@@ -2,6 +2,26 @@ import request from './request'
 
 type Scope = { org_id?: number }
 
+export interface StatisticsScope {
+  root_id: number | null
+  orgs: { id: number; name: string; parent_id: number | null }[]
+}
+
+export interface KnowledgeStats {
+  learners: number
+  observed: number
+  due: number
+  topics: {
+    id: string
+    name: string
+    learners: number
+    mastery: number | null
+    due: number
+    samples: number
+    mean_recall: number | null
+  }[]
+}
+
 export interface OverviewStats {
   total_users: number
   active_users: number
@@ -113,6 +133,10 @@ const getExams = (params?: Scope, signal?: AbortSignal) =>
   request.get<unknown, ExamStats>('/statistics/exams', { params, signal })
 
 export const statisticsAPI = {
+  getScope: (_params?: Scope, signal?: AbortSignal) =>
+    request.get<unknown, StatisticsScope>('/statistics/scope', { signal }),
+  getKnowledge: (params?: Scope, signal?: AbortSignal) =>
+    request.get<unknown, KnowledgeStats>('/statistics/knowledge', { params, signal }),
   getOverview,
   getLearning,
   getExams,
@@ -122,14 +146,10 @@ export const statisticsAPI = {
   getLearningStats: getLearning,
   getExamStats: getExams,
 
-  exportReport: (params?: Scope) =>
-    request.get<unknown, Blob>('/statistics/export', { params, responseType: 'blob' }),
+  exportReport: (params?: Scope, signal?: AbortSignal) =>
+    request.get<unknown, Blob>('/statistics/export', { params, signal, responseType: 'blob' }),
 
-  /* ── 新增五项（2026-09）────────────────────────────────────────────────
-      这五个接口后端都做了 branch_secretary 自动限定：支部书记登录时
-        `scope_org` 优先于这里传的 `org_id`，**前端就算传了别的 org_id 也无效**。
-        所以前端不需要（也不应该）自己判断角色去改参数 —— 权限在后端兜住。 */
-
+  // 书记不传 org_id 汇总本级及下级，指定后仅统计该组织直属学员。服务端校验授权范围。
   /** 资源与题库概览（纯 count） */
   getResources: (params?: Scope, signal?: AbortSignal) =>
     request.get<unknown, ResourceStats>('/statistics/resources', { params, signal }),
@@ -157,14 +177,10 @@ export const statisticsAPI = {
     size?: number
   }) => request.get('/statistics/ranking', { params }),
 
-  /**
-   * 按报告 id 取某一份 AI 评价报告的完整内容（排名页「看报告 →」用）。
-   *
-   *  这个接口**没有 org_id 参数** —— 归属由后端的 scope_org 决定：
-   *    管理员可看任意人；支部书记只能看本支部的人，否则后端返回 404（不是 403，
-   *    避免泄露"这份报告存在"这个信息）。
-   */
-  getReport: (logId: number) => request.get(`/statistics/ranking/report/${logId}`),
+  getReport: (logId: number, params?: Scope) => request.get(`/statistics/ranking/report/${logId}`, { params }),
+
+  exportEvaluation: (logId: number, params?: Scope, signal?: AbortSignal) =>
+    request.get<unknown, Blob>(`/ai/evaluation/history/${logId}/pdf`, { params, signal, responseType: 'blob' }),
 
   /** 读评分权重（「评分权重」弹窗用）。
    *   只有管理员能读 —— 它是全站唯一一份配置，不分组织。 */

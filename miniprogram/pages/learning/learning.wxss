@@ -1,33 +1,3 @@
-/* ── 今日复习入口（艾宾浩斯间隔复习）────────────── */
-.review-entry {
-  display: flex;
-  align-items: center;
-  background: #FFFFFF;
-  border: 1rpx solid #E7EFFA;
-  border-left: 4rpx solid #1677FF;
-  border-radius: 8rpx;
-  padding: 24rpx 26rpx;
-  margin-bottom: 20rpx;
-}
-
-.review-entry-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-
-.review-entry-title {
-  font-size: 30rpx;
-  color: #1F2A37;
-  letter-spacing: 2rpx;
-}
-
-.review-entry-sub {
-  font-size: 24rpx;
-  color: #9AA8B8;
-  margin-top: 6rpx;
-}
-
 .review-entry-badge {
   min-width: 40rpx;
   height: 40rpx;
@@ -38,12 +8,6 @@
   color: #FFFFFF;
   font-size: 24rpx;
   padding: 0 10rpx;
-  margin-left: 12rpx;
-}
-
-.review-entry-arrow {
-  font-size: 34rpx;
-  color: #C6D3E4;
   margin-left: 12rpx;
 }
 
@@ -382,17 +346,6 @@
 
 
 /* ══════════ 与首页统一：立体卡 + 蓝系 ══════════ */
-.review-entry {
-  background: #FFFFFF;
-  border: none;
-  border-left: none;
-  border-radius: 24rpx;
-  box-shadow: 0 10rpx 0 #DCE9F8, 0 16rpx 28rpx rgba(36, 90, 170, 0.14);
-  margin-bottom: 24rpx;
-}
-.review-entry-title { color: #1F2A37; font-weight: 600 !important; }
-.review-entry-sub { color: #8A97A8; }
-
 .search-input-wrap {
   background: #FFFFFF;
   border-radius: 999rpx;

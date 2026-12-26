@@ -17,6 +17,8 @@ from app.schemas.question import (
     QuestionResponse, QuestionType, QuestionUpdate,
 )
 from app.services import question_service
+from app.services.question_versions import available_question
+from app.core.exceptions import BadRequestException, ConflictException
 
 router = APIRouter(prefix="/questions", tags=["题库管理"])
 
@@ -148,7 +150,7 @@ async def download_import_template(
     sample_rows = [
         ["单选题", "党章党规", "简单", "中国共产党的根本宗旨是什么？",
          "全心全意为人民服务", "为人民服务", "以人为本", "实事求是", "A", "党的根本宗旨是全心全意为人民服务", "1"],
-        ["单选题", "二十大精神", "中等", "党的二十大报告指出，中国式现代化的本质要求是什么？",
+        ["多选题", "二十大精神", "中等", "党的二十大报告指出，中国式现代化的本质要求包括哪些？",
          "坚持中国共产党领导", "坚持中国特色社会主义", "实现高质量发展", "发展全过程人民民主", "A,B,C,D", "", "2"],
         ["多选题", "党史知识", "中等", "遵义会议的历史意义包括？",
          "确立了毛泽东的领导地位", "挽救了党和红军", "开启了国共合作", "是中国革命转危为安的转折点",
@@ -243,7 +245,7 @@ async def update_question(
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_panel_admin),
 ):
-    result = await question_service.update_question(db, question_id, body)
+    result = await question_service.update_question(db, question_id, body, _admin.id)
     return result
 
 
@@ -265,11 +267,11 @@ async def get_random_questions(
 ):
     """Get random questions for self-practice. Any authenticated user."""
     from sqlalchemy import func
-    from app.models.question import Question, QuestionStatusEnum
+    from app.models.question import Question
 
     result = await db.execute(
         select(Question)
-        .where(Question.status == QuestionStatusEnum.active)
+        .where(available_question())
         .order_by(func.random())
         .limit(count)
     )
@@ -317,29 +319,30 @@ async def submit_practice(
 
     answers_dict = body.get("answers", {})
     question_ids = body.get("question_ids", [])  # all question IDs assigned
-    total_questions = len(question_ids) if question_ids else len(answers_dict)
+    if not isinstance(answers_dict, dict) or not isinstance(question_ids, list):
+        raise BadRequestException("练习题目或答案格式不正确")
+    # 兼容只传 answers 的旧客户端。没有题目时不能创建零分成绩。
+    try:
+        ids = [int(q) for q in (question_ids or answers_dict)]
+    except (ValueError, TypeError, OverflowError):
+        raise BadRequestException("练习题目编号不正确")
+    if not ids:
+        raise BadRequestException("没有可提交的练习题，请刷新后重试")
+    if len(set(ids)) != len(ids):
+        raise BadRequestException("练习题目编号重复，请重新开始练习")
+    total_questions = len(ids)
     correct_count = 0
     wrong_count = 0
     answer_details = []
 
-    # Fetch all assigned questions
-    if question_ids:
-        all_qs_result = await db.execute(
-            select(Question).where(Question.id.in_([int(q) for q in question_ids]))
-        )
-        all_questions = {q.id: q for q in all_qs_result.scalars().all()}
-    else:
-        all_questions = {}
+    all_questions = {q.id: q for q in await db.scalars(
+        select(Question).where(Question.id.in_(ids), available_question())
+    )}
+    if len(all_questions) != total_questions:
+        raise ConflictException("部分练习题已修订或暂停，请刷新后重新练习")
 
-    for qid_int in (question_ids or list(answers_dict.keys())):
-        qid = int(qid_int) if isinstance(qid_int, str) else qid_int
-        question = all_questions.get(qid)
-        if not question:
-            q_result = await db.execute(select(Question).where(Question.id == qid))
-            question = q_result.scalar_one_or_none()
-        if not question:
-            continue
-
+    for qid in ids:
+        question = all_questions[qid]
         q_type = question.question_type.value if hasattr(question.question_type, "value") else str(question.question_type)
         user_answer = str(answers_dict.get(str(qid), ""))
         is_correct = None  # None = unanswered

@@ -6,9 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_current_admin, get_current_user, get_db, get_panel_admin, get_panel_user
-from app.models.test import TestAssignment
-from app.repositories.base import BaseRepository
+from app.dependencies import get_current_admin, get_current_user, get_db
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.test import (
     MyTestResponse,
@@ -20,67 +18,41 @@ from app.schemas.test import (
     TestUpdate,
 )
 from app.services import test_service
+from app.services.org_scope import resolve_org_filter, scope_ids
 
 router = APIRouter(prefix="/tests", tags=["考试管理"])
 
-def _role(user) -> str:
-    r = getattr(user, "role", "")
-    return r.value if hasattr(r, "value") else str(r)
 
-
-async def _scope_ids(db: AsyncSession, current_user) -> set[int] | None:
-    """支部书记返回本组织子树 id；管理员返回 None。"""
-    if _role(current_user) != "branch_secretary":
-        return None
-    from app.services import org_service  # noqa: PLC0415
-
-    return await org_service.get_subtree_org_ids(db, getattr(current_user, "org_id", None))
-
-
-async def _ensure_test_scope(db: AsyncSession, current_user, test_id: int) -> None:
-    scope_ids = await _scope_ids(db, current_user)
-    if scope_ids is None:
-        return
-    ok = await test_service.test_in_scope(db, test_id, scope_ids, current_user.id)
-    if not ok:
-        raise HTTPException(status_code=403, detail="只能管理本组织及下级组织的考试")
-
-
-async def _validate_assignees(db: AsyncSession, scope_ids: set[int], assignee_type: str, assignee_ids: list[int]) -> None:
+async def _validate_assignees(db: AsyncSession, scope: set[int], assignee_type: str, assignee_ids: list[int]) -> None:
     if assignee_type not in ("org", "user"):
         raise HTTPException(status_code=400, detail="发放类型只能是组织或人员")
     if not assignee_ids:
         raise HTTPException(status_code=400, detail="请选择发放范围")
     if assignee_type == "org":
-        bad = [i for i in assignee_ids if i not in scope_ids]
+        bad = [i for i in assignee_ids if i not in scope]
         if bad:
             raise HTTPException(status_code=403, detail="只能发给本组织及下级组织")
         return
     from app.models.user import User  # noqa: PLC0415
 
-    rows = (await db.execute(select(User.id, User.org_id).where(User.id.in_(assignee_ids)))).all()
-    found = {r[0]: r[1] for r in rows}
-    for uid in assignee_ids:
-        if uid not in found:
-            raise HTTPException(status_code=400, detail=f"用户 ID {uid} 不存在")
-        if found[uid] not in scope_ids:
-            raise HTTPException(status_code=403, detail="只能发给本组织及下级组织的人员")
-
+    allowed = await db.scalars(select(User.id).where(User.id.in_(assignee_ids), User.org_id.in_(scope)))
+    if set(allowed) != set(assignee_ids):
+        raise HTTPException(status_code=403, detail="只能发给本组织及下级组织的人员")
 
 
 @router.get("/", response_model=PaginatedResponse[TestResponse])
 async def list_tests(
     params: PaginationParams = Depends(),
+    org_id: int | None = None,
     status: Optional[TestStatus] = Query(None, description="按考试状态筛选"),
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
-    """List tests. branch_secretary 只能看到发给本组织/下级组织（或自己创建）的考试。"""
-    scope_ids = await _scope_ids(db, current_user)
-    if scope_ids is None:
-        return await test_service.get_tests(db, params, status=status)
+    """按接收组织筛选，默认视图也保留本人创建的考试。"""
+    scope = scope_ids(await resolve_org_filter(db, current_user, org_id))
     return await test_service.get_tests(
-        db, params, status=status, scope_org_ids=scope_ids, creator_id=current_user.id
+        db, params, status=status, scope_org_ids=scope,
+        creator_id=current_user.id if scope is not None and org_id is None else None,
     )
 
 
@@ -91,23 +63,24 @@ async def create_test(
     current_user=Depends(get_current_admin),
 ):
     """Create a new test. 支部书记只能发给本组织及下级组织的组织/人员。"""
-    scope_ids = await _scope_ids(db, current_user)
-    if scope_ids is not None:
-        await _validate_assignees(db, scope_ids, body.assignee_type, body.assignee_ids)
+    scope = scope_ids(await resolve_org_filter(db, current_user))
+    if scope is not None:
+        await _validate_assignees(db, scope, body.assignee_type, body.assignee_ids)
     result = await test_service.create_test(db, body, current_user.id)
-    return result
+    return await test_service.exam_view(db, result, scope)
 
 
 @router.get("/{test_id}", response_model=TestResponse)
 async def get_test(
     test_id: int,
+    org_id: int | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
     """Get a single test by ID. Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
+    scope = scope_ids(await test_service.resolve_exam_scope(db, current_user, test_id, org_id))
     result = await test_service.get_test(db, test_id)
-    return result
+    return await test_service.exam_view(db, result, scope)
 
 
 @router.put("/{test_id}", response_model=TestResponse)
@@ -118,9 +91,9 @@ async def update_test(
     current_user=Depends(get_current_admin),
 ):
     """Update an existing test. Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
+    scope = await test_service.check_exam_write(db, current_user, test_id)
     result = await test_service.update_test(db, test_id, body)
-    return result
+    return await test_service.exam_view(db, result, scope)
 
 
 @router.delete("/{test_id}", response_model=MessageResponse)
@@ -130,7 +103,7 @@ async def delete_test(
     current_user=Depends(get_current_admin),
 ):
     """Delete a test. Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
+    await test_service.check_exam_write(db, current_user, test_id)
     await test_service.delete_test(db, test_id)
     return MessageResponse(message="考试删除成功")
 
@@ -143,21 +116,9 @@ async def update_test_status(
     current_user=Depends(get_current_admin),
 ):
     """Update the status of a test (draft/published/ended). Admin role required."""
-    scope = await _scope_ids(db, current_user)
-    if scope is not None:
-        # A single in-scope assignment is enough to see the exam, but a
-        # status change affects everyone. Check all recipients in batches.
-        exam = await test_service.get_test(db, test_id)
-        if not exam.assignments:
-            raise HTTPException(status_code=403, detail="请先确认考试范围")
-        by_kind: dict[str, list[int]] = {}
-        for assignment in exam.assignments:
-            kind = getattr(assignment.assignee_type, "value", assignment.assignee_type)
-            by_kind.setdefault(kind, []).append(assignment.assignee_id)
-        for kind, recipients in by_kind.items():
-            await _validate_assignees(db, scope, kind, recipients)
+    scope = await test_service.check_exam_write(db, current_user, test_id, require_assigned=True)
     result = await test_service.update_status(db, test_id, body.status)
-    return result
+    return await test_service.exam_view(db, result, scope)
 
 
 @router.post("/{test_id}/assignments", response_model=TestResponse)
@@ -168,12 +129,11 @@ async def add_test_assignments(
     current_user=Depends(get_current_admin),
 ):
     """Assign users or organizations to a test. Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
-    scope_ids = await _scope_ids(db, current_user)
-    if scope_ids is not None:
-        await _validate_assignees(db, scope_ids, body.assignee_type, body.assignee_ids)
+    scope = await test_service.check_exam_write(db, current_user, test_id)
+    if scope is not None:
+        await _validate_assignees(db, scope, body.assignee_type, body.assignee_ids)
     result = await test_service.assign(db, test_id, body)
-    return result
+    return await test_service.exam_view(db, result, scope)
 
 
 @router.delete("/{test_id}/assignments/{assignment_id}", response_model=MessageResponse)
@@ -184,12 +144,8 @@ async def remove_test_assignment(
     current_user=Depends(get_current_admin),
 ):
     """Remove a test assignment. Admin role required."""
-    await _ensure_test_scope(db, current_user, test_id)
-    assignment = await BaseRepository.get_by_id(db, TestAssignment, assignment_id)
-    if assignment is None or assignment.test_id != test_id:
-        from app.core.exceptions import NotFoundException
-        raise NotFoundException("考试分配不存在")
-    await BaseRepository.delete(db, assignment)
+    await test_service.check_exam_write(db, current_user, test_id)
+    await test_service.remove_assignment(db, test_id, assignment_id)
     return MessageResponse(message="考试分配移除成功")
 
 

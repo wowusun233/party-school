@@ -2,6 +2,7 @@
   "navigationBarTitleText": "今日复习",
   "enablePullDownRefresh": true,
   "usingComponents": {
+    "revision-entry": "/components/revision-entry/index",
     "nav-bar": "/components/nav-bar/index",
     "ai-float": "/components/ai-float/index",
     "care-ai-sheet": "/components/care-ai-sheet/index",

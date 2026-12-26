@@ -1,7 +1,8 @@
+<import src="../../components/adaptive-entry.wxml" />
 <view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="学习中心" show-back="{{careMode}}" />
 
-  <!-- ═══════════ 关怀模式:一屏两件事(删掉搜索框与分段 tab,只在这里不渲染) ═══════════ -->
+  <!-- 关怀模式 -->
   <block wx:if="{{careMode}}">
     <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}">
       <view class="big-label">今天要复习</view>
@@ -22,9 +23,11 @@
     <view class="big-card" wx:else>
       <view class="big-label">当前没有学习任务</view>
     </view>
+    <revision-entry care="{{careMode}}" />
+    <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   </block>
 
-  <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
+  <!-- 标准模式 -->
   <block wx:else>
   <!-- 今日复习入口（艾宾浩斯间隔复习） -->
   <view class="review-entry" bindtap="onGoReview">
@@ -36,6 +39,8 @@
     <text class="review-entry-badge" wx:if="{{reviewCount > 0}}">{{reviewCount}}</text>
     <text class="review-entry-arrow">›</text>
   </view>
+  <revision-entry />
+  <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   <!-- Search Bar -->
   <view class="search-bar">
     <view class="search-input-wrap">

@@ -9,7 +9,7 @@
   <block wx:elif="{{testInfo}}">
     <view class="test-header-card {{speakIndex === 0 ? 'speaking' : ''}}">
       <view class="test-icon-wrap">
-        <text class="test-icon">{{testInfo.attempt_count > 0 ? '重考' : '新考'}}</text>
+        <text class="test-icon">{{resumeId ? '续考' : testInfo.attempt_count > 0 ? '重考' : '新考'}}</text>
       </view>
       <text class="test-title">{{testInfo.title}}</text>
       <text class="test-type">{{testInfo.typeName}}</text>
@@ -44,7 +44,7 @@
     </view>
 
     <!-- Score Summary (if attempted) -->
-    <view class="card score-summary-card" wx:if="{{testInfo.attempt_count > 0}}">
+    <view class="card score-summary-card" wx:if="{{testInfo.attempt_count > 0 && (!resumeId || testInfo.best_score != null)}}">
       <view class="summary-row">
         <view class="summary-item">
           <text class="summary-num {{testInfo.best_score >= testInfo.pass_score ? 'passed' : 'failed'}}">{{testInfo.best_score || 0}}</text>
@@ -77,7 +77,11 @@
           <text class="attempt-index">第{{item.attempt_number || index + 1}}次</text>
           <text class="attempt-time">{{item.timeText || ''}}</text>
         </view>
-        <view class="attempt-right">
+        <view class="attempt-right" wx:if="{{item.status === 'in_progress'}}">
+          <text class="tag tag-status tag-ongoing">继续答题</text>
+          <text class="attempt-arrow">></text>
+        </view>
+        <view class="attempt-right" wx:else>
           <text class="attempt-score {{item.isPassed ? 'passed' : 'failed'}}">{{item.total_score || 0}}分</text>
           <text class="tag tag-status {{item.isPassed ? 'tag-done' : 'tag-failed'}}">{{item.isPassed ? '通过' : '未通过'}}</text>
           <text class="attempt-arrow">></text>
@@ -86,12 +90,12 @@
     </view>
 
     <!-- Empty attempts state -->
-    <view class="card empty-attempts" wx:elif="{{!attemptsLoading && testInfo.attempt_count > 0}}">
+    <view class="card empty-attempts" wx:elif="{{!resumeId && !attemptsLoading && testInfo.attempt_count > 0}}">
       <text class="empty-text">暂无考试记录</text>
     </view>
 
     <!-- Rules (only for those who can retry) -->
-    <view class="card rules-card" wx:if="{{canRetry}}">
+    <view class="card rules-card" wx:if="{{canRetry || resumeId}}">
       <text class="rules-title">考试须知</text>
       <view class="rules-list">
         <text class="rule-item">1. 请在规定时间内完成考试，超时将自动提交</text>
@@ -103,16 +107,16 @@
 
     <!-- Start / Retry Button -->
     <button
-      class="start-btn {{canRetry ? '' : 'disabled-btn'}} {{starting ? 'starting' : ''}}"
+      class="start-btn {{canRetry || resumeId ? '' : 'disabled-btn'}} {{starting ? 'starting' : ''}}"
       bindtap="onStartTest"
       loading="{{starting}}"
-      disabled="{{starting || !canRetry}}"
+      disabled="{{starting || (!resumeId && !canRetry)}}"
     >
-      {{canRetry ? (testInfo.attempt_count > 0 ? '再次考试' : '开始考试') : '考试次数已用完'}}
+      {{resumeId ? '继续答题' : canRetry ? (testInfo.attempt_count > 0 ? '再次考试' : '开始考试') : '考试次数已用完'}}
     </button>
 
     <!-- Hint if no more attempts but has results -->
-    <view class="retry-hint" wx:if="{{!canRetry && attempts.length > 0}}">
+    <view class="retry-hint" wx:if="{{!resumeId && !canRetry && attempts.length > 0}}">
       <text>已达到最大考试次数，可点击上方记录查看成绩详情</text>
     </view>
   </block>

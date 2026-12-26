@@ -10,7 +10,7 @@
  *    `report_count` 一起显示 —— 免得"只有 1 份报告的人"和"有 5 份的人"看起来一样可信。
  *
  *  系统管理员与普通管理员**不参与排名**（后端已排除）。
- *  支部书记只会拿到本支部党员的排名（后端 `scope_org` 兜住）。
+ *  支部书记的排名、报告与导出始终使用同一个授权范围。
  */
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -28,7 +28,7 @@ import {
   message,
   theme,
 } from 'antd'
-import { download } from '../../services/ai'
+import { useReportDownload } from './useReportDownload'
 import ReactECharts from 'echarts-for-react'
 import { statisticsAPI } from '../../services/statistics'
 import { useAuthStore } from '../../stores/authStore'
@@ -227,7 +227,7 @@ function asText(v: any): string {
   return String(v)
 }
 
-export default function EvaluationRanking({ orgId }: { orgId?: number }) {
+export default function EvaluationRanking({ orgId, scope }: { orgId?: number; scope: string }) {
   const { token } = theme.useToken()
   const role = useAuthStore(s => s.user?.role)
   const isAdmin = role === 'admin' || role === 'super_admin'
@@ -297,7 +297,7 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
     setReportLoading(true)
     setReport(null)
     statisticsAPI
-      .getReport(logId)
+      .getReport(logId, orgId == null ? undefined : { org_id: orgId })
       .then((res: any) => {
         if (request === reportRequest.current) setReport(res)
       })
@@ -482,14 +482,14 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
           drawerUser
             ? `${drawerUser.real_name} 的 AI 综合评价报告${
                 drawerUser.report_count > 1 ? `（共 ${drawerUser.report_count} 份）` : ''
-              }`
+              } · ${scope}`
             : ''
         }
       >
         {reportLoading ? (
           <Skeleton active paragraph={{ rows: 8 }} />
         ) : report ? (
-          <ReportBody report={report} token={token} />
+          <ReportBody key={report.id} report={report} token={token} orgId={orgId} />
         ) : drawerUser && drawerUser.report_ids?.length > 1 ? (
           // 多份报告：先列出来让用户选（不自动打开某一份，免得用户以为只有这一份）
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -542,7 +542,8 @@ export default function EvaluationRanking({ orgId }: { orgId?: number }) {
 }
 
 /** 报告正文：与小程序里那份是同一份数据 */
-function ReportBody({ report, token }: { report: Report; token: any }) {
+function ReportBody({ report, token, orgId }: { report: Report; token: any; orgId?: number }) {
+  const { download, exporting } = useReportDownload(orgId)
   // 六维：后端存的是中文键的 JSON；没数据时是空对象（老记录）
   const dimEntries = Object.entries(report.dimensions || {}).filter(
     ([, v]) => Number.isFinite(v),
@@ -590,11 +591,14 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
         </div>
       </div>
 
-      <Button onClick={()=>download(`/ai/evaluation/history/${report.id}/pdf`,'评估报告.pdf').catch(()=>message.error('导出失败，请重新打开报告'))}>导出 PDF</Button>
+      <Button loading={exporting} onClick={() => download('评估报告.pdf',
+        (params, signal) => statisticsAPI.exportEvaluation(report.id, params, signal))}>导出 PDF</Button>
       {report.evidence?.details && <div style={{lineHeight:1.85,marginBlock:16}}>
         <Tag color="blue">{report.evidence.grade}</Tag>{report.evidence.sufficiency} · 有效权重 {report.evidence.denominator}%
-        <div>个人最高 {report.evidence.best ?? '—'}　历史均分 {report.evidence.average ?? '—'}　同期同组织其他学员均分 {report.evidence.peer_average ?? '暂无数据'}（{report.evidence.peer_count} 人）</div>
-        <div>{report.evidence.organization_note}</div>
+        <div>个人最高 {report.evidence.best ?? '—'}　历史均分 {report.evidence.average ?? '—'}
+          {report.evidence.peer_count != null && <>　同期同组织其他学员均分 {report.evidence.peer_average ?? '暂无数据'}（{report.evidence.peer_count} 人）</>}
+        </div>
+        {report.evidence.organization_note && <div>{report.evidence.organization_note}</div>}
         <div>本次参与评分 {report.evidence.details.filter((d:any)=>d.weight && d.score != null).length} 个维度</div>
         <p>{report.evidence.rule}</p>
         {report.evidence.details.map((d:any)=><details key={d.name} style={{paddingBlock:8,borderBottom:'1px solid #e8edf5'}}>
@@ -602,8 +606,8 @@ function ReportBody({ report, token }: { report: Report; token: any }) {
           <div>{d.formula}</div>{d.metrics?.map((v:string)=><div key={v}>{v}</div>)}
           <div style={{color:token.colorPrimary}}>{d.advice}</div>
         </details>)}
-        <details><summary style={{cursor:'pointer'}}>查看依据记录（{report.evidence.sources?.length ?? 0}）</summary>
-          {report.evidence.sources?.map((v:string,i:number)=><div key={i}>{v}</div>)}</details>
+        {!!report.evidence.sources?.length && <details><summary style={{cursor:'pointer'}}>查看依据记录（{report.evidence.sources.length}）</summary>
+          {report.evidence.sources.map((v:string,i:number)=><div key={i}>{v}</div>)}</details>}
       </div>}
       <Section title={dimEntries.length >= 3
         ? `${'零一二三四五六'[dimEntries.length] || dimEntries.length}维能力雷达图` : '能力评估'} token={token}>

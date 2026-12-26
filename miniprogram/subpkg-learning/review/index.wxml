@@ -1,5 +1,10 @@
+<import src="../../components/adaptive-entry.wxml" />
 <view class="container {{careRootClass}} has-speak-bar">
   <nav-bar title="今日复习" />
+  <revision-entry hidden="{{reviewVoiceMode || batch || !!quiz}}" care="{{careMode}}" />
+  <block wx:if="{{!reviewVoiceMode && !batch && !quiz}}">
+    <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
+  </block>
   <view wx:if="{{!loading && !error}}">
     <view class="summary-card {{speakIndex === 0 ? 'speaking' : ''}}">
       <view class="progress-head">
