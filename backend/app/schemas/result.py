@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 
 class SubmitAnswerRequest(BaseModel):
@@ -27,7 +27,7 @@ class AttemptStartResponse(BaseModel):
     test_title: str
     duration_minutes: int
     start_time: datetime
-    end_time_limit: datetime
+    end_time_limit: datetime | None
     paper_id: int | None = None
     paper_title: str | None = None
     questions: list[QuestionForAttempt]
@@ -36,15 +36,20 @@ class AttemptStartResponse(BaseModel):
 class AnswerResultResponse(BaseModel):
     model_config = {"from_attributes": True}
     id: int
-    question_id: int
+    question_id: int | None
     user_answer: str | None = None
     is_correct: bool | None = None
     correct_answer: str | None = None
     analysis: str | None = None
-    score_awarded: float = 0.0
+    score_awarded: float | None = 0.0
     stem: str = ""
     question_type: str = ""
     options: list[dict] = []
+
+    @field_validator("stem", mode="before")
+    @classmethod
+    def _legacy_stem(cls, value):
+        return value or ""
 
 
 class TestResultResponse(BaseModel):
@@ -66,3 +71,11 @@ class TestResultResponse(BaseModel):
     is_passed: bool | None = None
     status: str
     answers: list[AnswerResultResponse] = []
+
+    @model_validator(mode="after")
+    def _hide_pending_grades(self):
+        # 本人成绩、管理端成绩和答卷详情均经此响应模型。续答题目由本人专属接口返回。
+        if self.status not in ("submitted", "graded"):
+            self.answers = []
+            self.total_score = self.score = self.is_passed = None
+        return self

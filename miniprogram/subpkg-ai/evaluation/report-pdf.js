@@ -148,6 +148,7 @@ function layout(ctx, view, firstY) {
   section('核心学习数据', facts)
   if (view.insight) add(view.insight)
   section('综合评语', compact(view.comments,3))
+  section('本期修订补学 · 迁移诊断', view.transferLines)
   const details = view.details || []
   const examples = summarizeSources(ev.sources || [])
   const weak = compact((view.weak || []).map(w => w.wrong_count ?

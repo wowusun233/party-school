@@ -94,6 +94,7 @@ class TestResponse(BaseModel):
     shuffle_options: bool = False
     status: TestStatus
     assignment_count: int = 0
+    read_only: bool = False
     assignments: list[TestAssignmentResponse] = []
     created_by: int | None = None
     created_at: datetime
@@ -131,3 +132,4 @@ class MyTestResponse(BaseModel):
     created_at: datetime
     attempt_count: int = 0
     best_score: float | None = None
+    in_progress_attempt_id: int | None = None

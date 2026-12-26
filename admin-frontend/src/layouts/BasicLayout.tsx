@@ -22,6 +22,7 @@ import assistantIcon from '../assets/ai-assistant.png'
 import TodoBell from '../components/TodoBell'
 import { useMetricResource } from '../hooks/useMetricResource'
 import { adminAPI } from '../services/admin'
+import { teachingNavigation } from './teachingNavigation'
 import './layout.css'
 import '../components/workspace.css'
 
@@ -63,11 +64,12 @@ export default function BasicLayout() {
     [user],
   )
 
-  /* ── 导航溢出：按可用宽度计算能放几个胶囊，其余收进「更多」 ── */
+  /* 电脑端显示全部主导航，只有小屏幕才收起放不下的入口。 */
   const navRef = useRef<HTMLElement | null>(null)
   const probeRef = useRef<HTMLDivElement | null>(null)
   const [navKeys, setNavKeys] = useState(() => visibleItems.map(item => item.key))
-  const current = location.pathname === '/personnel' ? '/organization' : location.pathname
+  const section = teachingNavigation(location.pathname, location.search, user?.role)
+  const current = section?.path ?? (location.pathname === '/personnel' ? '/organization' : location.pathname)
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -81,11 +83,11 @@ export default function BasicLayout() {
       const available = nav.getBoundingClientRect().width
       const keys = visibleItems.map(item => item.key)
       let next = keys
-      if (widths.reduce((sum, width) => sum + width + gap, -gap) > available) {
-        // 先留出当前模块和 AI 入口，展示时仍保持原导航顺序。
+      if (window.innerWidth < 960 && widths.reduce((sum, width) => sum + width + gap, -gap) > available) {
+        // 优先保留当前模块、题库管理和 AI 入口，展示时仍保持原导航顺序。
         let remaining = available - moreWidth
         next = []
-        for (const key of new Set([current, '/ai-query', ...keys])) {
+        for (const key of new Set([current, '/question-bank', '/ai-query', ...keys])) {
           const index = keys.indexOf(key)
           if (index < 0 || widths[index] + gap > remaining) continue
           next.push(key)
@@ -133,7 +135,7 @@ export default function BasicLayout() {
 
   /* ── 面包屑 ─────────────────────────────────────────── */
   const breadcrumbItems = useMemo(() => {
-    const pathParts = location.pathname.split('/').filter(Boolean)
+    const pathParts = (section?.path ?? location.pathname).split('/').filter(Boolean)
     const crumbs: { label: string; path: string }[] = [{ label: '首页', path: '/' }]
     let currentPath = ''
     for (const part of pathParts) {
@@ -142,7 +144,7 @@ export default function BasicLayout() {
       crumbs.push({ label: currentPath === '/personnel' ? '人员管理' : menuItem?.label || part, path: currentPath })
     }
     return crumbs
-  }, [location.pathname])
+  }, [location.pathname, section?.path])
 
   // 实际导航和测量探针共用按钮，关怀版切换字号后同样按真实尺寸计算。
   const navButton = (item: (typeof menuItems)[number]) => (

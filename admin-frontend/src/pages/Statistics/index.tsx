@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { App, Button, Result, Select, Skeleton, Tabs } from 'antd'
+import { Button, Result, Select, Skeleton, Tabs } from 'antd'
 import { ApartmentOutlined, BarChartOutlined, ExportOutlined, FileDoneOutlined, LockOutlined } from '@ant-design/icons'
 import { useAuthStore, type User } from '../../stores/authStore'
 import { orgAPI } from '../../services/organization'
@@ -15,6 +15,9 @@ import { duration } from './chartData'
 import AiStats from './AiStats'
 import EvaluationRanking from './EvaluationRanking'
 import { LearningPanel, ExamPanel } from './StatisticsCharts'
+import { BranchScopeSelect, useBranchScope } from './BranchScope'
+import { KnowledgeSummary } from './KnowledgeSummary'
+import { useReportDownload } from './useReportDownload'
 import './statistics.css'
 
 type Org = { id: number; name: string }
@@ -107,41 +110,33 @@ function Workbench({ user }: { user: User }) {
   const [selected, selectOrg] = useState<number>()
   const { state } = useLocation()
   const [tab, setTab] = useState(state?.tab === 'students' ? 'students' : 'learning')
-  const [exporting, setExporting] = useState(false)
-  const { message } = App.useApp()
+  const [knowledgeOpen, setKnowledgeOpen] = useState(state?.tab === 'diagnostics')
+  const branch = useBranchScope()
   const { orgs, failed, retry } = useOrganizations(isAdmin)
-  const orgId = isAdmin ? selected : user.org_id
+  const orgId = isAdmin ? selected : branch.orgId
   const global = isAdmin && orgId == null
-  const overview = useMetricResource(statisticsAPI.getOverview, orgId)
+  const overview = useMetricResource(statisticsAPI.getOverview, orgId, branch.ready)
   const scope = global ? '全校' : isAdmin
     ? orgs.find(org => org.id === orgId)?.name ?? '所选组织'
-    : user.org_name || '本支部'
+    : branch.label
   const preview = document.documentElement.dataset.preview === 'true'
+  const { exporting, download } = useReportDownload(orgId, branch.ready)
 
-  async function exportReport() {
-    setExporting(true)
-    try {
-      const blob = await statisticsAPI.exportReport(orgId == null ? undefined : { org_id: orgId })
-      if (!(blob instanceof Blob) || !blob.size) throw new Error()
-      const link = document.createElement('a')
-      link.href = URL.createObjectURL(blob)
-      link.download = '统计报表_' + scope + '_' + new Date(Date.now() + 28800000).toISOString().slice(0, 10) + '.xlsx'
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
-    } catch {
-      message.error('导出失败，请稍后重试')
-    } finally {
-      setExporting(false)
-    }
+  function exportReport() {
+    const day = new Date(Date.now() + 28800000).toISOString().slice(0, 10)
+    void download('统计报表_' + scope + '_' + day + '.xlsx', statisticsAPI.exportReport)
   }
 
   function inspectOrg(id: number) {
-    if (!global || !id) return
-    selectOrg(id)
+    if (!id || exporting || orgId != null) return
+    if (isAdmin) selectOrg(id)
+    else if (!branch.select(id)) return
     setTab('students')
   }
+
+  if (!branch.ready) return <div className="statistics-page">
+    <PageHeader title="学习与考试统计" actions={<BranchScopeSelect scope={branch} />} />
+  </div>
 
   return <div className="page-enter statistics-page">
     <PageHeader
@@ -150,9 +145,10 @@ function Workbench({ user }: { user: User }) {
       subtitle={<span className="statistics-scope">
         {isAdmin ? <ApartmentOutlined /> : <LockOutlined />}
         {user.role === 'super_admin' ? '超级管理员' : isAdmin ? '管理员' : '支部书记'} · {scope}
-        <span>{global ? '可按组织筛选' : isAdmin ? '仅统计该组织直属学员' : '仅查看和导出本支部直属学员数据'}</span>
+        <span>{global ? '可按组织筛选' : orgId == null ? '查看和导出汇总数据' : '仅统计该组织直属学员'}</span>
       </span>}
       actions={<>
+        <BranchScopeSelect scope={branch} disabled={exporting} />
         {isAdmin && <Select
           aria-label="选择统计组织" className="statistics-select"
           placeholder="全校 · 全部组织" allowClear showSearch optionFilterProp="label"
@@ -162,7 +158,7 @@ function Workbench({ user }: { user: User }) {
         {preview
           ? <span className="statistics-note">正式后台可导出报表</span>
           : <Button type="primary" icon={<ExportOutlined />} onClick={exportReport} loading={exporting}>
-              {isAdmin ? '导出报表' : '导出本支部报表'}
+              {isAdmin ? '导出报表' : '导出当前范围报表'}
             </Button>}
       </>}
     />
@@ -174,10 +170,13 @@ function Workbench({ user }: { user: User }) {
           : <StatCard key={card.label} {...card} />)}
     </div>
     <Tabs key={orgId ?? 'all'} className="statistics-tabs" activeKey={tab} onChange={setTab} destroyOnHidden items={[
-      { key: 'learning', label: '学习统计', children: <LearningPanel orgId={orgId} overview={overview.data} inspect={inspectOrg} /> },
-      { key: 'students', label: '学员明细', children: <StudentLearning orgId={orgId} /> },
+      { key: 'learning', label: '学习概览', children: <>
+        <KnowledgeSummary orgId={orgId} isAdmin={isAdmin} open={knowledgeOpen} onChange={setKnowledgeOpen} />
+        <LearningPanel orgId={orgId} overview={overview.data} global={global} inspect={inspectOrg} />
+      </> },
+      { key: 'students', label: '学员明细', children: <StudentLearning orgId={orgId} scope={scope} /> },
       { key: 'exam', label: '考试统计', children: <ExamPanel orgId={orgId} inspect={inspectOrg} /> },
-      { key: 'ranking', label: '评价排名', children: <EvaluationRanking orgId={orgId} /> },
+      { key: 'ranking', label: '评价排名', children: <EvaluationRanking orgId={orgId} scope={scope} /> },
       { key: 'ai', label: 'AI 统计', children: <AiStats orgId={orgId} /> },
       { key: 'report', label: '综合报表', children: overview.data
         ? <Report data={overview.data} global={global} /> : overview.loading ? <Skeleton active /> : null },
@@ -191,7 +190,7 @@ export default function Statistics() {
     return <Result status="403" title="当前账号无权查看数据统计" />
   }
   if (user.role === 'branch_secretary' && !user.org_id) {
-    return <Result status="403" title="尚未绑定支部" subTitle="请联系管理员绑定所属支部后查看统计。" />
+    return <Result status="403" title="尚未绑定组织" subTitle="请联系管理员绑定所属组织后查看统计。" />
   }
   return <Workbench key={[user.id, user.role, user.org_id].join('-')} user={user} />
 }

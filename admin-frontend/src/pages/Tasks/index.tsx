@@ -1,3 +1,4 @@
+import { BranchScopeSelect, useBranchScope, type BranchScope } from '../Statistics/BranchScope'
 import { useEffect, useState, useCallback } from 'react'
 import {
   Table,
@@ -11,7 +12,7 @@ import {
   Transfer,
   Popconfirm,
   Space,
-  message,
+  App,
   Spin,
   Drawer,
   TreeSelect,
@@ -83,6 +84,14 @@ const statusLabelMap: Record<string, string> = {
 }
 
 export default function Tasks() {
+  const scope = useBranchScope()
+  if (!scope.ready) return <BranchScopeSelect scope={scope} />
+  // 切换组织时清空列表和详情，旧请求只会回到已卸载的组件。
+  return <TasksView key={scope.viewKey} scope={scope} />
+}
+
+function TasksView({ scope }: { scope: BranchScope }) {
+  const { message } = App.useApp()
   // ---- Auth ----
   const user = useAuthStore((s) => s.user)
   const isAdmin = user?.role === 'super_admin' || user?.role === 'admin'
@@ -154,10 +163,10 @@ export default function Tasks() {
     try {
       const params: any = {
         page: pagination.page,
-        pageSize: pagination.pageSize,
+        page_size: pagination.pageSize,
       }
       if (keyword) params.keyword = keyword
-      if (filterOrg) params.org_id = filterOrg
+      if (scope.orgId ?? filterOrg) params.org_id = scope.orgId ?? filterOrg
       if (filterStatus) params.status = filterStatus
 
       const res = await taskAPI.getList(params)
@@ -170,7 +179,7 @@ export default function Tasks() {
     } finally {
       setLoading(false)
     }
-  }, [pagination, keyword, filterOrg, filterStatus])
+  }, [pagination, keyword, filterOrg, filterStatus, scope.orgId])
 
   useEffect(() => {
     fetchOrgTree()
@@ -389,7 +398,7 @@ export default function Tasks() {
     setDrawerOpen(true)
     setProgressLoading(true)
     try {
-      const res = await taskAPI.getProgress(task.id)
+      const res = await taskAPI.getProgress(task.id, scope.orgId)
       const list = res?.items || res || []
       setProgressData(
         list.map((u: any) => ({
@@ -477,7 +486,8 @@ export default function Tasks() {
             setPagination((p) => ({ ...p, page: 1 }))
           }}
         />
-        {(isAdmin || user?.role === 'branch_secretary') && (
+        <BranchScopeSelect scope={scope} />
+        {isAdmin && (
           <Select
             placeholder="选择组织"
             allowClear

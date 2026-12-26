@@ -131,3 +131,28 @@ body[data-care="large"] .statistics-panel .ant-segmented-item-label {
 body[data-care="large"] .statistics-panel .ant-table-content > table {
   min-width: max(100%, calc(32 * var(--care-size)));
 }
+
+.statistics-knowledge { margin-bottom: 16px; overflow-wrap: anywhere }
+.statistics-knowledge > summary {
+  cursor: pointer;
+  color: var(--c-text-heading);
+  font-size: 1.1em;
+  font-weight: 600;
+  padding: 16px 20px;
+}
+.statistics-knowledge > summary span {
+  color: var(--c-primary);
+  font-size: .95em;
+  font-weight: 400;
+  margin-left: .9em;
+}
+.statistics-knowledge > .adapt .ad-panel { background: transparent; box-shadow: none; padding-top: 0; border: none }
+.statistics-topics { padding: 0 20px 16px }
+.statistics-topics p { margin: 0 0 .4em }
+.statistics-topics article { border-top: 1px solid var(--c-divider); padding-block: .75em }
+.statistics-topics h3 { color: var(--c-text-heading); font-size: 1.05em; margin: 0 0 .4em }
+.statistics-topics article > div {
+  display: grid;
+  gap: .4em 1em;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16em), 1fr));
+}

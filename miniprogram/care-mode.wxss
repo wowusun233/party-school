@@ -402,14 +402,6 @@
    全部带 .care 前缀 —— 只有关怀模式渲染出来的分支才会命中。
    1rpx = 0.5px:120rpx=60px,128rpx=64px,44rpx=22px。 */
 
-.care .big-card {
-  background: #FFFFFF;
-  border: 1rpx solid #E3DAC0;
-  border-radius: 8rpx;
-  padding: 40rpx 36rpx;
-  margin-bottom: 28rpx;
-}
-.care .big-label { font-size: 38rpx; color: #6B665C; }
 .care .item-name { font-size: 44rpx; line-height: 1.5; }
 .care .big-num {
   font-size: 120rpx;
@@ -419,24 +411,6 @@
 }
 .care .big-num-sm { font-size: 88rpx; line-height: 1.15; color: #A32A29; margin-top: 16rpx; }
 .care .big-unit { font-size: 40rpx; color: #6B665C; margin-left: 8rpx; }
-
-.care .big-btn {
-  margin-top: 28rpx;
-  height: 128rpx;
-  border-radius: 16rpx;
-  background: #A32A29;
-  color: #FFFDF5;
-  font-size: 48rpx;
-  letter-spacing: 6rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.care .big-btn.ghost {
-  background: #FFFDF5;
-  color: #A32A29;
-  border: 2rpx solid #B08D57;
-}
 
 .care .care-bar {
   height: 28rpx;

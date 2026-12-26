@@ -64,10 +64,12 @@ async def test_roster_search_and_scope(panel):
     for uid in (4, 5, 99):
         assert (await client.get(f"{STUDENTS}/{uid}")).status_code == 404
     actor.role = "branch_secretary"
-    local = (await client.get(f"{STUDENTS}?org_id=2")).json()
+    assert (await client.get(f"{STUDENTS}?org_id=2")).status_code == 403
+    local = (await client.get(STUDENTS)).json()
     assert [r["user_id"] for r in local["items"]] == [1, 3]
     assert (await client.get(f"{STUDENTS}?keyword=学员2")).json()["total"] == 0
-    assert (await client.get(f"{STUDENTS}/2?org_id=2")).status_code == 404
+    assert (await client.get(f"{STUDENTS}/2?org_id=2")).status_code == 403
+    assert (await client.get(f"{STUDENTS}/2")).status_code == 404
     empty = (await client.get(f"{STUDENTS}/1")).json()
     assert empty["learning"] == empty["exams"] == []
     assert empty["student"]["passed_count"] is None and empty["student"]["avg_score"] is None

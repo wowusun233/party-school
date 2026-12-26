@@ -1,4 +1,6 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useAuthStore } from '../../stores/authStore'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc'
 import timezone from 'dayjs/plugin/timezone'
@@ -16,7 +18,7 @@ import {
   Checkbox,
   Popconfirm,
   Space,
-  message,
+  App,
   Divider,
   Row,
   Col,
@@ -28,6 +30,8 @@ import {
 import {
   PlusOutlined,
   ThunderboltOutlined,
+  ExperimentOutlined,
+  BarChartOutlined,
   EditOutlined,
   DeleteOutlined,
   EyeOutlined,
@@ -69,6 +73,7 @@ interface PaperQuestion {
 }
 
 interface QuestionItem {
+  held?: boolean
   id: number
   stem: string
   question_type: string
@@ -76,6 +81,8 @@ interface QuestionItem {
   difficulty: string
   score: number
 }
+
+const QUESTION_PAGE_SIZE = 200
 
 const QUESTION_TYPE_OPTIONS = [
   { label: '单选题', value: 'single_choice' },
@@ -200,7 +207,15 @@ function PassScoreSlider({
   )
 }
 
-export default function ExamPapers() {
+export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
+  const { message } = App.useApp()
+  const navigate = useNavigate()
+  const role = useAuthStore(s => s.user?.role)
+  const canOptimize = role === 'admin' || role === 'super_admin'
+  const openOptimizer = () => {
+    setMethodPicking(false)
+    navigate('/adaptive?tab=paper')
+  }
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<Paper[]>([])
   const [total, setTotal] = useState(0)
@@ -223,7 +238,7 @@ export default function ExamPapers() {
   const [autoTotalScore, setAutoTotalScore] = useState(0)
   const [autoForm] = Form.useForm()
 
-  // 组卷方式三选一：整页切换（true 时正文显示三张卡片，false 显示试卷列表）
+  // 创建试卷时先选择组卷方式
   const [methodPicking, setMethodPicking] = useState(false)
 
   /**
@@ -245,6 +260,9 @@ export default function ExamPapers() {
   const [questionScores, setQuestionScores] = useState<Record<number, number>>({})
   const [questionsLoading, setQuestionsLoading] = useState(false)
 
+  const questionRequest = useRef(0)
+  const [questionPage, setQuestionPage] = useState({ current: 1, total: 0 })
+  const selectedStems = useRef(new Map<number, string>())
   // Filter for available questions
   const [qFilters, setQFilters] = useState<{ question_type?: string; keyword?: string }>({})
 
@@ -265,6 +283,8 @@ export default function ExamPapers() {
   // Edit modal question management
   const [editQuestionIds, setEditQuestionIds] = useState<number[]>([])
   const [editQuestionScores, setEditQuestionScores] = useState<Record<number, number>>({})
+  const editRequest = useRef(0)
+  const initialQuestionIds = useRef<number[] | null>(null)
   const [editQuestionsLoading, setEditQuestionsLoading] = useState(false)
 
   // ==================== Data Loading ====================
@@ -285,9 +305,10 @@ export default function ExamPapers() {
   }, [pagination])
 
   useEffect(() => {
-    loadData()
-    loadCategories()
-  }, [loadData])
+    if (!toolOpen) loadData()
+  }, [loadData, toolOpen])
+
+  useEffect(() => { loadCategories() }, [])
 
   // Load available questions when entering step 1 of create modal
   useEffect(() => {
@@ -305,25 +326,31 @@ export default function ExamPapers() {
     }
   }
 
-  const loadAvailableQuestions = async (overrides?: { question_type?: string; keyword?: string }) => {
-    // Build params directly from overrides (for immediate values) + fallback to state
-    const qType = overrides && 'question_type' in overrides ? overrides.question_type : qFilters.question_type
-    const kw = overrides && 'keyword' in overrides ? overrides.keyword : qFilters.keyword
+  const loadAvailableQuestions = async (
+    overrides?: { question_type?: string; keyword?: string }, page = 1,
+  ) => {
+    const request = ++questionRequest.current
     setQuestionsLoading(true)
     try {
-      const params: any = { page: 1, page_size: 200 }
-      if (qType) params.question_type = qType
-      if (kw) params.keyword = kw
-      const responseData = await questionAPI.getList(params)
-      if (responseData) {
-        const items = responseData?.items || responseData
-        setAvailableQuestions(Array.isArray(items) ? items : [])
-      }
+      const result = await questionAPI.getList({ ...qFilters, ...overrides, page, page_size: QUESTION_PAGE_SIZE })
+      if (request !== questionRequest.current) return
+      const rows = Array.isArray(result) ? result : result?.items
+      if (!Array.isArray(rows)) throw new Error('题库数据格式异常')
+      setAvailableQuestions(rows)
+      setQuestionPage({ current: page, total: result?.total ?? rows.length })
     } catch (err: any) {
+      if (request !== questionRequest.current) return
+      setAvailableQuestions([])
       message.error('加载题目失败: ' + (err?.message || '未知错误'))
     } finally {
-      setQuestionsLoading(false)
+      if (request === questionRequest.current) setQuestionsLoading(false)
     }
+  }
+
+  const questionPagination = {
+    ...questionPage, pageSize: QUESTION_PAGE_SIZE, showSizeChanger: false, hideOnSinglePage: true,
+    showTotal: (total: number) => `共 ${total} 道题`,
+    onChange: (page: number) => loadAvailableQuestions(undefined, page),
   }
 
   // ==================== Handlers ====================
@@ -335,6 +362,9 @@ export default function ExamPapers() {
   // ===== Create Modal =====
 
   const handleOpenCreate = () => {
+    selectedStems.current.clear()
+    setQFilters({})
+    setAvailableQuestions([])
     setCreateStep(0)
     createForm.resetFields()
     setCreateBasicInfo(null)
@@ -346,7 +376,8 @@ export default function ExamPapers() {
   const handleCreateNext = async () => {
     if (createStep === 0) {
       try {
-        const values = await createForm.validateFields(['title', 'pass_score', 'duration_minutes'])
+        // 这里需要第一步的全部字段，包括选填的描述和两项乱序设置。
+        const values = await createForm.validateFields()
         // Save to state so values survive Form unmount when switching steps
         setCreateBasicInfo({
           title: values.title,
@@ -557,6 +588,12 @@ export default function ExamPapers() {
   // ===== Edit =====
 
   const handleOpenEdit = async (record: Paper) => {
+    const request = ++editRequest.current
+    setQFilters({})
+    setAvailableQuestions([])
+    initialQuestionIds.current = null
+    setEditQuestionIds([])
+    setEditQuestionScores({})
     setEditingRecord(record)
     setEditModalOpen(true)
     editForm.setFieldsValue({
@@ -571,36 +608,45 @@ export default function ExamPapers() {
     try {
       // Load full paper detail (with questions)
       const detail = await paperAPI.getById(record.id)
-      const existingQuestions = detail?.questions || []
+      if (request !== editRequest.current) return
+      if (!Array.isArray(detail?.questions)) throw new Error()
+      const existingQuestions = detail.questions
       const ids = existingQuestions.map((q: PaperQuestion) => q.question_id)
       const scores: Record<number, number> = {}
       existingQuestions.forEach((q: PaperQuestion) => {
         scores[q.question_id] = q.score || 1
       })
+      initialQuestionIds.current = ids
       setEditQuestionIds(ids)
       setEditQuestionScores(scores)
 
-      // Load available questions for potential additions
-      loadAvailableQuestions()
+      // 新打开的编辑窗口从全部可选题目开始。
+      loadAvailableQuestions({ question_type: undefined, keyword: undefined })
     } catch {
-      // ignore
+      if (request !== editRequest.current) return
+      message.error('未能读取试卷原有题目，请重试。')
+      setEditModalOpen(false)
+      setEditingRecord(null)
     } finally {
-      setEditQuestionsLoading(false)
+      if (request === editRequest.current) setEditQuestionsLoading(false)
     }
   }
 
   const handleEditSubmit = async () => {
-    if (!editingRecord) return
+    const original = initialQuestionIds.current
+    if (!editingRecord || editQuestionsLoading || editLoading || !original) return
     try {
       const values = await editForm.validateFields()
       setEditLoading(true)
-      // Update basic info
-      await paperAPI.update(editingRecord.id, values)
-
-      // Sync questions: remove ones that were deleted, add new ones
-      // Load current paper detail to get existing question IDs
+      // 原有题目没加载成功或被其他人改动时，不能把缺少的条目当作删除操作。
       const detail = await paperAPI.getById(editingRecord.id)
-      const currentIds = (detail?.questions || []).map((q: PaperQuestion) => q.question_id)
+      const currentIds = detail?.questions?.map((q: PaperQuestion) => q.question_id)
+      if (!currentIds || currentIds.length !== original.length ||
+          currentIds.some((id: number) => !original.includes(id))) {
+        message.warning('试卷题目已变化，请重新打开后核对。')
+        return
+      }
+      await paperAPI.update(editingRecord.id, values)
 
       // Remove questions not in editQuestionIds
       const toRemove = currentIds.filter((id: number) => !editQuestionIds.includes(id))
@@ -854,24 +900,38 @@ export default function ExamPapers() {
         title={methodPicking ? '选择组卷方式' : '试卷库'}
         subtitle={
           methodPicking
-            ? '三种方式的区别在于「谁来决定题目」——人工挑、规则抽、还是每人一套不同的卷。'
+            ? '根据考试目标选择组卷方式，可先核对试题再安排考试。'
             : `管理考试试卷与平行卷组，共 ${total} 份。`
         }
         actions={
           methodPicking ? (
             <Button onClick={() => setMethodPicking(false)}>返回列表</Button>
           ) : (
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setMethodPicking(true)}>
-              创建试卷
-            </Button>
+            <>
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => setMethodPicking(true)}>
+                创建试卷
+              </Button>
+              {canOptimize && <>
+                <Button icon={<BarChartOutlined />} onClick={() => navigate('/adaptive?tab=diagnostics')}>学习情况</Button>
+                <Button icon={<ExperimentOutlined />} onClick={openOptimizer}>智能组卷</Button>
+              </>}
+            </>
           )
         }
       />
 
       {methodPicking ? (
-        /* ── 组卷方式三选一（整页）── */
+        /* ── 组卷方式（整页）── */
         <>
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            {canOptimize && <button type="button" className="method-card" onClick={openOptimizer}>
+              <span className="method-card-icon"><ExperimentOutlined /></span>
+              <span className="method-card-body">
+                <b>智能组卷</b>
+                <span>选好知识点、题型和难度，系统自动挑题。预览满意后再保存为试卷草稿。</span>
+              </span>
+              <ArrowRightOutlined className="method-card-arrow" />
+            </button>}
             <button
               type="button"
               className="method-card"
@@ -1092,6 +1152,7 @@ export default function ExamPapers() {
               <Col>
                 <Input.Search
                   placeholder="关键词搜索"
+                  defaultValue={qFilters.keyword}
                   allowClear
                   style={{ width: 180 }}
                   onSearch={(v) => {
@@ -1120,11 +1181,14 @@ export default function ExamPapers() {
               dataSource={availableQuestions}
               rowSelection={{
                 selectedRowKeys: selectedQuestionIds,
+                getCheckboxProps: (q: QuestionItem) => ({ disabled: q.held && !selectedQuestionIds.includes(q.id) }),
                 onChange: (keys) => {
                   // Preserve selection of questions not visible in current filtered view
                   const visibleIds = new Set(availableQuestions.map(q => q.id))
                   const untouchedIds = selectedQuestionIds.filter(id => !visibleIds.has(id))
-                  const ids = [...untouchedIds, ...keys.map(Number)]
+                  const ids = Array.from(new Set([...untouchedIds, ...keys.map(Number)]))
+                  const stems = new Map(availableQuestions.map(q => [q.id, q.stem]))
+                  selectedStems.current = new Map(ids.map(id => [id, stems.get(id) ?? selectedStems.current.get(id) ?? '']))
                   setSelectedQuestionIds(ids)
                   const newScores: Record<number, number> = {}
                   ids.forEach((id) => {
@@ -1138,14 +1202,14 @@ export default function ExamPapers() {
                   title: '序号',
                   key: 'idx',
                   width: 50,
-                  render: (_: any, __: any, idx: number) => idx + 1,
+                  render: (_: any, __: any, idx: number) => (questionPage.current - 1) * QUESTION_PAGE_SIZE + idx + 1,
                 },
                 {
                   title: '题干',
                   dataIndex: 'stem',
                   key: 'stem',
                   width: 260,
-                  render: (t: string) => t || '-',
+                  render: (t: string, q: QuestionItem) => q.held ? '【修订待审】' + t : (t || '-'),
                 },
                 {
                   title: '题型',
@@ -1168,7 +1232,7 @@ export default function ExamPapers() {
                   width: 60,
                 },
               ]}
-              pagination={false}
+              pagination={questionPagination}
               scroll={{ y: 300 }}
               locale={{ emptyText: '暂无题目，请确认题库中有题目' }}
             />
@@ -1189,7 +1253,7 @@ export default function ExamPapers() {
                   }}
                 >
                   {selectedQuestionIds.map((qid) => {
-                    const q = availableQuestions.find((a) => a.id === qid)
+                    const stem = selectedStems.current.get(qid)
                     return (
                       <Row
                         key={qid}
@@ -1199,11 +1263,7 @@ export default function ExamPapers() {
                       >
                         <Col flex="auto">
                           <span style={{ fontSize: 13 }}>
-                            {q
-                              ? q.stem && q.stem.length > 50
-                                ? q.stem.substring(0, 50) + '...'
-                                : q.stem
-                              : `题目 ${qid}`}
+                            {stem ? (stem.length > 50 ? stem.substring(0, 50) + '...' : stem) : `题目 ${qid}`}
                           </span>
                         </Col>
                         <Col>
@@ -1231,8 +1291,13 @@ export default function ExamPapers() {
       <Modal
         title={`编辑试卷${editingRecord ? ' - ' + editingRecord.title : ''}`}
         open={editModalOpen}
+        destroyOnHidden
         onOk={handleEditSubmit}
+        okButtonProps={{ disabled: editQuestionsLoading }}
         onCancel={() => {
+          if (editLoading) return
+          editRequest.current++
+          initialQuestionIds.current = null
           setEditModalOpen(false)
           editForm.resetFields()
           setEditingRecord(null)
@@ -1281,6 +1346,7 @@ export default function ExamPapers() {
               <div style={{ marginBottom: 12 }}>
                 <Select
                   placeholder="筛选题目类型"
+                  value={qFilters.question_type}
                   allowClear
                   style={{ width: 160, marginRight: 8 }}
                   onChange={(v) => {
@@ -1310,11 +1376,12 @@ export default function ExamPapers() {
                 dataSource={availableQuestions}
                 rowSelection={{
                   selectedRowKeys: editQuestionIds,
+                  getCheckboxProps: (q: QuestionItem) => ({ disabled: q.held && !editQuestionIds.includes(q.id) }),
                   onChange: (keys) => {
                     // Preserve selection of questions not visible in current filtered view
                     const visibleIds = new Set(availableQuestions.map(q => q.id))
                     const untouchedIds = editQuestionIds.filter(id => !visibleIds.has(id))
-                    const ids = [...untouchedIds, ...keys.map(Number)]
+                    const ids = Array.from(new Set([...untouchedIds, ...keys.map(Number)]))
                     setEditQuestionIds(ids)
                     const newScores: Record<number, number> = {}
                     ids.forEach((id) => {
@@ -1328,14 +1395,14 @@ export default function ExamPapers() {
                     title: '序号',
                     key: 'idx',
                     width: 50,
-                    render: (_: any, __: any, idx: number) => idx + 1,
+                    render: (_: any, __: any, idx: number) => (questionPage.current - 1) * QUESTION_PAGE_SIZE + idx + 1,
                   },
                   {
                     title: '题干',
                     dataIndex: 'stem',
                     key: 'stem',
                     width: 240,
-                    render: (t: string) => t || '-',
+                    render: (t: string, q: QuestionItem) => q.held ? '【修订待审】' + t : (t || '-'),
                   },
                   {
                     title: '题型',
@@ -1358,7 +1425,7 @@ export default function ExamPapers() {
                     width: 60,
                   },
                 ]}
-                pagination={false}
+                pagination={questionPagination}
                 scroll={{ y: 300 }}
                 locale={{ emptyText: '暂无题目，请确认题库中有题目' }}
               />

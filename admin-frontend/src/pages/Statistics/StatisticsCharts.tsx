@@ -79,7 +79,7 @@ function chart(categories: string[], name: string, values: number[], unit: strin
   }
 }
 
-export function LearningPanel({ orgId, overview, inspect }: PanelProps & { overview: OverviewStats | null }) {
+export function LearningPanel({ orgId, overview, global, inspect }: PanelProps & { overview: OverviewStats | null; global: boolean }) {
   const [days, setDays] = useState(30)
   const [compare, setCompare] = useState('rate')
   const state = useMetricResource(statisticsAPI.getLearning, orgId)
@@ -87,7 +87,6 @@ export function LearningPanel({ orgId, overview, inspect }: PanelProps & { overv
   const points = activitySeries(data?.daily_active ?? [], days)
   const peak = Math.max(...points.map(x => x.count))
   const average = (points.reduce((sum, x) => sum + x.count, 0) / days).toFixed(1)
-  const global = orgId == null
   const unit = global ? '浏览量' : '学习人数'
   const top = (data?.top_contents ?? []).map(row => {
     const n = (global ? row.view_count : row.learner_count) ?? 0
@@ -117,7 +116,7 @@ export function LearningPanel({ orgId, overview, inspect }: PanelProps & { overv
         <Bars rows={top} />
       </ChartPanel>
     </div>
-    {global && <ChartPanel state={state} title="组织学习对比" hasRows={!!organizations.length} empty="暂无组织学习记录"
+    {orgId == null && <ChartPanel state={state} title="组织学习对比" hasRows={!!organizations.length} empty="暂无组织学习记录"
       note={byRate ? '已完成记录 / 全部记录，点击组织名称查看学员明细' : '点击组织名称查看学员明细'}
       tools={<Segmented value={compare} onChange={setCompare} options={[{ label: '记录完成率', value: 'rate' }, { label: '累计学习时长', value: 'time' }]} />}>
       <Bars rows={organizations} rate={byRate} inspect={inspect} />

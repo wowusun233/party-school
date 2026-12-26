@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc'
 import timezone from 'dayjs/plugin/timezone'
@@ -21,7 +22,6 @@ import {
   Tag,
   Checkbox,
   App,
-  message,
 } from 'antd'
 import {
   PlusOutlined,
@@ -35,6 +35,7 @@ import {
   UploadOutlined,
   ReloadOutlined,
   ThunderboltOutlined,
+  DiffOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { contentAPI, uploadAPI } from '../../services/content'
@@ -107,6 +108,8 @@ const DEFAULT_SOURCES = [
 ]
 
 export default function Content({ collectTopic, initialCreate }: ContentProps = {}) {
+  const { message, modal: appModal } = App.useApp()
+  const navigate = useNavigate()
   // ---- Data ----
   const [data, setData] = useState<ContentItem[]>([])
   const [loading, setLoading] = useState(false)
@@ -256,7 +259,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
     {
       title: '操作',
       key: 'actions',
-      width: 220,
+      width: 318,
       fixed: 'right',
       render: (_: any, record: ContentItem) => (
         <Space size="small">
@@ -268,6 +271,11 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
           >
             编辑
           </Button>
+          {record.status === 'published' && record.content_type === 'article' && record.body_text && (
+            <Button size="small" type="link" icon={<DiffOutlined />} onClick={() => navigate('/revisions/new?content=' + record.id)}>
+              对比条文
+            </Button>
+          )}
           {record.status === 'draft' && (
             <Popconfirm
               title="确定发布该内容？"
@@ -338,7 +346,6 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
   const [videoHint, setVideoHint] = useState('')
   const [videoAiLoading, setVideoAiLoading] = useState(false)
   // 同理:message / modal 也要从 App 上下文取(静态方法不消费 ConfigProvider)
-  const { message: appMessage, modal: appModal } = App.useApp()
 
   const aiLocked = aiImporting || aiFilling
 
@@ -373,9 +380,9 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
   const handleAiSearch = async () => {
     if (aiLoading || aiLocked) return
     const kw = aiKeyword.trim()
-    if (!kw) return appMessage.warning('请先输入主题关键词')
-    if (Array.from(kw).length > 40) return appMessage.warning('主题关键词请控制在 40 字以内')
-    if (!aiSources.length) return appMessage.warning('请至少选择一个采集来源')
+    if (!kw) return message.warning('请先输入主题关键词')
+    if (Array.from(kw).length > 40) return message.warning('主题关键词请控制在 40 字以内')
+    if (!aiSources.length) return message.warning('请至少选择一个采集来源')
     clearSearch()
     const version = searchVersion.current
     setAiLoading(true)
@@ -387,7 +394,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
       setEmptyMessage(res?.message || '未检索到相关内容，换个关键词或来源试试')
       setAiSearched(true)
     } catch (err: any) {
-      if (version === searchVersion.current) appMessage.error('检索失败：' + (err?.message || '请重试'))
+      if (version === searchVersion.current) message.error('检索失败：' + (err?.message || '请重试'))
     } finally {
       if (version === searchVersion.current) setAiLoading(false)
     }
@@ -423,7 +430,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
         )
       }
     } catch (err: any) {
-      if (version === searchVersion.current) appMessage.error(err?.message || '正文抓取失败')
+      if (version === searchVersion.current) message.error(err?.message || '正文抓取失败')
     } finally {
       if (version === searchVersion.current) setAiPreviewing(-1)
     }
@@ -478,9 +485,9 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
       })
       setAiOpen(false)
       setModalOpen(true)
-      appMessage.success('已填入表单，请审核后发布')
+      message.success('已填入表单，请审核后发布')
     } catch (err: any) {
-      appMessage.error('填入失败: ' + (err?.message || '未知错误'))
+      message.error('填入失败: ' + (err?.message || '未知错误'))
     } finally {
       setAiFilling(false)
     }
@@ -496,7 +503,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
   const handleAiBatchImport = async () => {
     const picked = [...aiPicked].sort((a, b) => a - b)
     if (!picked.length) {
-      appMessage.warning('请先勾选要导入的内容')
+      message.warning('请先勾选要导入的内容')
       return
     }
 
@@ -662,7 +669,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
   const runVideoAiFill = async (urlArg?: string, originalName?: string) => {
     const videoUrl = urlArg ?? form.getFieldValue('video_url')
     if (!videoUrl) {
-      appMessage.warning('请先填写视频地址或上传视频文件')
+      message.warning('请先填写视频地址或上传视频文件')
       return
     }
     setVideoAiLoading(true)
@@ -684,7 +691,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
       if (res?.tags_created?.length) fetchTags()
 
       if (!res?.ai_applied) {
-        appMessage.warning('AI 未能生成发布信息,请手动填写')
+        message.warning('AI 未能生成发布信息,请手动填写')
         return
       }
       const filled: string[] = []
@@ -696,12 +703,12 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
       if (res.asr_used) how = '(已识别视频语音)'
       else if (!res.asr_available) how = '(未安装语音识别,按文件名生成)'
       else if (res.url && res.transcript_len === 0) how = '(语音识别未完成,稍后可再点一次 AI 补全)'
-      appMessage.success(
+      message.success(
         `已补全${filled.join('、')}${how},请核对后发布` +
           (res.tags_created?.length ? `;新建标签:${res.tags_created.join('、')}` : '')
       )
     } catch (e: any) {
-      appMessage.error('AI 补全失败: ' + (e?.message || '未知错误') + ',请手动填写')
+      message.error('AI 补全失败: ' + (e?.message || '未知错误') + ',请手动填写')
     } finally {
       setVideoAiLoading(false)
     }
@@ -814,9 +821,10 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
         title="内容库"
         subtitle={`维护文章与视频内容、分类归属与发布状态，共 ${total} 条。`}
         actions={
-          <Button icon={<ReloadOutlined />} onClick={fetchData}>
-            刷新
-          </Button>
+          <>
+            <Button icon={<DiffOutlined />} onClick={() => navigate('/revisions')}>题目更新审核</Button>
+            <Button icon={<ReloadOutlined />} onClick={fetchData}>刷新</Button>
+          </>
         }
       />
 

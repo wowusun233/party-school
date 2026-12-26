@@ -10,6 +10,20 @@ const careModeUtil = require('../../utils/care-mode')
 const hasScore = value => (typeof value === 'number' ||
   (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value))
 
+// 仅展示本期报告保存的独立诊断，不用今天的新进度替换历史快照。
+function transferSummary(diagnostic) {
+  if (!diagnostic || !(diagnostic.completed || diagnostic.retested)) return []
+  const { completed, passed, paraphrase, condition, retested, retained } = diagnostic
+  const lines = []
+  if (completed > 0) {
+    lines.push('完成初测 ' + completed + ' 组，通过 ' + passed + ' 组。',
+      '基题与改写题均答对 ' + paraphrase + ' 组，基题与条件变化题均答对 ' + condition + ' 组。')
+  }
+  if (retested > 0) lines.push('完成第 7 天复测 ' + retested + ' 次，答对 ' + retained + ' 次。')
+  lines.push('以上结果单独记录，不计入六维评分。')
+  return lines
+}
+
 Page({
   behaviors: [require('../../behaviors/care-mode')],
   data: {
@@ -114,6 +128,7 @@ Page({
       evidence.sources = (evidence.sources || []).map(cleanText)
       evalData = {...evalData, evidence}
     }
+    const transferLines = transferSummary(evidence && evidence.transfer_diagnostic)
     const weak = evidence && evidence.weak ? evidence.weak :
       (evalData.weak_areas || []).map(w => typeof w === 'string' ? { category: w } : w).filter(w => w && w.category)
     const basis = evidence ? [
@@ -165,7 +180,7 @@ Page({
     const headline = firstLine.length > 88 ? firstLine.slice(0, 88) + '…' : firstLine
 
     this.setData({
-      evaluation: evalData, details, missing, detail:"", showSources:false,
+      evaluation: evalData, transferLines, details, missing, detail:"", showSources:false,
       trendImage: '', radarImage: '', radarFailed: false, trendFailed: false,
       comparison, trend, weak, basis, period, insight, headline,
       showPrevious: !!this._prevValues.length,
@@ -180,8 +195,7 @@ Page({
       comments,
       suggestions,
       loading: false,
-      // 按模块朗读:0 分数卡 → 1 雷达图卡 → 2 建议卡。
-      //  固定 3 个下标:缺数据的模块给空串(组件会跳过但不改下标),否则高亮会错位。
+      // 缺数据的模块给空串，保持分数、雷达图、建议、修订诊断的高亮下标。
       speakParts: [
         { text: (missing ? '暂无综合分，' : '综合评估' + totalScore + '分，等级') + scoreLevel + '。' + comparison + '。' + headline },
         { text: insight + basis.join('。') + (weak.length ? '。可以复习' + weak.map(w => w.category).join('、') : '') },
@@ -190,6 +204,7 @@ Page({
             ? '改进建议：' + suggestions.map((s) => s.title || s.content || s).join('；') + '。'
             : ''
         },
+        { text: transferLines.length ? '本期修订补学。' + transferLines.join('') : '' },
         ...details.map(d=>({text:d.name + (d.score==null?'暂无数据':d.score+'分') + '，实际权重百分之' + d.effective_weight + '。' + d.metrics.join('。') + '。' + d.advice}))
       ],
       // 关怀模式:播报文案(comments 是段落数组,join 成整段)

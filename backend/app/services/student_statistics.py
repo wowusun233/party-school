@@ -15,6 +15,7 @@ from app.models.test import Test, TestAssignment as Assignment
 from app.models.test_result import TestAnswer as Answer, TestResult as Result
 from app.models.user import User
 from app.services.learning_metrics import scored_result
+from app.services.org_scope import OrgFilter, org_match
 from app.services.participation import formal_best, learners
 from app.services.result_service import LOCAL_TZ, exam_window_state
 
@@ -28,10 +29,10 @@ def _local(value: datetime | None, source=timezone.utc) -> str | None:
     return value.astimezone(LOCAL_TZ).isoformat()
 
 
-def _scope(org_id: int | None, keyword: str | None = None):
+def _scope(org_id: OrgFilter, keyword: str | None = None):
     conditions = [learners()]
     if org_id is not None:
-        conditions.append(User.org_id == org_id)
+        conditions.append(org_match(User.org_id, org_id))
     term = (keyword or "").strip()
     if term:
         conditions.append(or_(
@@ -134,7 +135,7 @@ async def _summaries(db: AsyncSession, rows) -> list[dict]:
 
 
 async def student_list(
-    db: AsyncSession, org_id: int | None, page: int, size: int, keyword: str | None,
+    db: AsyncSession, org_id: OrgFilter, page: int, size: int, keyword: str | None,
 ) -> dict:
     conditions = _scope(org_id, keyword)
     total = await db.scalar(select(func.count(User.id)).where(*conditions))
@@ -251,7 +252,8 @@ async def _exams(db: AsyncSession, user_id: int, org_id: int | None) -> list[dic
     return items
 
 
-async def student_detail(db: AsyncSession, user_id: int, org_id: int | None = None) -> dict:
+async def student_detail(db: AsyncSession, user_id: int, org_id: OrgFilter = None) -> dict:
+    """先按授权范围查人。任务与考试按此人直属组织匹配，不合并其他组织的指派。"""
     student = (await db.execute(_students(*_scope(org_id), User.id == user_id))).one_or_none()
     if student is None:
         raise NotFoundException("学员不存在")

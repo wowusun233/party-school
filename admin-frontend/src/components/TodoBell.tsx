@@ -18,7 +18,7 @@ const TODO_META: Record<string, { icon: React.ReactNode; alert?: boolean }> = {
   task_due: { icon: <ClockCircleOutlined /> },
 }
 
-export function TodoList({ todos, onSelect }: { todos: TodoResource; onSelect?: () => void }) {
+export function TodoList({ todos, onSelect, linkState }: { todos: TodoResource; onSelect?: () => void; linkState?: Record<string, unknown> }) {
   if (todos.loading) return <Skeleton active title={false} paragraph={{ rows: 2 }} />
   if (todos.failed) return <MetricFailure title="待办加载失败" retry={todos.retry} />
   if (!todos.data?.items.length) {
@@ -30,7 +30,7 @@ export function TodoList({ todos, onSelect }: { todos: TodoResource; onSelect?: 
   return <div className="todo-list">
     {todos.data.items.map(item => {
       const meta = TODO_META[item.type]
-      return <Link className="todo-item" key={item.type} to={item.route} onClick={onSelect}>
+      return <Link className="todo-item" key={item.type} to={item.route} state={linkState} onClick={onSelect}>
         <span aria-hidden className={meta?.alert ? 'todo-item-icon is-alert' : 'todo-item-icon'}>
           {meta?.icon ?? <FileProtectOutlined />}
         </span>

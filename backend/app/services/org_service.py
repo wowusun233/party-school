@@ -50,6 +50,8 @@ async def get_subtree_org_ids(db: AsyncSession, root_org_id: Optional[int]) -> s
     if root_org_id is None:
         return set()
     rows = (await db.execute(select(Organization.id, Organization.parent_id))).all()
+    if not any(oid == root_org_id for oid, _ in rows):
+        return set()
     children: dict[int, list[int]] = {}
     for oid, pid in rows:
         if pid is not None:
@@ -69,16 +71,7 @@ async def org_in_subtree(db: AsyncSession, root_org_id: Optional[int], target_or
     """target 是否就是 root，或位于 root 的下级组织中。"""
     if root_org_id is None or target_org_id is None:
         return False
-    cursor: Optional[int] = target_org_id
-    seen: set[int] = set()
-    while cursor is not None and cursor not in seen:
-        if cursor == root_org_id:
-            return True
-        seen.add(cursor)
-        cursor = (
-            await db.execute(select(Organization.parent_id).where(Organization.id == cursor))
-        ).scalar()
-    return False
+    return target_org_id in await get_subtree_org_ids(db, root_org_id)
 
 
 async def get_org_tree(db: AsyncSession, *, all_accounts: bool = False) -> list[dict]:

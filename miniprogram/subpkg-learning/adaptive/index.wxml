@@ -1,0 +1,186 @@
+<view class="container adaptive {{careRootClass}} has-speak-bar">
+  <nav-bar title="我的学习路径" />
+  <view wx:if="{{loading}}" class="card ap-muted">正在同步练习和复习进度…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view>{{error}}</view>
+    <button class="ap-btn ap-primary" bindtap="load" loading="{{busy}}" disabled="{{busy}}">重新同步</button>
+  </view>
+
+  <view wx:elif="{{view.mode === 'blocked'}}" class="card">
+    <view>{{view.message}}</view>
+    <navigator class="ap-row ap-link" open-type="switchTab" url="/pages/learning/learning">返回学习中心 ›</navigator>
+  </view>
+
+  <block wx:elif="{{view.mode === 'path'}}">
+    <view class="card ap-lead {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="ap-caption">智能练习</view>
+      <view class="ap-title">{{view.summary}}</view>
+      <view wx:if="{{!view.active && view.due > view.dueReady}}" class="ap-muted">其中 {{view.due - view.dueReady}} 个知识点暂无可练习题目，可先查看关联资料。</view>
+      <button wx:if="{{view.active}}" class="ap-btn ap-primary" bindtap="onPractice" loading="{{busy}}" disabled="{{busy}}">继续练习</button>
+      <block wx:elif="{{view.available}}">
+        <view class="ap-muted">优先练习还不熟悉的知识点。个人练习不计入考试和六维评分。</view>
+        <picker mode="selector" range="{{counts}}" value="{{countIndex}}" bindchange="onCount" disabled="{{busy}}">
+          <view class="ap-line ap-picker"><text>每组最多 {{count}} 题</text><text class="ap-link">更改 ›</text></view>
+        </picker>
+        <button wx:if="{{view.dueReady}}" class="ap-btn ap-primary" bindtap="onPractice" data-mode="due" disabled="{{busy}}" loading="{{busy && starting === 'due'}}">开始复习</button>
+        <button class="ap-btn {{view.dueReady ? 'ap-secondary' : 'ap-primary'}}" bindtap="onPractice" data-mode="personal" disabled="{{busy}}" loading="{{busy && starting === 'personal'}}">开始个性化练习</button>
+      </block>
+      <view wx:else class="ap-muted">可先查看下方的知识点或学习资料。题库有可用题目后再来练习。</view>
+    </view>
+
+    <view class="card {{speakIndex === 1 ? 'speaking' : ''}}">
+      <view>{{view.strength}}</view>
+      <button class="ap-row" bindtap="onToggleDetails" aria-expanded="{{detailsOpen}}" disabled="{{busy}}">
+        <text class="ap-link">{{detailsOpen ? '收起学习依据' : '查看学习依据'}}</text>
+        <text class="ap-link">{{detailsOpen ? '−' : '＋'}}</text>
+      </button>
+      <view wx:if="{{detailsOpen}}" class="ap-details">
+        <view class="ap-subhead">怎样选择题目？</view>
+        <view>知识图谱把知识点、学习资料和题目联系起来。遗传算法比较多组题目，兼顾掌握情况、题目难度，也尽量少出近期做过的题。</view>
+        <view class="ap-subhead">怎样判断难度？</view>
+        <view>项目反应理论（IRT）用同一套数值表示能力和难度。数值越高，表示适合的题目越难。</view>
+        <view class="ap-muted">{{view.ability}}</view>
+        <block wx:if="{{view.topic}}">
+          <view class="ap-muted">{{view.topic.name}} · {{view.topic.difficulty}}</view>
+          <view wx:if="{{view.topic.uncalibrated}}" class="ap-muted">作答记录较少的题目使用题库预设难度。</view>
+          <view class="ap-subhead">怎样判断是否掌握？</view>
+          <view>贝叶斯知识追踪（BKT）根据答题对错估计掌握的可能性，也考虑猜对或失误。新旧版本分开计算。</view>
+          <view class="ap-subhead">怎样安排复习？</view>
+          <view>间隔复习算法（FSRS）根据作答和回想时的难易程度调整复习时间。补学复测单独安排在初测 7 天后。</view>
+          <view class="ap-muted" wx:if="{{view.topic.interval}}">本次间隔 {{view.topic.interval}} 天。预计现在能想起的概率为 {{view.topic.recall}}，记忆稳定性为 {{view.topic.stability}} 天。</view>
+        </block>
+      </view>
+    </view>
+
+    <view wx:if="{{view.topic}}" class="card ap-node {{speakIndex === 2 ? 'speaking' : ''}}" id="topic-detail">
+      <view class="ap-line"><text class="ap-caption">我的知识点</text><text class="ap-muted">{{view.index + 1}} / {{view.names.length}}</text></view>
+      <picker mode="selector" range="{{view.names}}" value="{{view.index}}" bindchange="onTopic" disabled="{{busy}}">
+        <view class="ap-line ap-picker"><text class="ap-head">{{view.topic.name}}</text><text wx:if="{{view.names.length > 1}}" class="ap-link">切换知识点 ›</text></view>
+      </picker>
+      <view class="ap-box">
+        <view class="ap-line"><text>预计掌握程度</text><text class="ap-head">{{view.topic.mastery}}</text></view>
+        <view class="ap-track" wx:if="{{view.topic.current}}"><view style="width: {{view.topic.mastery}}"></view></view>
+        <view class="ap-muted">{{view.topic.revised ? '新版' : '当前'}}有 {{view.topic.samples}} 次作答记录。{{view.topic.prior ? '旧版掌握程度 ' + view.topic.prior + '，与新版分开计算。' : ''}}仅供学习参考。</view>
+        <view class="ap-advice">{{view.topic.advice}}</view>
+      </view>
+      <view class="ap-subhead">{{view.topic.schedule}}</view>
+      <view class="ap-muted" wx:if="{{view.topic.interval}}">按北京时间显示，复习时间会随答题情况调整。</view>
+      <view class="ap-muted" wx:if="{{view.topic.rules.length}}">补学复测仍在初测 7 天后进行。</view>
+      <button wx:if="{{!view.active && view.topic.count}}" disabled="{{busy}}" class="ap-btn ap-primary" data-mode="topic" bindtap="onPractice" loading="{{busy && starting === 'topic'}}">专项练习 · 最多 {{count > view.topic.count ? view.topic.count : count}} 题</button>
+      <view wx:elif="{{!view.topic.count}}" class="ap-muted">该知识点暂无可练习题目。</view>
+
+      <view wx:if="{{view.topic.prerequisites.length || view.topic.next.length || view.topic.rules.length || view.topic.articles.length}}" class="ap-relations">
+        <view class="ap-branch" wx:if="{{view.topic.prerequisites.length}}">
+          <view class="ap-caption">建议先学</view>
+          <button class="ap-row" wx:for="{{view.topic.prerequisites}}" wx:key="id" data-id="{{item.id}}" bindtap="onTopic">
+            <text>{{item.name}}</text><text class="ap-link">{{item.mastery}} ›</text>
+          </button>
+        </view>
+        <view class="ap-branch ap-focus">{{view.topic.name}}</view>
+        <view class="ap-branch" wx:if="{{view.topic.articles.length}}">
+          <view class="ap-caption">相关学习资料</view>
+          <navigator class="ap-row" wx:for="{{view.topic.articles}}" wx:key="id" url="{{item.url}}">
+            <text>{{item.title}}</text><text class="ap-link">去学习 ›</text>
+          </navigator>
+        </view>
+        <view class="ap-branch" wx:if="{{view.topic.rules.length}}">
+          <view class="ap-caption">新旧条文与补学</view>
+          <navigator class="ap-rule" wx:for="{{view.topic.rules}}" wx:key="id" url="{{item.url}}">
+            <view>{{item.title}}</view>
+            <view class="ap-muted">{{item.label}} · {{item.date}} 生效</view>
+            <view class="ap-line"><text>{{item.progress}}</text><text class="ap-link">{{item.action}} ›</text></view>
+          </navigator>
+        </view>
+        <view class="ap-branch" wx:if="{{view.topic.next.length}}">
+          <view class="ap-caption">接下来可以学</view>
+          <button class="ap-row" wx:for="{{view.topic.next}}" wx:key="id" data-id="{{item.id}}" bindtap="onTopic">
+            <text>{{item.name}}</text><text class="ap-link">{{item.mastery}} ›</text>
+          </button>
+        </view>
+      </view>
+    </view>
+    <view class="card ap-muted" wx:else>暂无知识点。关联学习资料或开放练习后，这里会展示知识点之间的联系。</view>
+  </block>
+
+  <block wx:elif="{{view.mode === 'quiz'}}">
+    <view class="card">
+      <view class="ap-caption">{{view.plan.modeName}} · {{view.heading}}</view>
+      <view class="ap-stem {{speakIndex === 0 ? 'speaking' : ''}}">{{view.stem}}</view>
+      <button wx:for="{{view.choices}}" wx:key="key" class="ap-option {{item.selected ? 'ap-checked' : ''}} {{speakIndex === index + 1 ? 'speaking' : ''}}"
+              bindtap="onPick" data-index="{{index}}" aria-pressed="{{item.selected}}" disabled="{{busy}}">
+        <text class="ap-letter">{{item.letter}}</text><text class="ap-text">{{item.text}}</text>
+        <text wx:if="{{item.selected}}">✓</text>
+      </button>
+      <view class="ap-muted">{{view.multi ? '可选多项，再点取消。' : '请选择一项。'}}交卷前可以修改。</view>
+      <block wx:if="{{view.answered}}">
+        <view class="ap-subhead">回想起来难吗？（选填）</view>
+        <view class="ap-group">
+          <button wx:for="{{ratings}}" wx:key="*this" class="ap-rating {{view.rating === index + 1 ? 'ap-checked' : ''}}"
+            disabled="{{busy}}" data-rating="{{index + 1}}" aria-pressed="{{view.rating === index + 1}}" bindtap="onRate">{{item}}</button>
+        </view>
+        <view class="ap-muted">用于调整复习间隔。答错按忘记处理，答对未选时按良好处理。</view>
+      </block>
+      <view class="ap-group">
+        <button class="ap-btn ap-secondary" data-index="{{view.index - 1}}" disabled="{{busy || !view.index}}" bindtap="onStep">上一题</button>
+        <button wx:if="{{view.index + 1 !== view.plan.total}}" class="ap-btn ap-primary" data-index="{{view.index + 1}}" bindtap="onStep" disabled="{{busy}}">下一题</button>
+        <button wx:else class="ap-btn ap-primary" disabled="{{busy || view.remaining > 0}}" bindtap="onSubmit" loading="{{busy}}">交卷</button>
+      </view>
+      <button wx:if="{{!view.remaining && view.index + 1 !== view.plan.total}}" class="ap-btn ap-primary" disabled="{{busy}}" bindtap="onSubmit" loading="{{busy}}">交卷并看结果</button>
+      <view class="ap-subhead">答题卡 · {{view.remaining ? '还剩 ' + view.remaining + ' 题' : '已全部作答'}}</view>
+      <view class="ap-group">
+        <button class="ap-step {{item.answered ? 'ap-checked' : ''}} {{index === view.index ? 'ap-here' : ''}}"
+                wx:for="{{view.steps}}" wx:key="id" data-index="{{index}}" bindtap="onStep" disabled="{{busy}}"
+                aria-label="第 {{index + 1}} 题，{{item.answered ? '已答' : '未答'}}">{{index + 1}}{{item.answered ? '✓' : ''}}</button>
+      </view>
+      <view class="ap-muted">{{draftWarning ? '本机暂时无法保存草稿，请在本页完成练习。' : '未交卷的选项仅保存在本机，可从学习路径继续练习。'}}</view>
+      <button class="ap-row" bindtap="onToggleDetails" aria-expanded="{{detailsOpen}}" disabled="{{busy}}">
+        <text class="ap-link">{{detailsOpen ? '收起难度说明' : '查看本题难度'}}</text>
+        <text class="ap-link">{{detailsOpen ? '−' : '＋'}}</text>
+      </button>
+      <view wx:if="{{detailsOpen}}" class="ap-muted">{{view.difficulty}}。数值越高，题目越难。</view>
+    </view>
+  </block>
+
+  <block wx:elif="{{view.mode === 'result'}}">
+    <view class="card ap-lead {{speakIndex === 0 ? 'speaking' : ''}}">
+      <view class="ap-caption">{{view.plan.modeName}} · 已完成</view>
+      <view class="ap-title">{{view.summary}}</view>
+      <view class="ap-muted">练习结果单独记录，不计入考试和六维评分。</view>
+      <button class="ap-btn ap-primary" bindtap="onReturn">查看更新后的学习路径</button>
+    </view>
+    <view class="card" wx:if="{{view.updates.length}}">
+      <view class="ap-head">掌握变化与下次复习</view>
+      <view class="ap-muted">点击知识点可查看学习建议。复习时间为北京时间。</view>
+      <button wx:for="{{view.updates}}" wx:key="id" class="ap-change {{speakIndex === index + 1 ? 'speaking' : ''}}" data-id="{{item.id}}" bindtap="onReturn">
+        <view class="ap-line"><text>{{item.name}}</text><text class="ap-link">{{item.mastery}} ›</text></view>
+        <view class="ap-muted">{{item.schedule}}</view>
+      </button>
+    </view>
+    <view class="card">
+      <view class="ap-head">本次练习</view>
+      <view>有 {{view.plan.revised}} 道更新过的题目，{{view.plan.repeated}} 道是你近 30 天做过的。</view>
+      <button class="ap-row" bindtap="onToggleDetails" aria-expanded="{{detailsOpen}}">
+        <text class="ap-link">{{detailsOpen ? '收起选题依据' : '查看选题依据和每题难度'}}</text>
+        <text class="ap-link">{{detailsOpen ? '−' : '＋'}}</text>
+      </button>
+      <view wx:if="{{detailsOpen}}" class="ap-details">
+        <view>系统根据掌握程度、难度和近期练习记录比较多组题目。本次遗传算法迭代 {{view.plan.generations}} 代，知识点覆盖率为 {{view.plan.coverage}}。</view>
+        <view>平均难度 {{view.plan.difficulty}}，数值越高，题目越难。{{view.plan.calibrated ? '所有题目均已根据作答记录估算难度。' : '作答记录较少的题目使用题库预设难度。'}}</view>
+        <view>系统用 BKT 更新掌握程度，用 FSRS 安排下次复习。回到学习路径可查看详细依据。</view>
+      </view>
+    </view>
+    <view wx:for="{{view.items}}" wx:key="id" class="card {{speakIndex === view.updates.length + index + 1 ? 'speaking' : ''}}">
+      <view class="ap-line">
+        <text class="{{item.correct ? 'ap-link' : 'ap-error'}}">第 {{index + 1}} 题 · {{item.correct ? '答对' : '答错'}}{{item.revised ? ' · 已更新' : ''}}</text>
+        <text class="ap-muted" wx:if="{{detailsOpen}}">{{item.calibrated ? '估算' : '预设'}}难度 {{item.difficulty}}</text>
+      </view>
+      <view class="ap-stem">{{item.stem}}</view>
+      <view>我的选择　{{item.selected}}</view>
+      <view class="ap-link">正确答案　{{item.expected}}</view>
+      <view class="ap-box" wx:if="{{item.analysis}}">{{item.analysis}}</view>
+      <view class="ap-muted" wx:if="{{item.rating}}">复习安排按“{{item.rating}}”记录</view>
+    </view>
+    <button class="ap-btn ap-secondary" bindtap="onReturn">返回我的学习路径</button>
+  </block>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

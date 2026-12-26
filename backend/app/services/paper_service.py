@@ -18,11 +18,12 @@ from app.models.question import (
     DifficultyEnum,
     Question,
     QuestionCategory,
-    QuestionStatusEnum,
     QuestionTypeEnum,
 )
 from app.models.test import Test
+from app.models.test_result import TestResult
 from app.repositories.base import BaseRepository
+from app.services.question_versions import available_question
 from app.schemas.paper import (
     AutoGenerateRequest,
     PaperCreate,
@@ -43,6 +44,32 @@ _TYPE_CN = {
     "true_false": "判断题",
 }
 _DIFFICULTY_CN = {"easy": "容易", "medium": "中等", "hard": "困难"}
+
+
+async def check_paper_questions(db: AsyncSession, paper_ids: list[int]) -> None:
+    """整场预检所有可发的卷，不通过时不静默换卷或删题。"""
+    available = select(Question.id).where(available_question())
+    invalid = await db.scalar(
+        select(PaperQuestion.question_id)
+        .where(PaperQuestion.paper_id.in_(paper_ids), PaperQuestion.question_id.not_in(available))
+        .limit(1)
+    )
+    if invalid is not None:
+        raise BadRequestException(f"试题 ID {invalid} 已停用或待修订核对，请联系管理员重新组卷")
+
+
+async def _check_editable(db: AsyncSession, papers: list[ExamPaper]) -> None:
+    """首人领卷后，整场考试共用相同题版。包括试卷组和直接指定的平行卷。"""
+    held = select(TestResult.id).where(TestResult.test_id == Test.id, TestResult.start_time.is_not(None)).exists()
+    ids = {p.id for p in papers}
+    groups = {p.paper_group_id for p in papers if p.paper_group_id is not None}
+    rows = await db.execute(
+        select(Test.paper_id, Test.paper_group_id, Test.paper_ids).where(
+            held, (Test.paper_id.in_(ids) | Test.paper_group_id.in_(groups) | Test.paper_ids.is_not(None))
+        )
+    )
+    if any(pid in ids or gid in groups or ids.intersection(parallel or []) for pid, gid, parallel in rows):
+        raise ConflictException("已有学员领取本场试卷，请保留原卷，另建试卷使用修订题目")
 
 
 async def get_papers(
@@ -98,16 +125,13 @@ async def create_paper(
     无法得知原因)。校验放在新蓝图组卷接口中(那是有明确配置界面的新契约)。
     """
     # Validate questions exist and capture their types for section grouping
-    question_types: dict[int, str] = {}
-    for item in data.question_ids:
-        question = await BaseRepository.get_by_id(db, Question, item.question_id)
-        if question is None:
-            raise BadRequestException(f"试题 ID {item.question_id} 不存在")
-        question_types[item.question_id] = (
-            question.question_type.value
-            if hasattr(question.question_type, "value")
-            else str(question.question_type)
-        )
+    ids = {item.question_id for item in data.question_ids}
+    question_types = dict((await db.execute(
+        select(Question.id, Question.question_type).where(Question.id.in_(ids), available_question())
+    )).all())
+    missing = ids.difference(question_types)
+    if missing:
+        raise BadRequestException(f"试题 ID {min(missing)} 不存在、已停用或待修订核对")
 
     total_score = sum(item.score for item in data.question_ids)
 
@@ -206,6 +230,10 @@ async def delete_paper(db: AsyncSession, paper_id: int) -> dict:
         if group_bound.scalar_one_or_none() is not None:
             raise ConflictException("试卷所属的试卷组已被考试使用，无法删除")
 
+    await _check_editable(db, [paper])
+    from sqlalchemy import update
+    from app.models.adaptive import AdaptiveRun
+    await db.execute(update(AdaptiveRun).where(AdaptiveRun.paper_id == paper_id).values(paper_id=None))
     await BaseRepository.delete(db, paper)
     return {"message": "试卷删除成功"}
 
@@ -217,10 +245,13 @@ async def add_question(
 ) -> ExamPaper:
     """Add a question with a score to an existing paper, recalculating total."""
     paper = await get_paper(db, paper_id)
+    await _check_editable(db, [paper])
 
-    question = await BaseRepository.get_by_id(db, Question, data.question_id)
-    if question is None:
-        raise BadRequestException(f"试题 ID {data.question_id} 不存在")
+    available = await db.scalar(select(Question.id).where(
+        Question.id == data.question_id, available_question()
+    ))
+    if available is None:
+        raise BadRequestException(f"试题 ID {data.question_id} 不存在、已停用或待修订核对")
 
     # Check for duplicate
     existing = await db.execute(
@@ -264,6 +295,7 @@ async def remove_question(
 ) -> ExamPaper:
     """Remove a question from a paper, recalculating total score."""
     paper = await get_paper(db, paper_id)
+    await _check_editable(db, [paper])
 
     result = await db.execute(
         select(PaperQuestion).where(
@@ -299,6 +331,10 @@ async def update_status(
     if paper is None:
         raise NotFoundException("试卷不存在")
 
+    if status == PaperStatusEnum.published:
+        await check_paper_questions(db, [paper_id])
+    if (paper.status == PaperStatusEnum.archived) != (status == PaperStatusEnum.archived):
+        await _check_editable(db, [paper])
     rel = await BaseRepository.update(db, paper, {"status": status})
     result = await db.execute(
         select(ExamPaper)
@@ -324,7 +360,7 @@ async def auto_generate(
 
         query = select(Question).where(
             Question.question_type == QuestionTypeEnum(q_type),
-            Question.status == QuestionStatusEnum.active,
+            available_question(),
         )
 
         if data.category_id:
@@ -453,6 +489,8 @@ async def delete_paper_group(db: AsyncSession, group_id: int) -> dict:
     if bound.scalar_one_or_none() is not None:
         raise ConflictException("该试卷组已被考试使用，无法删除")
 
+    papers = await db.scalars(select(ExamPaper).where(ExamPaper.paper_group_id == group_id))
+    await _check_editable(db, list(papers))
     await BaseRepository.delete(db, group)
     return {"message": "试卷组删除成功"}
 
@@ -497,7 +535,7 @@ async def generate_paper_group(
             need_total = data.set_count * per_set_need
             query = select(Question.id).where(
                 Question.question_type == QuestionTypeEnum(sec.question_type.value),
-                Question.status == QuestionStatusEnum.active,
+                available_question(),
             )
             if sec.category_ids:
                 query = query.where(Question.category_id.in_(sec.category_ids))

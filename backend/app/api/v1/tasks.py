@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_admin, get_current_user, get_admin_or_scope_org, get_db, require_role
+from app.services.org_scope import resolve_org_filter, scope_ids
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.task import (
     TaskContentAdd,
@@ -38,15 +39,11 @@ async def list_tasks(
     status: Optional[TaskStatus] = Query(None, description="按任务状态筛选"),
     db: AsyncSession = Depends(get_db),
     _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
 ):
-    """List learning tasks. branch_secretary 可见本组织及下级组织的任务。"""
-    scope_ids = await _scope_subtree(db, scope_org)
-    if scope_ids is not None:
-        ids = [org_id] if (org_id is not None and org_id in scope_ids) else list(scope_ids)
-        return await task_service.get_tasks(db, params, org_ids=ids, keyword=keyword, status=status)
-    result = await task_service.get_tasks(db, params, org_id=org_id, keyword=keyword, status=status)
-    return result
+    scope = await resolve_org_filter(db, _admin, org_id)
+    ids = scope_ids(scope)
+    return await task_service.get_tasks(db, params, org_ids=sorted(ids) if ids is not None else None,
+                                        keyword=keyword, status=status)
 
 
 @router.post("/", response_model=TaskResponse)
@@ -58,10 +55,10 @@ async def create_task(
 ):
     """Create a new learning task. 支部书记可发给本组织及下级组织。"""
     if scope_org is not None:
-        scope_ids = await _scope_subtree(db, scope_org)
+        allowed = await _scope_subtree(db, scope_org)
         if body.org_id is None:
             body.org_id = scope_org
-        elif body.org_id not in (scope_ids or set()):
+        if body.org_id not in (allowed or set()):
             raise HTTPException(status_code=403, detail="只能给本组织及下级组织发任务")
     elif body.org_id is None:
         # super_admin/admin must select an org
@@ -151,12 +148,18 @@ async def update_task_status(
     return result
 
 
+async def _check_content_access(task_id: int, db=Depends(get_db), user=Depends(get_current_admin)):
+    allowed = scope_ids(await resolve_org_filter(db, user))
+    if allowed is not None and (await task_service.get_task(db, task_id)).org_id not in allowed:
+        raise HTTPException(403, "只能管理本组织及下级组织的学习任务")
+
+
 @router.post("/{task_id}/contents", response_model=TaskResponse)
 async def add_task_contents(
     task_id: int,
     body: TaskContentAdd,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _=Depends(_check_content_access),
 ):
     """Add content items to a learning task. Admin role required."""
     result = await task_service.add_contents(db, task_id, body.content_ids)
@@ -168,7 +171,7 @@ async def remove_task_content(
     task_id: int,
     content_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _=Depends(_check_content_access),
 ):
     """Remove a content item from a learning task. Admin role required."""
     await task_service.remove_content(db, task_id, content_id)
@@ -180,7 +183,7 @@ async def reorder_task_contents(
     task_id: int,
     body: TaskContentOrder,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
+    _=Depends(_check_content_access),
 ):
     """Reorder content items within a learning task. Admin role required."""
     await task_service.reorder_contents(db, task_id, body)

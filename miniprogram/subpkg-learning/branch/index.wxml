@@ -1,0 +1,93 @@
+<view class="container branch {{careRootClass}} has-speak-bar">
+  <nav-bar title="支部学习情况" />
+
+  <view wx:if="{{scope}}" class="card br-head">
+    <block wx:if="{{choosing}}">
+      <view class="br-line">
+        <text class="br-title">选择统计范围</text>
+        <button class="br-link" bindtap="onScope">取消</button>
+      </view>
+      <view class="br-hint">默认汇总整个支部。单选组织时只统计直属学员。</view>
+    </block>
+    <block wx:else>
+      <view class="br-hint" wx:if="{{scope.id}}">{{scope.trail ? scope.trail + ' · ' : ''}}组织编号 {{scope.id}}</view>
+      <button class="br-line br-picker" bindtap="onChoose">
+        <text class="br-title">{{scope.name}}</text>
+        <text class="br-tag">{{scope.label}} · 切换 ›</text>
+      </button>
+      <view class="br-grid">
+        <button wx:for="{{tabs}}" wx:key="*this" class="br-tab {{index === tab ? 'br-active' : ''}}"
+                data-index="{{index}}" aria-pressed="{{index === tab}}" bindtap="onTab">{{item}}</button>
+      </view>
+      <button class="br-link" wx:if="{{person}}" bindtap="onBack">‹ 返回学员列表</button>
+    </block>
+
+    <block wx:if="{{choosing || (tab === 1 && !person)}}">
+      <view class="br-search">
+        <input class="br-input" value="{{search}}" maxlength="50" confirm-type="search"
+               placeholder="{{choosing ? '组织名称或编号' : '学员姓名或账号'}}"
+               bindinput="onInput" bindconfirm="onSearch" />
+        <button class="br-link" bindtap="onSearch">搜索</button>
+        <button class="br-link" wx:if="{{search || keyword}}" bindtap="onSearch" data-clear="yes">清空</button>
+      </view>
+      <view class="br-hint" wx:if="{{keyword}}">正在查找“{{keyword}}”</view>
+    </block>
+  </view>
+
+  <view class="card br-hint" wx:if="{{loading}}">正在获取统计数据…</view>
+  <view wx:elif="{{error}}" class="card">
+    <view>{{error}}</view>
+    <button class="br-link" bindtap="refresh">重新获取统计范围</button>
+    <navigator class="br-tag" open-type="switchTab" url="/pages/profile/profile">返回我的 ›</navigator>
+  </view>
+  <block wx:elif="{{choosing}}">
+    <view class="card">
+      <view class="br-hint" wx:if="{{!rows.length}}">没有找到该组织，请更换关键词。</view>
+      <button wx:for="{{rows}}" wx:key="key" class="br-record" data-index="{{index}}" bindtap="onScope">
+        <view class="br-hint" wx:if="{{item.trail}}">{{item.trail}}</view>
+        <view class="br-line">
+          <text>{{item.name}}</text><text class="br-tag">{{item.label}} ›</text>
+        </view>
+        <view class="br-hint">{{item.id ? '组织编号 ' + item.id : '汇总'}}{{item.id === scope.id ? ' · 当前范围' : ''}}</view>
+      </button>
+    </view>
+  </block>
+  <block wx:elif="{{summary}}">
+    <view class="card {{speakIndex === 0 ? 'speaking' : ''}}">
+      <block wx:if="{{person}}">
+        <view class="br-title">{{summary.title}}</view>
+        <view class="br-hint">{{summary.org}}</view>
+      </block>
+      <view wx:if="{{summary.metrics.length}}" class="br-grid br-metrics">
+        <view class="br-stat" wx:for="{{summary.metrics}}" wx:key="label">
+          <view class="br-hint">{{item.label}}</view>
+          <view class="br-title">{{item.value}}</view>
+        </view>
+      </view>
+      <view class="br-hint">{{summary.note}}</view>
+    </view>
+    <view class="card {{speakIndex === 1 ? 'speaking' : ''}}">
+      <view class="br-grid" wx:if="{{groups.length > 1}}">
+        <button wx:for="{{groups}}" wx:key="*this" class="br-tab {{index === section ? 'br-active' : ''}}"
+                data-index="{{index}}" aria-pressed="{{index === section}}" bindtap="onSection">{{item}}</button>
+      </view>
+      <view class="br-hint br-record" wx:if="{{!rows.length}}">{{empty}}</view>
+      <view class="br-record" wx:for="{{rows}}" wx:key="key">
+        <view class="br-line">
+          <text class="br-name">{{item.title}}</text>
+          <text class="br-tag">{{item.value}}</text>
+        </view>
+        <view class="br-hint" wx:for="{{item.lines}}" wx:for-item="line" wx:for-index="lineIndex" wx:key="*this">{{line}}</view>
+        <button wx:if="{{item.studentId}}" class="br-link" data-index="{{index}}" bindtap="onStudent">查看学习和考试明细 ›</button>
+        <button wx:if="{{item.orgId && !scope.id}}" class="br-link" data-index="{{index}}" bindtap="onScope">仅看该组织 ›</button>
+      </view>
+    </view>
+  </block>
+
+  <view class="br-line br-pager" wx:if="{{pages > 1}}">
+    <button class="br-link" bindtap="onPage" disabled="{{page <= 1}}" data-step="-1">上一页</button>
+    <text>{{page}} / {{pages}}</text>
+    <button class="br-link" bindtap="onPage" disabled="{{page >= pages}}" data-step="1">下一页</button>
+  </view>
+  <care-speak-bar parts="{{speakParts}}" />
+</view>

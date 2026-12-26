@@ -1,6 +1,12 @@
 """API v1 — Main router that aggregates all sub-routers."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.api.v1.branch_scope import router as branch_scope_router
+from app.api.v1.adaptive import router as adaptive_router
+from app.api.v1.policy import admin_router as revisions_router, study_router
+from app.services.policy_service import activate_due
+from app.dependencies import get_current_user
 
 from app.api.v1.ai import router as ai_router
 from app.api.v1.admin_todo import router as admin_todo_router
@@ -35,15 +41,21 @@ router.include_router(categories_router)
 router.include_router(tags_router)
 router.include_router(tasks_router)
 router.include_router(records_router)
-router.include_router(questions_router)
-router.include_router(paper_groups_router)
-router.include_router(papers_router)
-router.include_router(tests_router)
-router.include_router(results_router)
-router.include_router(review_router)
+# 触发点包含所有新组卷、开考、练习、复习和审核入口。
+version_checks = [Depends(get_current_user), Depends(activate_due)]
+router.include_router(adaptive_router, dependencies=version_checks)
+router.include_router(revisions_router, dependencies=version_checks)
+router.include_router(study_router, dependencies=version_checks)
+router.include_router(questions_router, dependencies=version_checks)
+router.include_router(paper_groups_router, dependencies=version_checks)
+router.include_router(papers_router, dependencies=version_checks)
+router.include_router(tests_router, dependencies=version_checks)
+router.include_router(results_router, dependencies=version_checks)
+router.include_router(review_router, dependencies=version_checks)
+router.include_router(branch_scope_router)
 router.include_router(statistics_router)
 router.include_router(admin_todo_router)
-router.include_router(ai_router)
+router.include_router(ai_router, dependencies=version_checks)
 router.include_router(tts_router)
 router.include_router(asr_router)
 router.include_router(system_router)

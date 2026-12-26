@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { BranchScopeSelect, useBranchScope, type BranchScope } from '../Statistics/BranchScope'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Table,
   Button,
@@ -11,7 +12,7 @@ import {
   Radio,
   Popconfirm,
   Space,
-  message,
+  App,
   Card,
   Statistic,
   Row,
@@ -65,6 +66,7 @@ interface TestItem {
   shuffle_options: boolean
   status: string
   assignment_count: number
+  read_only?: boolean
   created_at: string
 }
 
@@ -79,6 +81,32 @@ interface OrgNode {
   id: number
   name: string
   children?: OrgNode[]
+}
+
+interface OrgOption {
+  title: string
+  value: number
+  children?: OrgOption[]
+}
+
+function orgOptions(nodes: OrgNode[]): OrgOption[] {
+  return nodes.map(node => ({
+    title: node.name, value: node.id,
+    children: node.children?.length ? orgOptions(node.children) : undefined,
+  }))
+}
+
+// 独立勾选时 TreeSelect 使用带标签的值，表单和接口仍只保存数字 ID。
+const orgField = {
+  getValueProps: (ids: number[] = []) => ({ value: ids.map(value => ({ value })) }),
+  getValueFromEvent: (items: { value: number }[]) => items.map(item => item.value),
+  extra: '每个组织只分配给直属人员。要同时发给下级，请分别勾选。',
+}
+
+type Assignment = { assignee_type: 'org' | 'user'; assignee_id: number }
+
+function assignedIds(assignments: Assignment[], type: string) {
+  return assignments.filter(a => a.assignee_type === type).map(a => a.assignee_id)
 }
 
 interface UserOption {
@@ -107,11 +135,20 @@ const TEST_TYPE_OPTIONS = [
 const TEST_TYPE_LABEL: Record<string, string> = {
   practice: '练习',
   formal: '正式考试',
+  formal_exam: '正式考试',
 }
 
 const { useToken } = theme
 
 export default function Tests() {
+  const scope = useBranchScope()
+  if (!scope.ready) return <BranchScopeSelect scope={scope} />
+  // 切换组织时清空列表和详情，旧请求只会回到已卸载的组件。
+  return <TestsView key={scope.viewKey} scope={scope} />
+}
+
+function TestsView({ scope }: { scope: BranchScope }) {
+  const { message } = App.useApp()
   const { token } = useToken()
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<TestItem[]>([])
@@ -128,12 +165,17 @@ export default function Tests() {
   const [editingRecord, setEditingRecord] = useState<TestItem | null>(null)
   const [editLoading, setEditLoading] = useState(false)
   const [editForm] = Form.useForm()
+  const editRequest = useRef(0)
+  useEffect(() => () => { editRequest.current++ }, [])
 
   // Results modal
   const [resultsModalOpen, setResultsModalOpen] = useState(false)
   const [resultsTestId, setResultsTestId] = useState<number | null>(null)
   const [results, setResults] = useState<TestResult[]>([])
   const [resultsLoading, setResultsLoading] = useState(false)
+  const resultRequest = useRef(0)
+  useEffect(() => () => { resultRequest.current++ }, [])
+  const [exporting, setExporting] = useState(false)
   const [resultsPaper, setResultsPaper] = useState<PaperOption | null>(null)
 
   // Reference data
@@ -141,7 +183,11 @@ export default function Tests() {
   // 平行卷组(开考时按人随机分发,防作弊)
   const [paperGroups, setPaperGroups] = useState<any[]>([])
   const [paperMode, setPaperMode] = useState<'single' | 'parallel'>('single')
-  const [orgTree, setOrgTree] = useState<OrgNode[]>([])
+  const [orgTree, setOrgTree] = useState<OrgOption[]>([])
+  const orgPicker = <TreeSelect
+    treeData={orgTree} treeCheckable treeCheckStrictly showCheckedStrategy={TreeSelect.SHOW_ALL}
+    showSearch treeNodeFilterProp="title" placeholder="选择组织（可多选）" style={{ width: '100%' }}
+  />
   const [users, setUsers] = useState<UserOption[]>([])
   const [assigneeType, setAssigneeType] = useState<string>('org')
 
@@ -150,7 +196,7 @@ export default function Tests() {
   const loadData = useCallback(async () => {
     setLoading(true)
     try {
-      const responseData = await testAPI.getList(pagination)
+      const responseData = await testAPI.getList({ ...pagination, org_id: scope.orgId })
       if (responseData) {
         setData(responseData?.items || responseData || [])
         setTotal(responseData.total || 0)
@@ -160,7 +206,7 @@ export default function Tests() {
     } finally {
       setLoading(false)
     }
-  }, [pagination])
+  }, [pagination, scope.orgId, message])
 
   const loadPapers = async () => {
     try {
@@ -192,7 +238,7 @@ export default function Tests() {
     try {
       const tree = await orgAPI.getTree()
       if (tree) {
-        setOrgTree(tree || [])
+        setOrgTree(orgOptions(tree))
       }
     } catch {
       // Silently fail
@@ -274,11 +320,14 @@ export default function Tests() {
   // ===== Edit =====
 
   const [editAssigneeType, setEditAssigneeType] = useState<string>('org')
+  const [existingAssignments, setExistingAssignments] = useState<Assignment[]>([])
 
   const handleOpenEdit = async (record: TestItem) => {
+    const requestId = ++editRequest.current
     setEditingRecord(record)
     editForm.setFieldsValue({
       title: record.title,
+      test_type: record.test_type,
       time_range: [
         record.start_time ? dayjs(record.start_time) : null,
         record.end_time ? dayjs(record.end_time) : null,
@@ -287,22 +336,18 @@ export default function Tests() {
       // 乱序不再由考试控制（已移到试卷上），此处不再回填
     })
 
-    // Load current assignments for this test
+    // 同一场考试可以分配给组织和个人，两类编号不可混用。
     try {
       const detail = await testAPI.getById(record.id)
-      const assignments = detail?.assignments || []
-      if (assignments.length > 0) {
-        const aType = assignments[0].assignee_type || 'org'
-        setEditAssigneeType(aType)
-        editForm.setFieldsValue({
-          assignee_type: aType,
-          assignee_ids: assignments.map((a: any) => a.assignee_id),
-        })
-      } else {
-        setEditAssigneeType('org')
-      }
+      if (requestId !== editRequest.current) return
+      const assignments: Assignment[] = detail?.assignments || []
+      const type = assignments[0]?.assignee_type || 'org'
+      setExistingAssignments(assignments)
+      setEditAssigneeType(type)
+      editForm.setFieldsValue({ assignee_type: type, assignee_ids: assignedIds(assignments, type) })
     } catch {
-      setEditAssigneeType('org')
+      if (requestId === editRequest.current) message.error('无法读取原分配名单，请刷新后重试。')
+      return
     }
     setEditModalOpen(true)
   }
@@ -326,11 +371,12 @@ export default function Tests() {
 
       await testAPI.update(editingRecord.id, payload)
 
-      // Sync assignments if changed
-      if (values.assignee_ids && values.assignee_ids.length > 0) {
+      const existing = new Set(assignedIds(existingAssignments, editAssigneeType))
+      const added = (values.assignee_ids ?? []).filter((id: number) => !existing.has(id))
+      if (added.length > 0) {
         await testAPI.addAssignments(editingRecord.id, {
           assignee_type: editAssigneeType,
-          assignee_ids: values.assignee_ids,
+          assignee_ids: added,
         })
       }
 
@@ -383,45 +429,58 @@ export default function Tests() {
 
   // ===== View Results =====
 
+  function closeResults() {
+    resultRequest.current++
+    setExporting(false)
+    setResultsModalOpen(false)
+    setResults([])
+    setResultsTestId(null)
+    setResultsPaper(null)
+  }
+
   const handleViewResults = async (record: TestItem) => {
+    const id = ++resultRequest.current
+    setResults([])
     setResultsTestId(record.id)
     setResultsModalOpen(true)
     setResultsLoading(true)
+    setResultsPaper(papers.find(p => p.id === record.paper_id) ?? null)
     try {
-      // Find paper info
-      if (papers.length === 0) {
-        // Try to get from paper list
-        const paperData = await paperAPI.getList({ page: 1, page_size: 100 })
-        if (paperData) {
-          const list = paperData?.items || paperData || []
-          const paper = list.find((p: any) => p.id === record.paper_id)
-          if (paper) setResultsPaper(paper)
-        }
-      } else {
-        const paper = papers.find((p) => p.id === record.paper_id)
-        if (paper) setResultsPaper(paper)
+      const rows: TestResult[] = []
+      // 成绩图表和最佳成绩去重需要全部页，服务端已先按所选组织过滤。
+      for (let page = 1;; page++) {
+        const batch = await testAPI.getResults(record.id, { page, page_size: 100, org_id: scope.orgId })
+        if (id !== resultRequest.current) return
+        const current = Array.isArray(batch) ? batch : batch.items
+        rows.push(...current)
+        if (!current.length || !batch.total || rows.length >= batch.total) break
       }
-
-      const responseData = await testAPI.getResults(record.id)
-      if (responseData) {
-        setResults(responseData?.items || responseData || [])
-      }
+      setResults(rows)
     } catch (err: any) {
-      message.error('加载考试结果失败: ' + (err?.message || '未知错误'))
+      if (id === resultRequest.current) message.error(err?.message || '加载考试结果失败')
     } finally {
-      setResultsLoading(false)
+      if (id === resultRequest.current) setResultsLoading(false)
     }
   }
 
-  // ===== Export =====
-
-  const handleExport = () => {
-    if (!resultsTestId) return
-    // Trigger download via API
-    const link = document.createElement('a')
-    link.href = `/api/v1/tests/${resultsTestId}/results/export`
-    link.download = `test_results_${resultsTestId}.xlsx`
-    link.click()
+  const handleExport = async () => {
+    if (!resultsTestId || exporting) return
+    const id = resultRequest.current
+    setExporting(true)
+    try {
+      const blob = await testAPI.exportResults(resultsTestId, scope.orgId)
+      if (id !== resultRequest.current) return
+      if (!(blob instanceof Blob) || !blob.size || blob.type.includes('text/html')) throw new Error()
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `考试成绩_${resultsTestId}_${(scope.label || '全校').split('/').join('-')}.xlsx`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch {
+      if (id === resultRequest.current) message.error('导出失败，请核对可查看的组织或稍后重试。')
+    } finally {
+      if (id === resultRequest.current) setExporting(false)
+    }
   }
 
   // ==================== Columns ====================
@@ -517,7 +576,8 @@ export default function Tests() {
       width: 280,
       render: (_: any, record: TestItem) => (
         <Space size="small" wrap>
-          {record.test_type !== 'practice' && (
+          {record.read_only && <Tag title="这场考试还涉及当前范围外的分配或历史答卷。可返回汇总查看，或联系管理员处理。">只读</Tag>}
+          {!record.read_only && record.test_type !== 'practice' && (
             <>
               <Button
                 type="link"
@@ -616,7 +676,7 @@ export default function Tests() {
       title: '是否通过',
       dataIndex: 'is_passed',
       key: 'is_passed',
-      render: (v: boolean) =>
+      render: (v: boolean | null) => v == null ? '待判定' :
         v ? <StatusPill tone="green">通过</StatusPill> : <StatusPill tone="red">未通过</StatusPill>,
     },
     {
@@ -700,6 +760,7 @@ export default function Tests() {
   // Deduplicate by user: keep best score per user (for statistics)
   const bestPerUser = new Map<number, TestResult>()
   results.forEach((r) => {
+    if (r.score == null || !r.submit_time) return
     const existing = bestPerUser.get(r.user_id)
     if (!existing || r.score > existing.score) {
       bestPerUser.set(r.user_id, r)
@@ -731,6 +792,7 @@ export default function Tests() {
         }
       />
 
+      {scope.isSecretary && <div className="filter-bar"><BranchScopeSelect scope={scope} /></div>}
       <div className="table-card">
         <Table
           rowKey="id"
@@ -869,7 +931,10 @@ export default function Tests() {
                 { label: '按组织分配', value: 'org' },
                 { label: '按人员分配', value: 'user' },
               ]}
-              onChange={(e) => setAssigneeType(e.target.value)}
+              onChange={(e) => {
+                setAssigneeType(e.target.value)
+                createForm.setFieldValue('assignee_ids', [])
+              }}
             />
           </Form.Item>
 
@@ -878,28 +943,9 @@ export default function Tests() {
               name="assignee_ids"
               label="选择组织"
               rules={[{ required: true, message: '请选择组织' }]}
+              {...orgField}
             >
-              <TreeSelect
-                treeData={orgTree.map((org) => ({
-                  title: org.name,
-                  value: org.id,
-                  key: org.id,
-                  children: org.children?.map((child) => ({
-                    title: child.name,
-                    value: child.id,
-                    key: child.id,
-                    children: child.children?.map((c) => ({
-                      title: c.name,
-                      value: c.id,
-                      key: c.id,
-                    })),
-                  })),
-                }))}
-                treeCheckable
-                showCheckedStrategy={TreeSelect.SHOW_CHILD}
-                placeholder="请选择组织"
-                style={{ width: '100%' }}
-              />
+              {orgPicker}
             </Form.Item>
           ) : (
             <Form.Item
@@ -980,31 +1026,22 @@ export default function Tests() {
             <InputNumber min={1} max={999} style={{ width: '100%' }} />
           </Form.Item>
 
-          <Form.Item name="assignee_type" label="分配方式">
+          <Form.Item name="assignee_type" label="追加分配" extra="原名单会保留。取消勾选不会撤回已发出的考试。">
             <Radio.Group
               options={[
                 { label: '按组织分配', value: 'org' },
                 { label: '按人员分配', value: 'user' },
               ]}
-              onChange={(e) => setEditAssigneeType(e.target.value)}
-              value={editAssigneeType}
+              onChange={(e) => {
+                setEditAssigneeType(e.target.value)
+                editForm.setFieldValue('assignee_ids', assignedIds(existingAssignments, e.target.value))
+              }}
             />
           </Form.Item>
 
           {editAssigneeType === 'org' ? (
-            <Form.Item name="assignee_ids" label="选择组织">
-              <TreeSelect
-                treeData={orgTree.map((o) => ({
-                  title: o.name, value: o.id, key: String(o.id),
-                  children: o.children?.map((c: any) => ({
-                    title: c.name, value: c.id, key: String(c.id),
-                  })),
-                }))}
-                treeCheckable
-                showCheckedStrategy={TreeSelect.SHOW_CHILD}
-                placeholder="选择组织（可多选）"
-                style={{ width: '100%' }}
-              />
+            <Form.Item name="assignee_ids" label="选择组织" {...orgField}>
+              {orgPicker}
             </Form.Item>
           ) : (
             <Form.Item name="assignee_ids" label="选择人员">
@@ -1024,33 +1061,19 @@ export default function Tests() {
 
       {/* ===== Results Modal ===== */}
       <Modal
-        title="考试结果"
+        title={scope.label ? '考试结果 · ' + scope.label : '考试结果'}
         open={resultsModalOpen}
-        onCancel={() => {
-          setResultsModalOpen(false)
-          setResults([])
-          setResultsTestId(null)
-          setResultsPaper(null)
-        }}
+        onCancel={closeResults}
         width={900}
         footer={
           <Space>
-            <Button icon={<ExportOutlined />} onClick={handleExport}>
+            <Button icon={<ExportOutlined />} loading={exporting} onClick={handleExport} disabled={resultsLoading || !results.length}>
               导出结果
             </Button>
-            <Button
-              onClick={() => {
-                setResultsModalOpen(false)
-                setResults([])
-                setResultsTestId(null)
-              }}
-            >
-              关闭
-            </Button>
+            <Button onClick={closeResults}>关闭</Button>
           </Space>
         }
       >
-        {/* Summary Statistics */}
         {results.length > 0 && (
           <Row gutter={16} style={{ marginBottom: 16 }}>
             <Col span={6}>

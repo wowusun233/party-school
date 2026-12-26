@@ -266,7 +266,7 @@ export default function AiStats({ orgId }: { orgId?: number }) {
             <div style={{ marginTop: 14, color: token.colorTextSecondary, lineHeight: 1.75 }}>
               {global
                 ? '全校调用总次数包含管理员的使用记录。上表仅统计在用党员和支部书记。'
-                : '本页仅统计当前组织在用党员和支部书记的使用记录。'}
+                : '本页仅统计所选范围内在用党员和支部书记的使用记录。'}
               每日调用量按北京时间汇总，平均响应时间仅统计有耗时记录的请求。
             </div>
           </Card>

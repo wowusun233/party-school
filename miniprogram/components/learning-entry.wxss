@@ -1,0 +1,59 @@
+/* 学习中心的“今日复习”、补学和学习路径共用入口。 */
+.review-entry {
+  display: flex;
+  align-items: center;
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  box-shadow: 0 10rpx 0 #DCE9F8, 0 16rpx 28rpx rgba(36, 90, 170, 0.14);
+  padding: 24rpx 26rpx;
+  margin-bottom: 24rpx;
+}
+.review-entry-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.review-entry-title {
+  font-size: 30rpx;
+  color: #1F2A37;
+  letter-spacing: 2rpx;
+  font-weight: 600 !important;
+}
+.review-entry-sub {
+  font-size: 24rpx;
+  color: #8A97A8;
+  margin-top: 6rpx;
+}
+.review-entry-arrow {
+  font-size: 34rpx;
+  color: #C6D3E4;
+  margin-left: 12rpx;
+}
+
+/* 关怀版大卡和按钮。补学组件样式隔离，使用同一套规则。 */
+.care .big-card, .entry-care.big-card {
+  background: #FFFFFF;
+  border: 1rpx solid #E3DAC0;
+  border-radius: 8rpx;
+  padding: 40rpx 36rpx;
+  margin-bottom: 28rpx;
+}
+.care .big-label, .entry-care .big-label { font-size: 38rpx; color: #6B665C; }
+.care .big-btn, .entry-care .big-btn {
+  margin-top: 28rpx;
+  height: 128rpx;
+  border-radius: 16rpx;
+  background: #A32A29;
+  color: #FFFDF5;
+  font-size: 48rpx;
+  letter-spacing: 6rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.care .big-btn.ghost {
+  background: #FFFDF5;
+  color: #A32A29;
+  border: 2rpx solid #B08D57;
+}

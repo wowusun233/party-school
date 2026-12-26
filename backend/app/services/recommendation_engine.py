@@ -11,6 +11,7 @@ from app.models.ai_log import AiEvaluationLog
 from app.models.learning_content import ContentCategory, LearningContent as Content
 from app.models.learning_record import LearningRecord as Record
 from app.models.learning_task import LearningTask as Task, TaskContentItem as Item
+from app.services.question_versions import available_question
 from app.models.question import Question, QuestionCategory
 from app.models.review_item import ReviewItem as Review
 from app.models.test import Test
@@ -40,7 +41,7 @@ async def answer_stats(db, uid, since, reviews):
         .select_from(Answer).join(Result, Result.id == Answer.result_id)
         .join(Test, Test.id == Result.test_id).join(Question, Question.id == Answer.question_id)
         .join(QuestionCategory, QuestionCategory.id == Question.category_id)
-        .where(Result.user_id == uid, Result.submit_time >= since, *scored_result(),
+        .where(available_question(), Result.user_id == uid, Result.submit_time >= since, *scored_result(),
                Answer.is_correct.is_not(None), QuestionCategory.name != "未分类")
         .order_by(Result.submit_time.desc(), Answer.id.desc()))
     stats = defaultdict(Counter)
@@ -128,7 +129,7 @@ async def recommend(db, user, kind, topic, exclude, hidden, match, resolve, mode
         select(QuestionCategory.name).select_from(Review)
         .join(Question, Question.id == Review.source_id)
         .join(QuestionCategory, QuestionCategory.id == Question.category_id)
-        .where(Review.user_id == uid, Review.source_type == "question", Review.status == "pending",
+        .where(available_question(), Review.user_id == uid, Review.source_type == "question", Review.status == "pending",
                Review.due_at <= now, QuestionCategory.name != "未分类")))
     for name, count in due_questions.items():
         if not any(hit[0] == name for hit in weak):

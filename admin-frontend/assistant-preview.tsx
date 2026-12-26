@@ -14,6 +14,7 @@ import { VoiceCheck } from './src/pages/AIQuery/Voice'
 import './assistant-preview.css'
 import dayjs from 'dayjs'
 import { previewStatistics } from './assistant-statistics'
+import { branchOptions } from './src/pages/Statistics/branchOptions'
 
 document.documentElement.dataset.preview = 'true'
 
@@ -39,7 +40,7 @@ const demoExam={status:'ended',test_type:'formal_exam',created_by:user.id,max_at
 const db:any={
   orgs:groups,
   contents:articles.map(a=>({id:a.id,title:a.name,content_type:'article',status:'published',is_public:true,body:'本地示例正文，供学习内容管理预览。',created_at:stamp(-35),published_at:stamp(-31),view_count:33+a.readers,tags:[]})),
-  questions:questions.map(q=>({id:q.id,stem:q.name,status:'active',score:5,difficulty:'easy',question_type:'single_choice',options:{A:'示例选项一',B:'示例选项二'},answer:'A',created_at:stamp(-7)})),
+  questions:questions.map(q=>({id:q.id,stem:q.name,status:'active',score:5,difficulty:'easy',question_type:'single_choice',options:[{key:'A',text:'示例选项一'},{key:'B',text:'示例选项二'}],answer:'A',created_at:stamp(-7)})),
   users:Array.from({length:33},(_,i)=>{const org=groups[i<26?0:i<29?1:2];return {id:100+i,username:'demo'+(i+1),real_name:'示例学员 '+(i+1),role:'member',status:'active',org_id:org.id,org_name:org.name,created_at:stamp(-80)}}),
   tasks:[...groups.map((org,i)=>({
     id:11+i,title:['党章专题阅读','基层组织建设专题','党员义务专题'][i],org_id:org.id,org_name:org.name,
@@ -91,11 +92,20 @@ function tree(parent:number|null=null):any[]{
 }
 const defaultWeights={engagement:30,knowledge:25,completion:25,exam_performance:15,consistency:5,overall_quality:0}
 let weights={...defaultWeights}
+function previewScope(orgId?: number) {
+  const current = useAuthStore.getState().user
+  if (!current || !['admin', 'super_admin', 'branch_secretary'].includes(current.role)) throw new Error('无权查看统计数据')
+  const admin = current.role !== 'branch_secretary'
+  const rootId = admin ? null : current.org_id
+  const allowed = admin ? groups.map(g => g.id) : branchOptions({ root_id: rootId, orgs: groups }, current.org_id)
+    .flatMap(o => typeof o.value === 'number' ? [o.value] : [])
+  if (!admin && (!allowed.length || (orgId != null && !allowed.includes(orgId)))) throw new Error('无权查看该组织')
+  return { admin, rootId, allowed }
+}
 function stats(path:string,p:any,method:string,body:any){
-  const current=useAuthStore.getState().user
-  const admin=current?.role==='super_admin'||current?.role==='admin'
-  if(!admin&&(current?.role!=='branch_secretary'||!current.org_id))throw new Error('无权查看统计数据')
-  const orgId=admin?p.org_id:current?.org_id
+  const orgId=p.org_id
+  const {admin,rootId,allowed}=previewScope(orgId)
+  if(path==='/statistics/scope')return {root_id:rootId,orgs:groups.filter(g=>allowed.includes(g.id))}
   if(path==='/statistics/export')throw new Error('请连接真实后台导出统计报表')
   if(path==='/statistics/eval-weights'){
     if(!admin)throw new Error('仅管理员可以设置评分权重')
@@ -103,11 +113,12 @@ function stats(path:string,p:any,method:string,body:any){
     return {weights,defaults:defaultWeights}
   }
   if(path==='/statistics/ai'){
-    const count=history.filter(h=>(orgId==null||h.author_org_id===orgId)&&(!orgId||h.author_role==='branch_secretary')).length
+    const count=history.filter(h=>admin&&orgId==null||
+      (allowed.includes(h.author_org_id)&&(orgId==null||h.author_org_id===orgId)&&h.author_role==='branch_secretary')).length
     return {total:count,conversation_count:count,days:p.days||7,ai_users:!admin&&count?1:0,success_rate:count?100:0,avg_elapsed_ms:0,by_source:[],by_role:[],trend_days:[],trend_by_source:{}}
   }
   if(path==='/statistics/ranking')return page([],p)
-  return previewStatistics(db,now,path,{...p,org_id:orgId})
+  return previewStatistics(db,now,path,{...p,scopeIds:admin?undefined:allowed})
 }
 // 仅使用本页内存里的示例学员。以学员编号生成可重复的练习、学习和积分记录，
 // 因此同一周期内的支部汇总、个人榜和下钻明细能逐项核对。
@@ -242,10 +253,26 @@ function mock(config:any) {
       data=u
     }else data=page(rows('users').filter(u=>u.org_id===+id),p)
   }
+  else if(key==='adaptive'||key==='policy-revisions')throw new Error('离线预览仅提供示例题库。请在连接配套后端的管理后台使用此功能。')
   else if(path==='/questions/categories'||path==='/categories')data=[{id:1,name:'党章学习'}]
   else if(path==='/tags')data=[]
   else if(path==='/papers/groups')data=page([],p)
   else if(key==='tests'&&sub==='results')data=[]
+  else if (method==='get' && !id && current?.role==='branch_secretary' && ['users','tasks','tests'].includes(key)) {
+    const { allowed } = previewScope(p.org_id)
+    const scope = p.org_id == null ? allowed : [p.org_id]
+    const matches = (row:any) => (!p.status || row.status===p.status) && (!p.role || row.role===p.role) &&
+      (!p.keyword || [row.title,row.real_name,row.username].some(v=>v?.includes(p.keyword)))
+    if (key==='tests') {
+      const members = new Set(rows('users').filter(u=>scope.includes(u.org_id)).map(u=>u.id))
+      data=page(rows(key).filter(matches).flatMap(row=>{
+        const assignments = (row.assignments || []).filter((a:any)=>a.assignee_type==='org'
+          ? scope.includes(a.assignee_id) : members.has(a.assignee_id))
+        return assignments.length || (p.org_id==null && row.created_by===current.id)
+          ? [{ ...row, assignments }] : []
+      }),p)
+    } else data=page(rows(key).filter(row=>scope.includes(row.org_id) && matches(row)),p)
+  }
   else if(key==='records'&&id==='task')data={items:[],total:0,completed:0}
   else if(path==='/collect/sources')data=[{key:'12371',name:'共产党员网'},{key:'qstheory',name:'求是网'},{key:'people_dangjian',name:'人民网党建'}]
   else if(path==='/collect/search') data={items:[1,2].map(n=>({title:body.keyword+' · 示例文章 '+n,source_key:'12371',source_name:'模拟采集来源',summary:'这是本地预览结果，供测试预览正文和导入草稿。',relevance:98-n,url:'https://example.invalid/'+n,preview:{body:'这是示例文章正文，仅用于演示智能采集、核对和导入学习内容库的流程。'.repeat(12),source:'预览示例'}}))}

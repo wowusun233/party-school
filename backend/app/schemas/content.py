@@ -97,7 +97,7 @@ class ContentResponse(BaseModel):
     is_public: bool
     status: ContentStatus
     tag_ids: list[int] = []
-    created_by: int
+    created_by: int | None = None
     published_at: datetime | None = None
     created_at: datetime
     updated_at: datetime

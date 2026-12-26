@@ -1,7 +1,12 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Pair, QuestionComparison } from '../Revisions/Comparison'
+import { choiceKeys } from '../Revisions/diff'
+import type { Draft } from '../../services/revisions'
 import { useOpenCreate } from '../../hooks/useOpenCreate'
 import {
   Table,
+  Alert,
   Button,
   Modal,
   Form,
@@ -11,7 +16,6 @@ import {
   Upload,
   Popconfirm,
   Space,
-  message,
   Row,
   Col,
   Tooltip,
@@ -28,6 +32,8 @@ import {
   DeleteOutlined,
   SearchOutlined,
   RobotOutlined,
+  DiffOutlined,
+  ApartmentOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { questionAPI } from '../../services/question'
@@ -54,6 +60,8 @@ interface Question {
   analysis: string
   score: number
   status: string
+  held: boolean
+  held_policy_id: number | null
   created_at: string
 }
 
@@ -96,19 +104,31 @@ const DIFFICULTY_LABEL: Record<string, string> = {
   hard: '困难',
 }
 
-const OPTION_LABELS = ['A', 'B', 'C', 'D']
+const OPTION_LABELS = Array.from('ABCDEFGH')
+function snapshot(question: Question): Draft {
+  return {
+    stem: question.stem ?? '',
+    options: question.options || [],
+    answer: Array.isArray(question.answer) ? question.answer.join(',') : question.answer,
+    analysis: question.analysis ?? '',
+  }
+}
 
 const NEW_QUESTION = {
   score: 1,
   question_type: undefined,
   difficulty: 'easy',
-  options: OPTION_LABELS.map(key => ({ key, text: '' })),
+  options: OPTION_LABELS.slice(0, 4).map(key => ({ key, text: '' })),
 }
 
-export default function QuestionBank({ initialAction }: { initialAction?: 'new' | 'import' | 'recognize' } = {}) {
-  const { modal } = App.useApp()
+export default function QuestionBank({ initialAction, toolOpen }: { initialAction?: 'new' | 'import' | 'recognize'; toolOpen?: boolean } = {}) {
+  const { modal, message } = App.useApp()
+  const navigate = useNavigate()
+  const [pendingEdit, setPendingEdit] = useState<Question | null>(null)
 
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const requestId = useRef(0)
   const [data, setData] = useState<Question[]>([])
   const [total, setTotal] = useState(0)
   const [pagination, setPagination] = useState({ page: 1, page_size: 10 })
@@ -145,22 +165,31 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
   // ==================== Data Loading ====================
 
   const loadData = useCallback(async () => {
+    const id = ++requestId.current
     setLoading(true)
+    setLoadError('')
     try {
-      const params: any = { ...pagination, ...filters }
-      // Remove undefined values
-      Object.keys(params).forEach((k) => {
-        if (params[k] === undefined || params[k] === '') delete params[k]
-      })
-      const responseData = await questionAPI.getList(params)
-      if (responseData) {
-        setData(responseData?.items || responseData || [])
-        setTotal(responseData.total || 0)
+      const params = Object.fromEntries(Object.entries({ ...pagination, ...filters })
+        .filter(([, value]) => value !== undefined && value !== ''))
+      const result = await questionAPI.getList(params)
+      // 快速搜索或切换分页时，忽略晚到的旧请求，避免覆盖当前结果。
+      if (id !== requestId.current) return
+      const items = Array.isArray(result) ? result : result?.items
+      if (!Array.isArray(items)) throw new Error('题库接口返回的数据格式异常')
+      const count = result.total ?? items.length
+      const lastPage = Math.max(1, Math.ceil(count / pagination.page_size))
+      if (pagination.page > lastPage) {
+        setPagination(p => ({ ...p, page: lastPage }))
+        return
       }
-    } catch (err: any) {
-      message.error('加载题库失败: ' + (err?.message || '未知错误'))
+      setData(items)
+      setTotal(count)
+    } catch (err: unknown) {
+      if (id === requestId.current) {
+        setLoadError(err instanceof Error ? err.message : '请检查服务连接')
+      }
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }, [pagination, filters])
 
@@ -177,15 +206,21 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
   }
 
   useEffect(() => {
-    loadData()
-    loadCategories()
-  }, [loadData])
+    if (!toolOpen) loadData()
+    return () => { requestId.current++ }
+  }, [loadData, toolOpen])
+
+  useEffect(() => { loadCategories() }, [])
 
   // ==================== Handlers ====================
 
+  const updateFilters = (changes: Partial<typeof filters>) => {
+    setFilters(previous => ({ ...previous, ...changes }))
+    setPagination(p => p.page === 1 ? p : { ...p, page: 1 })
+  }
+
   const handleSearch = () => {
-    setPagination((p) => ({ ...p, page: 1 }))
-    loadData()
+    setPagination(p => ({ ...p, page: 1 }))
   }
 
   const handleReset = () => {
@@ -205,42 +240,18 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
   useOpenCreate(handleAdd)
 
   const handleEdit = async (record: Question) => {
-    setEditingRecord(record)
     try {
-      const detail = await questionAPI.getById(record.id)
-      // For multi_choice: split "A,B" → ['A','B'] for Select mode="multiple"
-      let answerValue = detail.answer
-      if (detail.question_type === 'multi_choice' && typeof detail.answer === 'string') {
-        answerValue = detail.answer.split(',').filter(Boolean)
-      } else if (detail.question_type === 'true_false' && detail.answer) {
-        answerValue = Array.isArray(detail.answer) ? detail.answer[0] : detail.answer
-      }
-
-      // Ensure true_false has standard options
-      const formOptions = detail.question_type === 'true_false'
-        ? [{ key: '正确', text: '正确' }, { key: '错误', text: '错误' }]
-        : (detail.options?.length ? detail.options : [
-            { key: 'A', text: '' },
-            { key: 'B', text: '' },
-            { key: 'C', text: '' },
-            { key: 'D', text: '' },
-          ])
-
+      const detail: Question = await questionAPI.getById(record.id)
+      const answers = choiceKeys(detail.answer, detail.question_type)
+      setEditingRecord(detail)
       form.setFieldsValue({
         ...detail,
-        options: formOptions,
-        answer: answerValue,
+        options: detail.options?.length ? detail.options.map(o => ({ ...o })) : NEW_QUESTION.options,
+        answer: detail.question_type === 'multi_choice' ? answers : answers[0],
       })
       setModalOpen(true)
     } catch {
-      // Fallback: use table data
-      form.setFieldsValue({
-        ...record,
-        answer: record.question_type === 'true_false' && record.answer
-          ? (Array.isArray(record.answer) ? record.answer[0] : record.answer)
-          : record.answer,
-      })
-      setModalOpen(true)
+      message.error('未能获取最新原题，请刷新后重试。')
     }
   }
 
@@ -285,25 +296,27 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
       // Ensure score is a number
       payload.score = Number(payload.score) || 1
 
-      // True_false: auto-set standard options (form doesn't show options field)
+      // Preserve legacy A/B judgement keys as well as 正确/错误.
       if (payload.question_type === 'true_false') {
-        payload.options = [
-          { key: '正确', text: '正确' },
-          { key: '错误', text: '错误' },
-        ]
+        payload.options = editingRecord?.question_type === 'true_false' ? editingRecord.options : judgementOptions
         if (Array.isArray(payload.answer)) {
           payload.answer = payload.answer[0]
         }
+      } else {
+        payload.options = payload.options.map((option: { key?: string; text: string }, i: number) =>
+          ({ key: option.key || OPTION_LABELS[i], text: option.text }))
       }
 
       // Multi_choice: Ant Design Select mode="multiple" returns array ['A','B'] → backend expects "A,B"
       if (payload.question_type === 'multi_choice' && Array.isArray(payload.answer)) {
-        payload.answer = payload.answer.join(',')
+        const previous = editingRecord && choiceKeys(editingRecord.answer, editingRecord.question_type)
+        payload.answer = previous?.join(',') === payload.answer.join(',') && typeof editingRecord?.answer === 'string'
+          ? editingRecord.answer : payload.answer.join(',')
       }
 
       if (editingRecord) {
-        await questionAPI.update(editingRecord.id, payload)
-        message.success('更新成功')
+        setPendingEdit({ ...editingRecord, ...payload, options: payload.options.map((o: Draft['options'][number]) => ({ ...o })) })
+        return
       } else {
         await questionAPI.create(payload)
         message.success('创建成功')
@@ -314,6 +327,27 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
     } catch (err: any) {
       if (err?.errorFields) return // Ant Form validation error
       message.error('保存失败: ' + (err?.message || '未知错误'))
+    } finally {
+      setModalLoading(false)
+    }
+  }
+
+  const confirmEdit = async () => {
+    if (!editingRecord || !pendingEdit || modalLoading) return
+    setModalLoading(true)
+    try {
+      const result = await questionAPI.update(editingRecord.id, {
+        ...snapshot(pendingEdit), category_id: pendingEdit.category_id,
+        question_type: pendingEdit.question_type, difficulty: pendingEdit.difficulty,
+        score: pendingEdit.score, confirmed: true, before: snapshot(editingRecord),
+      })
+      message.success(result?.id && result.id !== editingRecord.id ? `已生效，新题编号 ${result.id}` : '题目已更新')
+      setPendingEdit(null)
+      handleModalCancel()
+      setSelectedRowKeys([])
+      loadData()
+    } catch (err: any) {
+      message.error(err?.message || '确认失败，请刷新原题后重试。')
     } finally {
       setModalLoading(false)
     }
@@ -462,6 +496,9 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
   // ==================== Question type watch ====================
 
   const questionType = Form.useWatch('question_type', form)
+  const options: Draft['options'] = Form.useWatch('options', form) ?? []
+  const judgementOptions = editingRecord?.question_type === 'true_false' && editingRecord.options?.length
+    ? editingRecord.options : [{ key: '正确', text: '正确' }, { key: '错误', text: '错误' }]
 
   // ==================== Columns ====================
 
@@ -524,9 +561,9 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 80,
-      render: (s: string) =>
-        s === 'active' ? (
+      width: 125,
+      render: (s: string, record: Question) =>
+        record.held ? <StatusPill tone="gold">修订待审</StatusPill> : s === 'active' ? (
           <StatusPill tone="green">启用</StatusPill>
         ) : (
           <StatusPill tone="red">禁用</StatusPill>
@@ -535,16 +572,17 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
     {
       title: '操作',
       key: 'actions',
-      width: 150,
+      width: 260,
       render: (_: any, record: Question) => (
         <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => handleEdit(record)}
-          >
+          {record.held ? <Button type="link" size="small" icon={<DiffOutlined />}
+            onClick={() => navigate(record.held_policy_id ? `/revisions/${record.held_policy_id}?question=${record.id}` : '/revisions')}>
+            去审核
+          </Button> : <Button type="link" size="small" icon={<EditOutlined />} onClick={() => handleEdit(record)}>
             编辑
+          </Button>}
+          <Button type="link" size="small" icon={<ApartmentOutlined />} onClick={() => navigate('/adaptive?question=' + record.id)}>
+            关联知识点
           </Button>
           <Popconfirm
             title="确定删除该题目?"
@@ -569,25 +607,25 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
       <Select
         placeholder="题目类型"
         allowClear
-        style={{ width: 120 }}
+        style={{ width: 'max(120px, calc(4 * var(--care-size, 13px) + 54px))' }}
         value={filters.question_type}
-        onChange={(v) => setFilters((f) => ({ ...f, question_type: v }))}
+        onChange={(v) => updateFilters({ question_type: v })}
         options={QUESTION_TYPE_OPTIONS}
       />
       <Select
         placeholder="题目分类"
         allowClear
-        style={{ width: 150 }}
+        style={{ width: 'max(150px, calc(4 * var(--care-size, 13px) + 54px))' }}
         value={filters.category_id}
-        onChange={(v) => setFilters((f) => ({ ...f, category_id: v }))}
+        onChange={(v) => updateFilters({ category_id: v })}
         options={categories.map((c) => ({ label: c.name, value: c.id }))}
       />
       <Select
         placeholder="难度"
         allowClear
-        style={{ width: 100 }}
+        style={{ width: 'max(100px, calc(2 * var(--care-size, 13px) + 54px))' }}
         value={filters.difficulty}
-        onChange={(v) => setFilters((f) => ({ ...f, difficulty: v }))}
+        onChange={(v) => updateFilters({ difficulty: v })}
         options={DIFFICULTY_OPTIONS}
       />
       <Input
@@ -595,7 +633,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
         allowClear
         style={{ width: 200 }}
         value={filters.keyword}
-        onChange={(e) => setFilters((f) => ({ ...f, keyword: e.target.value }))}
+        onChange={(e) => updateFilters({ keyword: e.target.value })}
         onPressEnter={handleSearch}
         prefix={<SearchOutlined />}
       />
@@ -612,8 +650,9 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
     <div className="page-enter">
       <PageHeader
         eyebrow="Question Bank / 题库管理"
-        title="题库"
-        subtitle={`管理全部题目与分类，共 ${total} 道题。`}
+        title="题目列表"
+        subtitle={loadError ? '题目列表加载失败' : loading ? '正在读取题库…' :
+          `${Object.values(filters).some(Boolean) ? '筛选结果' : '全部题目'} · 共 ${total} 道题`}
         actions={
           <>
             {selectedRowKeys.length > 0 && (
@@ -630,19 +669,26 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
             <Button icon={<RobotOutlined />} onClick={() => setAiModalOpen(true)}>
               AI 智能识别
             </Button>
+            <Button icon={<ApartmentOutlined />} onClick={() => navigate('/adaptive')}>知识点关联</Button>
+            <Button icon={<DiffOutlined />} onClick={() => navigate('/revisions')}>题目更新审核</Button>
           </>
         }
       />
 
       {filterBar}
 
+      {!loadError && data.some(q => q.held) && <Alert type="warning" showIcon style={{ marginBottom: 14 }}
+        message="条例已生效，标为「修订待审」的题目暂停用于新练习和组卷。点击题目右侧「去审核」核对修改前后的题目和答案。" />}
+
+      {loadError ? <Alert type="error" showIcon message="无法读取题库" description={loadError}
+        action={<Button onClick={loadData}>重新加载</Button>} /> :
       <div className="table-card">
         <Table
           rowKey="id"
           columns={columns}
           dataSource={data}
           loading={loading}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 1080 }}
           rowSelection={{
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys),
@@ -658,13 +704,14 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
             showTotal: (t) => `共 ${t} 条`,
           }}
         />
-      </div>
+      </div>}
 
       {/* ===== Add / Edit Modal ===== */}
       <Modal
         title={editingRecord ? '编辑题目' : '添加题目'}
         open={modalOpen}
         onOk={handleModalOk}
+        okText={editingRecord ? '对比修改' : '确定'}
         onCancel={handleModalCancel}
         confirmLoading={modalLoading}
         width={800}
@@ -681,6 +728,11 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
                 <Select
                   placeholder="请选择题型"
                   options={QUESTION_TYPE_OPTIONS}
+                  onChange={value => {
+                    form.setFieldValue('answer', undefined)
+                    if (value !== 'true_false' && (questionType === 'true_false' || !options.length))
+                      form.setFieldValue('options', NEW_QUESTION.options)
+                  }}
                 />
               </Form.Item>
             </Col>
@@ -724,7 +776,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
                     <Row key={key} gutter={12} align="middle" style={{ marginBottom: 8 }}>
                       <Col flex="40px">
                         <StatusPill tone="gray" noDot style={{ marginTop: 4 }}>
-                          {OPTION_LABELS[index]}
+                          {options[index]?.key || OPTION_LABELS[index]}
                         </StatusPill>
                       </Col>
                       <Col flex="auto">
@@ -734,7 +786,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
                           noStyle
                           rules={[{ required: true, message: '请输入选项内容' }]}
                         >
-                          <Input placeholder={`选项 ${OPTION_LABELS[index]} 内容`} />
+                          <Input placeholder={`选项 ${options[index]?.key || OPTION_LABELS[index]} 内容`} />
                         </Form.Item>
                       </Col>
                       {fields.length > 2 && (
@@ -743,7 +795,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
                             type="link"
                             danger
                             size="small"
-                            onClick={() => remove(name)}
+                            onClick={() => { remove(name); form.setFieldValue('answer', undefined) }}
                           >
                             删除
                           </Button>
@@ -754,7 +806,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
                   {fields.length < 8 && (
                     <Button
                       type="dashed"
-                      onClick={() => add({ key: OPTION_LABELS[fields.length], text: '' })}
+                      onClick={() => add({ key: OPTION_LABELS.find(key => !options.some(o => o.key === key)), text: '' })}
                       block
                       style={{ marginBottom: 12 }}
                     >
@@ -774,11 +826,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
               rules={[{ required: true, message: '请选择正确答案' }]}
             >
               <Select placeholder="请选择正确答案">
-                {OPTION_LABELS.map((l) => (
-                  <Select.Option key={l} value={l}>
-                    {l}
-                  </Select.Option>
-                ))}
+                {options.map(({ key }) => <Select.Option key={key} value={key}>{key}</Select.Option>)}
               </Select>
             </Form.Item>
           ) : questionType === 'multi_choice' ? (
@@ -788,11 +836,7 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
               rules={[{ required: true, message: '请选择正确答案' }]}
             >
               <Select mode="multiple" placeholder="请选择正确答案（可多选）">
-                {OPTION_LABELS.map((l) => (
-                  <Select.Option key={l} value={l}>
-                    {l}
-                  </Select.Option>
-                ))}
+                {options.map(({ key }) => <Select.Option key={key} value={key}>{key}</Select.Option>)}
               </Select>
             </Form.Item>
           ) : questionType === 'true_false' ? (
@@ -802,8 +846,8 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
               rules={[{ required: true, message: '请选择正确答案' }]}
             >
               <Select placeholder="请选择正确答案">
-                <Select.Option value="正确">正确</Select.Option>
-                <Select.Option value="错误">错误</Select.Option>
+                {judgementOptions.map(({ key, text }) =>
+                  <Select.Option key={key} value={key}>{text}</Select.Option>)}
               </Select>
             </Form.Item>
           ) : null}
@@ -816,6 +860,26 @@ export default function QuestionBank({ initialAction }: { initialAction?: 'new' 
             <InputNumber min={0} max={100} style={{ width: '100%' }} placeholder="默认1分" />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title={`核对题目修改 · 原题 #${editingRecord?.id}`} open={!!pendingEdit}
+        width={920} okText="确认修改并生效" cancelText="返回编辑" maskClosable={false}
+        onOk={confirmEdit} onCancel={() => !modalLoading && setPendingEdit(null)}
+        confirmLoading={modalLoading} cancelButtonProps={{ disabled: modalLoading }}
+        styles={{ body: { maxHeight: '65vh', overflow: 'auto' } }}
+      >
+        {editingRecord && pendingEdit && <>
+          <p style={{ marginBlock: 12 }}>请逐项核对题干、选项、正确答案和解析。确认后将更新题库。</p>
+          <QuestionComparison before={snapshot(editingRecord)} after={snapshot(pendingEdit)}
+            type={pendingEdit.question_type} previousType={editingRecord.question_type} />
+          {pendingEdit.category_id !== editingRecord.category_id && <Pair label="分类"
+            before={editingRecord.category_name} after={categories.find(c => c.id === pendingEdit.category_id)?.name ?? ''} />}
+          {pendingEdit.difficulty !== editingRecord.difficulty && <Pair label="难度"
+            before={DIFFICULTY_LABEL[editingRecord.difficulty]} after={DIFFICULTY_LABEL[pendingEdit.difficulty]} />}
+          {Number(pendingEdit.score) !== Number(editingRecord.score) && <Pair label="分值"
+            before={String(editingRecord.score)} after={String(pendingEdit.score)} />}
+        </>}
       </Modal>
 
       {/* ===== Batch Import Modal ===== */}

@@ -1,20 +1,24 @@
 """Statistics router — analytics dashboards for learning and exams."""
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_panel_admin, get_current_admin, get_admin_or_scope_org, get_db
+from app.dependencies import get_panel_admin, get_current_admin, get_db
 from app.schemas.statistics import (
     ExamStats,
     LearningStats,
     OverviewStats,
 )
 from app.services import statistics_service
+from app.services.org_scope import resolve_org_filter
 from app.models.ai_eval_weight import DEFAULT_WEIGHTS
+
+
+OrgSelection = Annotated[int | None, Query(description="仅统计指定组织的直属数据，省略时统计全部授权组织")]
 
 
 async def _require_active_account(user=Depends(get_current_admin)):
@@ -29,52 +33,48 @@ router = APIRouter(
 
 @router.get("/overview", response_model=OverviewStats)
 async def get_overview_stats(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """Get high-level overview statistics. branch_secretary auto-scoped to own org."""
-    effective_org = scope_org if scope_org is not None else org_id
+    """统计概览。书记默认查看本组织及下级，指定组织时仅统计该级直属学员。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     result = await statistics_service.get_overview(db, org_id=effective_org)
     return result
 
 
 @router.get("/learning", response_model=LearningStats)
 async def get_learning_stats(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """Get detailed learning statistics. branch_secretary auto-scoped to own org."""
-    effective_org = scope_org if scope_org is not None else org_id
+    """Get detailed learning statistics."""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     result = await statistics_service.get_learning_stats(db, org_id=effective_org)
     return result
 
 
 @router.get("/exams", response_model=ExamStats)
 async def get_exam_stats(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """Get detailed exam statistics. branch_secretary auto-scoped to own org."""
-    effective_org = scope_org if scope_org is not None else org_id
+    """Get detailed exam statistics."""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     result = await statistics_service.get_exam_stats(db, org_id=effective_org)
     return result
 
 
 @router.get("/export")
 async def export_statistics(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """Export all statistics as an Excel file. branch_secretary auto-scoped to own org."""
-    effective_org = scope_org if scope_org is not None else org_id
+    """Export all statistics as an Excel file."""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     data = await statistics_service.export_report(db, org_id=effective_org)
     return Response(
         content=data,
@@ -83,44 +83,28 @@ async def export_statistics(
     )
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-#  新增五项（2026-09）
-#
-#   每个路由**必须**保留这两行，顺序不能反：
-#        effective_org = scope_org if scope_org is not None else org_id
-#      `scope_org` 来自 `get_admin_or_scope_org` —— 支部书记登录时它是**他自己的支部**。
-#      把它放在 `org_id` 前面，意味着**支部书记就算手动改 URL 参数也拿不到别的支部**。
-#      删掉或调换顺序 = 直接开一个越权口子（技术服务商明确回复过"不可以"）。
-# ══════════════════════════════════════════════════════════════════════════════
-
-
 @router.get("/resources")
 async def get_resource_overview(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """资源与题库概览。branch_secretary auto-scoped to own org."""
-    effective_org = scope_org if scope_org is not None else org_id
+    """资源与题库概览。仅全校视图提供题库和试卷总数。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await statistics_service.get_resource_overview(db, org_id=effective_org)
 
 
 @router.get("/students")
 async def get_student_learning(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     keyword: Optional[str] = Query(None, max_length=50, description="学员姓名或账号"),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """学员学习情况明细。完成率按所在组织正式下发的必修内容去重计算。
-
-    branch_secretary auto-scoped to own org.
-    """
-    effective_org = scope_org if scope_org is not None else org_id
+    """学员学习情况明细。完成率按所在组织正式下发的必修内容去重计算。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await statistics_service.get_student_learning(
         db, org_id=effective_org, page=page, size=size, keyword=keyword
     )
@@ -129,32 +113,27 @@ async def get_student_learning(
 @router.get("/students/{user_id}")
 async def get_student_detail(
     user_id: int,
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
     """查看范围内学员的学习、正式考试及练习记录。"""
     from app.services.student_statistics import student_detail
 
-    effective_org = scope_org if scope_org is not None else org_id
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await student_detail(db, user_id, org_id=effective_org)
 
 
 @router.get("/contents")
 async def get_content_learning(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """资源学习情况（**无"下载人数"** —— 我们没有下载动作）。
-
-    branch_secretary auto-scoped to own org.
-    """
-    effective_org = scope_org if scope_org is not None else org_id
+    """资源学习情况（**无"下载人数"** —— 我们没有下载动作）。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await statistics_service.get_content_learning(
         db, org_id=effective_org, page=page, size=size
     )
@@ -162,36 +141,28 @@ async def get_content_learning(
 
 @router.get("/ai")
 async def get_ai_stats(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     days: int = Query(30, ge=1, le=365),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """AI 使用统计（对话 / 问数 / 评估 / 推荐四张日志表）。
-
-    branch_secretary auto-scoped to own org.
-    """
-    effective_org = scope_org if scope_org is not None else org_id
+    """AI 使用统计（对话 / 问数 / 评估 / 推荐四张日志表）。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await statistics_service.get_ai_stats(db, org_id=effective_org, days=days)
 
 
 @router.get("/ranking")
 async def get_evaluation_ranking(
-    org_id: Optional[int] = Query(None, description="按组织筛选"),
+    org_id: OrgSelection = None,
     latest: bool = False,
     period_start: Optional[str] = Query(None, description="评价周期，如 2026-01-01"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """党员综合评价排名（赛题【用户期望】管理端清单里的那一项）。
-
-     支部书记只会拿到**本支部党员**的排名 —— 这是 `effective_org` 那一行的作用。
-    """
-    effective_org = scope_org if scope_org is not None else org_id
+    """按同一授权范围筛选报告、可选周期及参与排名的学员。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
     return await statistics_service.get_evaluation_ranking(
         db, org_id=effective_org, period_start=period_start, latest=latest, page=page, size=size
     )
@@ -259,19 +230,10 @@ async def save_eval_weights_api(
 @router.get("/ranking/report/{log_id}")
 async def get_evaluation_report(
     log_id: int,
+    org_id: OrgSelection = None,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(get_current_admin),
-    scope_org: int | None = Depends(get_admin_or_scope_org),
+    current_user=Depends(get_current_admin),
 ):
-    """按报告 id 取某一份 AI 评价报告的完整内容（排名页「看报告 →」用）。
-
-     为什么加在 statistics 而不是 ai 下：
-        调用方是**管理后台的数据统计页**，和 ranking 是一对（ranking 给 id，这里按 id 取），
-        放同一个 router 里权限写法也一致。
-
-     **这里不能写 `scope_org if ... else org_id`** —— 本接口没有 org_id 参数，
-        `scope_org` 就是唯一的归属依据。支部书记的 scope_org 是他自己的支部，
-        service 里会校验"报告主人是否属于该支部"，不属于就当作**不存在**
-        （而不是报"你没权限"，避免泄露"这份报告存在"这个信息）。
-    """
-    return await statistics_service.get_evaluation_report(db, log_id, org_id=scope_org)
+    """报告所属学员必须在当前筛选范围内，范围外的报告视为不存在。"""
+    effective_org = await resolve_org_filter(db, current_user, org_id)
+    return await statistics_service.get_evaluation_report(db, log_id, org_id=effective_org)

@@ -97,7 +97,7 @@ function StudentTable({ orgId, query, onPage, onOpen }: {
   )
 }
 
-export default function StudentLearning({ orgId }: { orgId?: number }) {
+export default function StudentLearning({ orgId, scope }: { orgId?: number; scope: string }) {
   const [query, setQuery] = useState<Query>({ keyword: '', page: 1, size: 20 })
   const [selected, setSelected] = useState<StudentStats | null>(null)
   return (
@@ -124,7 +124,7 @@ export default function StudentLearning({ orgId }: { orgId?: number }) {
         onOpen={setSelected}
       />
       <Drawer
-        title={selected && `${studentName(selected)}的学习与考试详情`}
+        title={selected && `${studentName(selected)}的学习与考试详情 · ${scope}`}
         open={selected !== null}
         width="min(960px, 100vw)"
         rootClassName="student-drawer"

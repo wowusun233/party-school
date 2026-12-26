@@ -1,5 +1,6 @@
 /* 关怀模式(适老化)主题:页面根元素挂 "care care-fs-N" 时生效 */
 @import "care-mode.wxss";
+@import "components/learning-entry.wxss";
 
 /* 全站字体：系统自带的宋体
    iOS Songti SC / Windows 与多数安卓 SimSun / 其余兜底 serif。

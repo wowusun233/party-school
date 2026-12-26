@@ -2,6 +2,7 @@
 
 from typing import AsyncGenerator
 
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -103,8 +104,6 @@ async def _migrate_add_columns() -> None:
     已知限制:SQLite 旧库的 ALTER 无法附加 FK 约束,新增列无 DB 级外键,
     由服务层校验保证(与 test_assignments.assignee_id 的多态设计一致)。
     """
-    from sqlalchemy import inspect
-
     async with engine.begin() as conn:
         def _sync(sync_conn):
             inspector = inspect(sync_conn)
@@ -125,6 +124,19 @@ async def _migrate_add_columns() -> None:
                     print(f"   [OK]结构迁移: {table} 新增列 {col_name}")
 
         await conn.run_sync(_sync)
+
+
+async def ensure_adaptive_tables(*, existing_only: bool = False) -> None:
+    """补齐修订与智能学习的关联表，保留原题库和全部历史数据。"""
+    from app.models import ADAPTIVE_MODELS, PolicyRevision, QuestionRevision, RevisionStudy
+
+    models = (PolicyRevision, QuestionRevision, RevisionStudy, *ADAPTIVE_MODELS)
+    async with engine.begin() as conn:
+        if existing_only:
+            names = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
+            if not {"questions", "users", "learning_contents", "exam_papers"} <= names:
+                return
+        await conn.run_sync(Base.metadata.create_all, tables=[m.__table__ for m in models], checkfirst=True)
 
 
 async def init_db() -> None:

@@ -1,0 +1,16 @@
+<template name="adaptiveEntry">
+  <navigator url="/subpkg-learning/adaptive/index" class="{{careMode ? 'big-card' : practice ? 'practice-entry' : 'review-entry'}}">
+    <block wx:if="{{careMode}}">
+      <view class="big-label">查看知识点，按掌握情况练习和复习</view>
+      <view class="{{practice ? 'big-btn ghost' : 'big-btn'}}">我的学习路径</view>
+    </block>
+    <block wx:else>
+      <image wx:if="{{practice}}" class="practice-icon" src="/images/icons/ic_learning.png" mode="aspectFit" />
+      <view class="{{practice ? 'practice-info' : 'review-entry-main'}}">
+        <text class="{{practice ? 'practice-title' : 'review-entry-title'}}">我的学习路径</text>
+        <text class="{{practice ? 'practice-desc' : 'review-entry-sub'}}">查看知识点，按掌握情况练习和复习</text>
+      </view>
+      <text class="{{practice ? 'practice-arrow' : 'review-entry-arrow'}}" aria-hidden="true">{{practice ? '>' : '›'}}</text>
+    </block>
+  </navigator>
+</template>

@@ -132,3 +132,12 @@
   .dashboard-shortcuts a { flex-basis: max(41%, 4.4em) }
   .dashboard-shortcuts nav:has(> :nth-child(5)) a { flex-basis: max(26%, 4.4em) }
 }
+
+.dashboard-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 100%;
+}
+.dashboard-scope > * { max-width: 100% }

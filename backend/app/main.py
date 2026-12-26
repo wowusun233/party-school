@@ -23,6 +23,10 @@ async def lifespan(app: FastAPI):
         async with AsyncSessionLocal() as session:
             await seed_data(session)
         print("   [OK] 种子数据已就绪")
+    elif settings.DATABASE_URL.startswith("sqlite"):
+        # 本地旧库关闭调试后也需要读取题目修订状态。仅补齐关联表，不写入种子数据。
+        from app.database import ensure_adaptive_tables
+        await ensure_adaptive_tables(existing_only=True)
     # 清理过期的语音合成缓存(关怀模式朗读功能,保留 7 天)
     from app.api.v1.tts import cleanup_tts_cache
     cleanup_tts_cache()

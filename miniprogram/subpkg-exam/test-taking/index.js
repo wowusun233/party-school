@@ -1,4 +1,5 @@
 const api = require('../../services/api')
+const { questionOptions, answerKeys } = require('../../utils/question-options')
 const { streamNdjson } = require('../../utils/stream')
 const tts = require('../../utils/tts')
 const careModeUtil = require('../../utils/care-mode')
@@ -18,6 +19,8 @@ Page({
     attemptId: '',
     mode: '',          // 'practice' or '' (normal exam)
     questions: [],
+    practiceMessage: '',
+    examMessage: '',
     currentIndex: 0,
     currentQuestion: null,
     answers: {},       // { questionId: answerValue }
@@ -66,27 +69,28 @@ Page({
 
   // ===== Practice Mode =====
   async loadPracticeQuestions() {
+    if (this._loadingPractice || this.data.questions.length) return
+    this._loadingPractice = true
+    this.setData({ practiceMessage: '' })
     try {
       const res = await api.getRandomQuestions(100)
       const rawQuestions = res.data || res || []
+      if (!rawQuestions.length) {
+        this.setData({ practiceMessage: '暂无可用练习题，请稍后再试。' })
+        return
+      }
       const questions = rawQuestions.map(q => {
-        const optionMap = q.options || {}
-        // 练习专用接口会返回 correct_answer / analysis，用于「查看对错」
-        const correctKeys = String(q.correct_answer || '')
-          .split(',')
-          .map(s => s.trim())
-          .filter(Boolean)
+        const options = questionOptions(q)
+        const correctKeys = answerKeys(q.correct_answer, q.question_type, options)
         return {
           ...q,
           question_type: q.question_type || 'single_choice',
           stem: q.stem || '',
-          options: withLabels(Object.keys(optionMap).map(k => ({ key: k, text: optionMap[k] }))),
-          // 字母(_label)必须进数据:WXML 的 `{{getOptionLabel(optIdx)}}` 真机不显示(2026-10-01 真机截图)
-          _options: withLabels(Object.keys(optionMap).map(k => ({
-            key: k,
-            text: optionMap[k],
+          options: withLabels(options),
+          _options: withLabels(options.map(o => ({
+            ...o,
             _selected: false,
-            _isCorrect: correctKeys.indexOf(k) > -1,
+            _isCorrect: correctKeys.includes(o.key),
           }))),
         }
       })
@@ -97,11 +101,14 @@ Page({
       })
       this.maybeAutoRead()
     } catch (e) {
-      wx.showToast({ title: '加载题目失败', icon: 'none' })
+      this.setData({ practiceMessage: '加载练习题失败，请重试。' })
+    } finally {
+      this._loadingPractice = false
     }
   },
 
   onUnload() {
+    this._unloaded = true
     this.stopTimer()
     this.closeAnalysis()
     tts.stopAll()   // 关怀模式读题语音:离开页面必须停止
@@ -119,81 +126,69 @@ Page({
   },
 
   async loadQuestions() {
+    if (this._loadingExam || this.data.questions.length) return
+    this._loadingExam = true
+    this.setData({ examMessage: '' })
     try {
-      // Get questions from globalData (passed by test-start page via startTest response)
+      // 新领试卷只取一次。再次进入必须读当前用户的原答卷，不能重新开考或复用旧进度。
+      const { testId, attemptId } = this.data
       const app = getApp()
-      const examData = app.globalData.currentExam
-
-      let questions = []
-      let remainingSeconds = 0
-
-      if (examData && String(examData.attemptId) === String(this.data.attemptId) && examData.questions && examData.questions.length > 0) {
-        questions = examData.questions
-        if (examData.duration_minutes) {
-          const now = Date.now()
-          const startTime = new Date(examData.start_time).getTime()
-          const endTime = startTime + examData.duration_minutes * 60 * 1000
-          remainingSeconds = Math.max(0, Math.floor((endTime - now) / 1000))
+      let exam = app.globalData.currentExam
+      if (exam && String(exam.attemptId) === String(attemptId) &&
+          String(exam.testId) === String(testId) && exam.questions && exam.questions.length) {
+        app.globalData.currentExam = null
+      } else {
+        const res = await api.getAttempts(testId)
+        if (this._unloaded) return
+        const attempts = res.items || res.data || res
+        exam = attempts.find(a => String(a.id || a.attempt_id) === String(attemptId) &&
+          (a.test_id == null || String(a.test_id) === String(testId)))
+        if (exam && (exam.status === 'submitted' || exam.status === 'graded')) {
+          wx.redirectTo({ url: `/subpkg-exam/test-result/index?test_id=${testId}&attempt_id=${attemptId}` })
+          return
+        }
+        if (!exam || exam.status !== 'in_progress' || !exam.questions || !exam.questions.length) {
+          this.setData({ examMessage: '未找到可继续的答卷，请返回考试中心查看。' })
+          return
         }
       }
 
-      // Fallback: if globalData not available (e.g. page reloaded), try starting a fresh attempt
-      if (!questions.length) {
-        try {
-          const startRes = await api.startTest(this.data.testId)
-          const attempt = startRes.data || startRes
-          if (attempt.questions && attempt.questions.length > 0) {
-            questions = attempt.questions
-            this.setData({ attemptId: String(attempt.attempt_id || attempt.id) })
-            if (attempt.duration_minutes) {
-              const now = Date.now()
-              const startTime = new Date(attempt.start_time).getTime()
-              const endTime = startTime + attempt.duration_minutes * 60 * 1000
-              remainingSeconds = Math.max(0, Math.floor((endTime - now) / 1000))
-            }
-          }
-        } catch (e) {
-          // startTest failed (e.g. max attempts) — try loading from attempts API
-          const res = await api.getAttempts(this.data.testId)
-          const attempts = res.items || res.data || res || []
-          const attempt = attempts.find(a => String(a.id) === String(this.data.attemptId))
-          if (attempt && attempt.questions) {
-            questions = attempt.questions
-          }
+      const answers = {}
+      const markedQuestions = {}
+      const questions = exam.questions.map(q => {
+        const type = q.question_type || q.type || 'single_choice'
+        const opts = questionOptions(q)
+        const keys = answerKeys(q.user_answer, type, opts)
+        if (keys.length) {
+          answers[q.id] = type === 'multi_choice' || type === 'multi' ? keys : keys[0]
+          markedQuestions[q.id] = true
         }
-      }
-
-      if (!questions.length) {
-        wx.showToast({ title: '加载试题失败，请返回重试', icon: 'none' })
-        this.setData({ loading: false })
-        return
-      }
-
-      // Normalize question format and pre-compute _options for WXML rendering
-      questions = questions.map(q => ({
-        ...q,
-        question_type: q.question_type || q.type || 'single_choice',
-        stem: q.stem || q.content || q.question || '',
-        // 选项统一带 _label:WXML 里 `{{item._label}}` 是唯一字母来源(表达式那条路真机不显示)
-        options: withLabels((q.options || q.choices || []).map(o => ({ ...o, _selected: false }))),
-        _options: withLabels((q.options || q.choices || []).map(o => ({ ...o, _selected: false }))),
-        score: q.score || 0
-      }))
-
-      this.setData({
-        questions,
-        questionCount: questions.length,
-        currentQuestion: questions[0],
-        remainingSeconds,
-        timerText: this.formatTimer(remainingSeconds)
+        // 按原卷选项顺序展示，只恢复本人已保存的选择。
+        return {
+          id: q.id, question_type: type, stem: q.stem || q.content || q.question || '',
+          options: withLabels(opts),
+          _options: withLabels(opts.map(o => ({ ...o, _selected: keys.includes(o.key) }))),
+          score: q.score || 0
+        }
       })
+      const firstBlank = questions.findIndex(q => !markedQuestions[q.id])
+      const currentIndex = firstBlank < 0 ? 0 : firstBlank
+      this._deadline = exam.end_time_limit ? Date.parse(exam.end_time_limit) :
+        exam.duration_minutes ? Date.parse(exam.start_time) + exam.duration_minutes * 60000 : 0
+      if (!Number.isFinite(this._deadline)) throw Error('无效的考试时间')
+      const remainingSeconds = Math.max(0, Math.ceil((this._deadline - Date.now()) / 1000))
+      this.setData({
+        questions, answers, markedQuestions, answeredCount: Object.keys(answers).length,
+        questionCount: questions.length, currentIndex, currentQuestion: questions[currentIndex],
+        remainingSeconds, timerText: this.formatTimer(remainingSeconds)
+      })
+      if (this._deadline && !remainingSeconds) return this.autoSubmit()
       this.maybeAutoRead()
-
-      if (remainingSeconds > 0) {
-        this.startTimer()
-      }
+      if (remainingSeconds > 0) this.startTimer()
     } catch (e) {
-      wx.showToast({ title: '加载试题失败', icon: 'none' })
+      if (!this._unloaded) this.setData({ examMessage: '加载答卷失败，请重试。' })
+    } finally {
+      this._loadingExam = false
     }
   },
 
@@ -210,7 +205,7 @@ Page({
   startTimer() {
     this.stopTimer()
     this.timerInterval = setInterval(() => {
-      let remaining = this.data.remainingSeconds - 1
+      let remaining = this._deadline ? Math.ceil((this._deadline - Date.now()) / 1000) : this.data.remainingSeconds - 1
       if (remaining <= 0) {
         remaining = 0
         this.stopTimer()
@@ -353,10 +348,7 @@ Page({
     if (!question || this.data.mode !== 'practice') return
 
     const ans = this.data.answers[question.id]
-    const correctKeys = String(question.correct_answer || '')
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean)
+    const correctKeys = answerKeys(question.correct_answer, question.question_type, question.options)
     // 兜底：后端若未返回答案（例如服务未更新），不要显示「回答错误，正确答案：」这种空话
     if (!correctKeys.length) {
       wx.showToast({ title: '这道题暂未返回答案，请稍后再试', icon: 'none' })
@@ -487,6 +479,7 @@ Page({
 
   // Answer Handling
   onAnswerTap(e) {
+    if (this._deadline && Date.now() >= this._deadline) return
     const question = this.data.currentQuestion
     if (!question) return
 
@@ -586,6 +579,7 @@ Page({
 
   // Submit Test / Practice
   onConfirmSubmit() {
+    if (!this.data.questions.length) return
     const unanswered = this.data.questionCount - this.data.answeredCount
 
     if (this.data.mode === 'practice') {
@@ -605,7 +599,7 @@ Page({
   },
 
   async submitPractice() {
-    if (this.data.submitting) return
+    if (this.data.submitting || !this.data.questions.length) return
     this.setData({ submitting: true })
     try {
       const formatted = {}
@@ -622,6 +616,18 @@ Page({
       wx.redirectTo({ url: '/subpkg-exam/test-result/index?mode=practice' })
     } catch (e) {
       this.setData({ submitting: false })
+      if (e.statusCode === 409) {
+        wx.showModal({
+          title: '练习题已更新',
+          content: (e.message || '本次练习含已停用的题目。') + '\n重新练习会换一组题，当前作答不会计入成绩。',
+          confirmText: '重新练习',
+          cancelText: '暂不重开',
+          success: res => {
+            if (res.confirm) wx.redirectTo({ url: '/subpkg-exam/test-taking/index?mode=practice' })
+          }
+        })
+        return
+      }
       wx.showToast({ title: '提交失败: ' + (e.message || ''), icon: 'none' })
     }
   },

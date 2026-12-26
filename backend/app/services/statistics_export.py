@@ -82,7 +82,7 @@ def build_workbook(scope, scoped, overview, learning, exams, students) -> bytes:
     metrics = [
         ("学员总数", overview["total_users"], "在用党员和支部书记，按人去重"),
         ("近30天活跃学员", overview["active_users"], "近30天有有效学习记录的学员，按人去重"),
-        ("已发布学习内容", overview["total_contents"], "本组织可学习的已发布内容" if scoped else "全校已发布内容"),
+        ("已发布学习内容", overview["total_contents"], "公共内容和范围内组织获分配的已发布内容，按内容去重" if scoped else "全校已发布内容"),
         ("学习记录完成率", _percent(overview["completion_rate"]) if has_records else None,
          "已完成记录数 ÷ 学习记录总数"),
         ("人均学习时长（秒）", overview["avg_study_seconds"] if has_records else None,
@@ -93,7 +93,7 @@ def build_workbook(scope, scoped, overview, learning, exams, students) -> bytes:
     ]
     for label, value, note in metrics:
         _row(summary, [label, value, note], formats={2: "0.00%"} if label.endswith("率") else None)
-    _row(summary, ["学员概况", "应学完成率", "按必修任务中的内容去重，只计算对应任务下的完成记录。"])
+    _row(summary, ["学员概况", "应学完成率", "按学员直属组织的必修内容去重，只计算对应任务下的完成记录。"])
     _row(summary, ["导出时间（北京时间）", datetime.now(BJ).replace(tzinfo=None, microsecond=0),
                    "“—”表示暂无数据或无对应记录。所有时间采用北京时间。"])
 

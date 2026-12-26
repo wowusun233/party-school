@@ -1,3 +1,4 @@
+<import src="../../components/adaptive-entry.wxml" />
 <view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="考试中心" show-back="{{careMode}}" />
 
@@ -14,10 +15,12 @@
       <view class="big-label">想练一练</view>
       <view class="big-btn ghost" style="margin-top: 24rpx;" bindtap="onPractice">随机练习 100 题</view>
     </view>
+    <template is="adaptiveEntry" data="{{careMode: careMode, practice: true}}" />
   </block>
 
   <!-- ═══════════ 标准模式（原内容，一字未改） ═══════════ -->
   <block wx:else>
+  <template is="adaptiveEntry" data="{{careMode: careMode, practice: true}}" />
   <!-- Practice Entry -->
   <view class="practice-entry" bindtap="onPractice">
     <image class="practice-icon" src="/images/icons/ic_practice.png" mode="aspectFit" />
@@ -58,7 +61,10 @@
           <text class="test-meta">及格: {{item.pass_score || 0}}分</text>
         </view>
         <!-- Score info (only when attempted) -->
-        <view class="test-score-row" wx:if="{{item.attempt_count > 0}}">
+        <view class="test-score-row" wx:if="{{item.in_progress_attempt_id}}">
+          <text class="test-score-label">已开始，可继续答题</text>
+        </view>
+        <view class="test-score-row" wx:elif="{{item.attempt_count > 0}}">
           <text class="test-score-label">我的成绩</text>
           <text class="test-score-value {{item.best_score >= item.pass_score ? 'passed' : 'failed'}}">{{item.best_score || 0}}分</text>
           <text class="tag tag-status {{item.best_score >= item.pass_score ? 'tag-done' : 'tag-failed'}}">{{item.best_score >= item.pass_score ? '已通过' : '未通过'}}</text>

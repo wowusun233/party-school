@@ -1,0 +1,38 @@
+.rev-comparison, .rev-pair {
+  color: #20364f;
+  font-size: var(--care-size, 15px);
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.rev-comparison {
+  border: 1px solid #d2e0ed;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.rev-pair {
+  display: grid;
+  grid-template-columns: minmax(5em, .44fr) minmax(0, 2fr) minmax(0, 2fr);
+  background: white;
+}
+.rev-pair + .rev-pair { border-top: 1px solid #dce6ef }
+.rev-field, .rev-side { padding: .72em .9em }
+.rev-field { font-weight: 600; background: #f2f6fb; color: #244562 }
+.rev-field strong { display: block; color: #964410; font-size: .9em }
+.rev-side { min-width: 0; border-left: 1px solid #e2ebf4; white-space: pre-wrap }
+.rev-side-name { display: block; color: #435f78; font-size: .9em; font-weight: 600; margin-bottom: .18em }
+.rev-side del { background: #ffe3df; color: #962326; text-decoration: line-through }
+.rev-side ins { background: #cdf2de; color: #115539; text-decoration: underline; text-underline-offset: 3px; font-weight: 600 }
+.rev-key-change .rev-field { background: #ffefca }
+.rev-key-change .rev-side { font-weight: bold; background: #fffaf1 }
+@media (max-width: 730px) {
+  .rev-pair { grid-template-columns: minmax(0, 1fr) }
+  .rev-side { border: 0 }
+  .rev-side + .rev-side { border-top: 1px dashed #c9d8e4 }
+  .rev-field strong { display: inline; margin-left: .8em }
+}
+body[data-care^="large"] .rev-pair { grid-template-columns: repeat(2,minmax(0,1fr)) }
+body[data-care^="large"] .rev-field { grid-column: 1 / -1 }
+body[data-care^="large"] .rev-field strong { display: inline; margin-left: .8em }
+@media (max-width: 900px) {
+  body[data-care^="large"] .rev-pair { grid-template-columns: minmax(0,1fr) }
+}

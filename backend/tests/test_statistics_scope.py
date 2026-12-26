@@ -1,16 +1,4 @@
-"""支部书记数据隔离测试（越权漏洞回归）。
-
-背景：技术服务商明确回复「支部书记**不可以**查看其他支部的统计数据」。
-但原实现里 `statistics.py` 只对**汇总数字**做了 `scope_org`，
-三个"按组织分组"的辅助函数**压根不收 org_id**，于是响应体里
-`completion_by_org` / `duration_by_org` / `pass_rate_by_org`
-**带着全部支部的数据** —— 前端画不画都挡不住，打开开发者工具就能读到。
-
-这组测试锁住修复：**这三个函数必须接受 org_id，并且在没有 org_id 时必须报错路径清晰。**
- 这里不用 DB（本项目 conftest 无 DB fixture）——
-   用 inspect 检查签名 + 源码，属于"契约测试"：
-   只要有人把 org_id 参数删掉、或者调用方忘了传，这里就会红。
-"""
+"""组织分组明细与汇总必须使用同一个组织过滤条件。运行时覆盖见 test_statistics_subtree。"""
 
 import inspect
 import re
@@ -66,15 +54,15 @@ class TestHelpersActuallyFilter:
 
     def test_completion_filters_by_org(self):
         body = self._body("_get_completion_by_org")
-        assert "User.org_id == org_id" in body, "收了 org_id 却没用它过滤 —— 等于没修"
+        assert "org_match(User.org_id, org_id)" in body, "收了 org_id 却没用它过滤 —— 等于没修"
 
     def test_duration_filters_by_org(self):
         body = self._body("_get_duration_by_org")
-        assert "User.org_id == org_id" in body, "收了 org_id 却没用它过滤"
+        assert "org_match(User.org_id, org_id)" in body, "收了 org_id 却没用它过滤"
 
     def test_pass_rate_filters_by_org(self):
         body = self._body("_get_pass_rate_by_org")
-        assert "User.org_id == org_id" in body, "收了 org_id 却没用它过滤"
+        assert "org_match(User.org_id, org_id)" in body, "收了 org_id 却没用它过滤"
 
     def test_all_filter_inside_a_none_guard(self):
         """必须是 `if org_id is not None:` 守卫 —— 无条件过滤会让管理员也只看到 1 个支部。"""

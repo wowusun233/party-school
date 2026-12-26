@@ -59,7 +59,15 @@ from app.models.ai_log import (
 from app.models.ai_eval_weight import AiEvalWeightConfig, DEFAULT_WEIGHTS
 from app.models.knowledge import ContentChunk, ContentEmbedding
 
+from app.models.adaptive import (
+    ADAPTIVE_MODELS, AdaptiveRun, KnowledgePoint, PointQuestion, PointMaterial, PointPrerequisite,
+    QuestionTransition,
+)
+from app.models.policy import PolicyRevision, QuestionRevision, RevisionStudy
+
 __all__ = [
+    *(model.__name__ for model in ADAPTIVE_MODELS),
+    "PolicyRevision", "QuestionRevision", "RevisionStudy",
     # Organization
     "Organization",
     "OrgType",
@@ -126,6 +134,8 @@ __all__ = [
 
 # All table names for reference
 ALL_TABLE_NAMES = [
+    *(model.__tablename__ for model in ADAPTIVE_MODELS),
+    "policy_revisions", "question_revisions", "revision_studies",
     "organizations",
     "users",
     "content_categories",

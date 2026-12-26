@@ -19,6 +19,8 @@ from app.models.test_result import (
     TestResult,
 )
 from app.repositories.base import BaseRepository
+from app.services.paper_service import check_paper_questions
+from app.services.org_scope import OrgFilter, scope_ids
 
 
 # ── Internal helpers ────────────────────────────────────────────────────────────
@@ -58,16 +60,26 @@ def exam_window_state(
 def _normalize_options(raw: Any) -> list[dict[str, str]]:
     """Normalize question options to [{key, text}] format regardless of DB storage."""
     if isinstance(raw, dict):
-        return [{"key": k, "text": v} for k, v in raw.items()]
+        return [{"key": str(k), "text": str(v.get("text", "") if isinstance(v, dict) else v)}
+                for k, v in raw.items()]
     if isinstance(raw, list):
         result = []
         for o in raw:
-            if isinstance(o, dict):
-                result.append(o)
+            if isinstance(o, dict) and "key" in o:
+                # 旧库选项可能还含标记和解析，只展示选项键和正文。
+                result.append({"key": str(o["key"]), "text": str(o.get("text", ""))})
             elif isinstance(o, str):
                 result.append({"key": o, "text": o})
         return result
     return []
+
+
+def _attempt_options(raw: Any, option_order: str | None) -> list[dict[str, str]]:
+    options = _normalize_options(raw)
+    if not option_order:
+        return options
+    by_key = {o["key"]: o for o in options}
+    return [by_key[k] for k in option_order.split(",") if k in by_key]
 
 
 def _shuffled_option_keys(question: Any) -> str | None:
@@ -104,14 +116,14 @@ def _compare_answer(user_answer: str, correct_answer: str, question_type: str, o
     need to map through the options to compare correctly.
     """
     if question_type == "true_false":
-        if options and isinstance(options, dict):
-            option_keys = list(options.keys())
-            # If options use letter keys (A, B), map user's key to the meaning
-            if option_keys and option_keys[0] in ('A', 'B', 'C', 'D'):
-                user_val = options.get(user_answer, user_answer)
-                return str(user_val).strip() == str(correct_answer).strip()
-        # Fallback: direct comparison (both sides are Chinese text)
-        return str(user_answer).strip() == str(correct_answer).strip()
+        labels = {str(o["key"]): str(o["text"]).strip() for o in _normalize_options(options)}
+
+        def meaning(value):
+            key = str(value).strip().upper()
+            label = labels.get(key, key)
+            return {"A": "正确", "B": "错误", "对": "正确", "错": "错误"}.get(label, label)
+
+        return bool(user_answer.strip()) and meaning(user_answer) == meaning(correct_answer)
 
     if question_type == "multi_choice":
         # Multi-choice: handle both comma-separated ("A,B,D") and concatenated ("ABD") formats
@@ -150,6 +162,20 @@ async def start_attempt(
 
     if test.status != TestStatusEnum.published:
         raise BadRequestException("考试未发布，无法开始答题")
+
+    if test.test_type == "formal_exam":
+        from app.models.test import TestAssignment
+        from app.models.user import User
+
+        # 与本人考试列表一致，只认个人指派或直属组织指派。保留无分配的历史场次。
+        recipients = select(TestAssignment.id).where(TestAssignment.test_id == test_id)
+        own_org = select(User.org_id).where(User.id == user_id, User.org_id.is_not(None))
+        assigned = recipients.where(
+            ((TestAssignment.assignee_type == "user") & (TestAssignment.assignee_id == user_id))
+            | ((TestAssignment.assignee_type == "org") & TestAssignment.assignee_id.in_(own_org))
+        )
+        if not await db.scalar(select(~recipients.exists() | assigned.exists())):
+            raise ForbiddenException("本场考试未分配给您或您的直属组织")
 
     now = datetime.now(timezone.utc)
     window = exam_window_state(test.start_time, test.end_time, now)
@@ -206,9 +232,18 @@ async def start_attempt(
             select(ExamPaper).options(paper_options).where(ExamPaper.id == test.paper_id)
         )
         single = paper_result.scalar_one_or_none()
-        if single is None:
-            raise NotFoundException("试卷不存在")
+        if single is None or single.status == PaperStatusEnum.archived:
+            raise NotFoundException("试卷不存在或已归档")
         candidates = [single]
+
+    # 按整场正式考试冻结题版，不能只看当前学员或随机领到的这一套。
+    started = test.test_type == "formal_exam" and await db.scalar(
+        select(TestResult.id).where(
+            TestResult.test_id == test_id, TestResult.start_time.is_not(None)
+        ).limit(1)
+    )
+    if not started:
+        await check_paper_questions(db, [p.id for p in candidates])
 
     # 优先发该生本次考试未领过的卷(重考换卷);超过套数时随机兜底(与超星一致)
     used_result = await db.execute(
@@ -252,18 +287,13 @@ async def start_attempt(
             option_order = (
                 _shuffled_option_keys(pq.question) if paper.shuffle_options else None
             )
-            options = _normalize_options(pq.question.options)
-            if option_order:
-                by_key = {o["key"]: o for o in options}
-                options = [by_key[k] for k in option_order.split(",") if k in by_key]
-
             questions.append({
                 "id": pq.question.id,
                 "question_type": pq.question.question_type.value
                 if hasattr(pq.question.question_type, "value")
                 else pq.question.question_type,
-                "stem": pq.question.stem,
-                "options": options,
+                "stem": pq.question.stem or "",
+                "options": _attempt_options(pq.question.options, option_order),
                 "sort_order": idx,
             })
 
@@ -279,11 +309,7 @@ async def start_attempt(
 
     await db.commit()
 
-    end_time_limit = None
-    if paper.duration_minutes:
-        from datetime import timedelta
-
-        end_time_limit = now + timedelta(minutes=paper.duration_minutes)
+    end_time_limit = now + timedelta(minutes=paper.duration_minutes) if paper.duration_minutes else None
 
     return {
         "attempt_id": test_result.id,
@@ -297,6 +323,53 @@ async def start_attempt(
     }
 
 
+async def list_attempts(db: AsyncSession, test_id: int, user_id: int) -> list[dict]:
+    """仅恢复本人的原始领卷，绝不重新抽题、打乱选项或增加考试次数。"""
+    query = (
+        select(TestResult, Test.title, ExamPaper.duration_minutes, ExamPaper.title)
+        .join(Test, Test.id == TestResult.test_id)
+        .outerjoin(ExamPaper, ExamPaper.id == func.coalesce(TestResult.paper_id, Test.paper_id))
+        .where(TestResult.test_id == test_id, TestResult.user_id == user_id)
+        .order_by(TestResult.created_at.desc(), TestResult.id.desc())
+    )
+    items = []
+    pending = {}
+    for attempt, title, minutes, paper_title in await db.execute(query):
+        started = attempt.start_time
+        if started and started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        submitted = attempt.status in (ResultStatusEnum.submitted, ResultStatusEnum.graded)
+        item = dict(
+            id=attempt.id, attempt_id=attempt.id, test_id=test_id, test_title=title, user_id=user_id,
+            paper_id=attempt.paper_id, paper_title=paper_title, status=attempt.status,
+            attempt_number=attempt.attempt_number, created_at=attempt.created_at,
+            start_time=started, duration_minutes=minutes or 0,
+            end_time_limit=started + timedelta(minutes=minutes) if started and minutes else None,
+            submit_time=attempt.submit_time, total_score=attempt.total_score if submitted else None,
+            max_score=attempt.max_score, is_passed=attempt.is_passed if submitted else None, questions=[],
+        )
+        items.append(item)
+        if attempt.status == ResultStatusEnum.in_progress:
+            pending[attempt.id] = item["questions"]
+    if pending:
+        # 答题占位行记录当时的题号、题序、选项顺序。修订后仍按原题号读取，查询不取标准答案。
+        questions = (
+            select(TestAnswer.result_id, TestAnswer.question_id, TestAnswer.sort_order,
+                   TestAnswer.option_order, TestAnswer.user_answer, Question.question_type,
+                   Question.stem, Question.options)
+            .join(Question, Question.id == TestAnswer.question_id)
+            .where(TestAnswer.result_id.in_(pending))
+            .order_by(TestAnswer.result_id, TestAnswer.sort_order, TestAnswer.id)
+        )
+        for row in await db.execute(questions):
+            pending[row.result_id].append(dict(
+                id=row.question_id, sort_order=row.sort_order, question_type=row.question_type,
+                stem=row.stem or "", options=_attempt_options(row.options, row.option_order),
+                user_answer=row.user_answer,
+            ))
+    return items
+
+
 async def submit_answer(
     db: AsyncSession,
     attempt_id: int,
@@ -304,7 +377,12 @@ async def submit_answer(
     user_answer: str,
 ) -> dict[str, Any]:
     """Submit or update an answer for a single question within an attempt."""
-    # Find or create answer
+    # start_attempt 已按本次领到的试卷建立占位记录。禁止补入新版题或重判历史作答。
+    attempt = await BaseRepository.get_by_id(db, TestResult, attempt_id)
+    if attempt is None:
+        raise NotFoundException("答题记录不存在")
+    if attempt.status != ResultStatusEnum.in_progress:
+        raise BadRequestException("已提交的考试无法修改答案")
     result = await db.execute(
         select(TestAnswer).where(
             TestAnswer.result_id == attempt_id,
@@ -314,21 +392,8 @@ async def submit_answer(
     answer = result.scalar_one_or_none()
 
     if answer is None:
-        # Check attempt exists
-        test_result = await BaseRepository.get_by_id(db, TestResult, attempt_id)
-        if test_result is None:
-            raise NotFoundException("答题记录不存在")
-        if test_result.status != ResultStatusEnum.in_progress:
-            raise BadRequestException("已提交的考试无法修改答案")
-
-        answer = TestAnswer(
-            result_id=attempt_id,
-            question_id=question_id,
-            user_answer=user_answer,
-        )
-        db.add(answer)
-    else:
-        answer.user_answer = user_answer
+        raise BadRequestException("该试题不在本次领取的试卷中")
+    answer.user_answer = user_answer
 
     await db.flush()
 
@@ -547,28 +612,80 @@ async def get_my_results(
     )
 
 
+def _exam_results_query(test_id: int, scope_org_ids: set[int] | None):
+    """成绩列表和导出共用过滤与稳定排序，避免同分记录在翻页时重复。"""
+    from app.models.user import User
+
+    query = (select(TestResult).select_from(TestResult).outerjoin(User, User.id == TestResult.user_id)
+             .where(TestResult.test_id == test_id)
+             .order_by(TestResult.total_score.desc(), TestResult.id))
+    if scope_org_ids is not None:
+        query = query.where(User.org_id.in_(scope_org_ids))
+    return query
+
+
 async def get_test_results(
     db: AsyncSession,
     test_id: int,
     params: PaginationParams,
+    *,
+    scope_org_ids: set[int] | None,
 ) -> dict[str, Any]:
-    """Admin view: return all results for a given test."""
+    """按考生当前组织收窄成绩范围。仅管理员传 None，空集合不返回任何成绩。"""
     from app.models.user import User
-    from app.models.organization import Organization
-    query = (
-        select(TestResult)
-        .options(
-            selectinload(TestResult.test),
-            selectinload(TestResult.user).selectinload(User.organization),
-            selectinload(TestResult.answers).selectinload(TestAnswer.question),
-        )
-        .where(TestResult.test_id == test_id)
-        .order_by(TestResult.total_score.desc())
-    )
 
-    return await paginate(
-        db=db,
-        query=query,
-        page=params.page,
-        page_size=params.page_size,
+    query = _exam_results_query(test_id, scope_org_ids).options(
+        selectinload(TestResult.test),
+        selectinload(TestResult.user).selectinload(User.organization),
+        selectinload(TestResult.answers).selectinload(TestAnswer.question),
     )
+    return await paginate(db=db, query=query, page=params.page, page_size=params.page_size)
+
+
+async def export_test_results(db: AsyncSession, test_id: int, selection: OrgFilter) -> bytes:
+    """仅取表格所需列，涵盖所有分页，不载入题目及答案。"""
+    from asyncio import to_thread
+
+    from app.models.organization import Organization
+    from app.models.user import User
+    from app.services.statistics_service import _export_scope
+
+    title = await db.scalar(select(Test.title).where(Test.id == test_id))
+    if title is None:
+        raise NotFoundException("考试不存在")
+    scope = await _export_scope(db, selection)
+    query = (_exam_results_query(test_id, scope_ids(selection))
+             .outerjoin(Organization, Organization.id == User.org_id)
+             .with_only_columns(
+                 TestResult.user_id, User.real_name, User.username, Organization.name.label("org_name"),
+                 TestResult.attempt_number, TestResult.total_score, TestResult.max_score,
+                 TestResult.is_passed, TestResult.status, TestResult.submit_time,
+             ))
+    rows = (await db.execute(query)).all()
+    return await to_thread(_result_workbook, title, scope, rows)
+
+
+def _result_workbook(title: str, scope: str, rows) -> bytes:
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    # 沿用统计报表的文本单元格写法，保留以等号开头的姓名、组织名等原文。
+    from app.services.statistics_export import _local_time, _row, _sheet
+
+    book = Workbook()
+    book.remove(book.active)
+    sheet = _sheet(book, "考试成绩", f"{title}  ·  {scope}", [14, 20, 30, 12, 12, 12, 16, 15, 26])
+    _row(sheet, ["学员编号", "学员姓名", "所属组织", "第几次答题", "得分", "满分",
+                 "是否通过", "答题状态", "提交时间（北京时间）"], header=True)
+    statuses = {"in_progress": "答题中", "submitted": "已提交", "graded": "已判分"}
+    for r in rows:
+        submitted = r.status in ("submitted", "graded")
+        passed = None if not submitted or r.is_passed is None else ("通过" if r.is_passed else "未通过")
+        _row(sheet, [r.user_id, r.real_name or r.username, r.org_name, r.attempt_number,
+                     r.total_score if submitted else None, r.max_score, passed, statuses[r.status],
+                     _local_time(r.submit_time.isoformat()) if r.submit_time else None])
+    sheet.auto_filter.ref = f"A2:I{sheet.max_row}"
+    stream = BytesIO()
+    book.save(stream)
+    return stream.getvalue()

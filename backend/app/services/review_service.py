@@ -25,6 +25,7 @@ from app.core.exceptions import BadRequestException, ConflictException, NotFound
 from app.models.learning_content import LearningContent
 from app.models.learning_record import LearningRecord, RecordStatusEnum
 from app.models.question import Question, QuestionCategory, QuestionStatusEnum
+from app.services.question_versions import available_question
 from app.models.review_item import (
     ReviewItem,
     ReviewOriginEnum,
@@ -225,7 +226,7 @@ def _source_exists():
         ((ReviewItem.source_type == ReviewSourceTypeEnum.content)
          & select(LearningContent.id).where(LearningContent.id == ReviewItem.source_id).exists())
         | ((ReviewItem.source_type == ReviewSourceTypeEnum.question)
-           & select(Question.id).where(Question.id == ReviewItem.source_id).exists())
+           & select(Question.id).where(Question.id == ReviewItem.source_id, available_question()).exists())
     )
 
 
@@ -296,7 +297,7 @@ async def get_today(
         if any(it.source_type == ReviewSourceTypeEnum.question and it.due_at <= now
                and it.status == ReviewStatusEnum.pending for it in due):
             candidates = (await db.execute(select(Question).where(
-                Question.status == QuestionStatusEnum.active, Question.id.not_in(answered),
+                available_question(), Question.id.not_in(answered),
                 Question.category_id.in_({q.category_id for q in questions.values() if q.category_id})
             ))).scalars().all()
 
@@ -410,7 +411,7 @@ async def _get_item(db: AsyncSession, user_id: int, item_id: int) -> ReviewItem:
     item = (
         await db.execute(
             select(ReviewItem).where(
-                ReviewItem.id == item_id, ReviewItem.user_id == user_id
+                ReviewItem.id == item_id, ReviewItem.user_id == user_id, _source_exists()
             ).with_for_update()
         )
     ).scalar_one_or_none()
@@ -480,7 +481,7 @@ async def submit_quiz(
 
     item = await _get_item(db, user_id, item_id)
     question = (
-        await db.execute(select(Question).where(Question.id == question_id))
+        await db.execute(select(Question).where(Question.id == question_id, available_question()))
     ).scalar_one_or_none()
     if question is None:
         raise NotFoundException("题目不存在")

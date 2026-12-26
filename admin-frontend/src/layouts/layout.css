@@ -261,6 +261,33 @@
   font-weight: 500;
 }
 
+/* 电脑端优先压缩间距。放大字号或窗口偏窄时，整行显示主导航。 */
+@media (min-width: 960px) {
+  .topbar-nav { flex-wrap: wrap }
+}
+@media (min-width: 960px) and (max-width: 1360px) {
+  .topbar.ant-layout-header { padding-inline: 18px; column-gap: 14px }
+  .topbar-nav { gap: 2px }
+  .nav-pill { padding-inline: 8px }
+}
+@media (min-width: 960px) and (max-width: 1180px) {
+  .topbar.ant-layout-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "brand controls" "nav nav";
+  }
+  .topbar-nav { justify-content: center }
+}
+
+.teaching-drawer .ant-drawer-body {
+  background: #f4f8fc;
+  padding: clamp(12px, 2.25vw, 32px);
+}
+.teaching-drawer .page-eyebrow { display: none }
+.teaching-drawer .page-head { align-items: center }
+.teaching-drawer .page-head > div:first-child { flex: 1 1 22em }
+.teaching-drawer .page-head-actions { gap: 8px }
+.teaching-drawer .ant-drawer-title { font-size: var(--care-size, 15px) }
+
 /* ── 内容区 ───────────────────────────────────────────── */
 .content-area.ant-layout-content {
   flex: 1 1 auto;
@@ -309,15 +336,15 @@
   }
 }
 
-/* 把导航放在独立一行，避免放大按钮后把「更多」挤出视口。 */
-@media (max-width: 1280px) {
-  body[data-care^="large"] .topbar.ant-layout-header {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "brand controls" "nav nav";
-    position: static;
-  }
+/* 关怀版将导航放在通栏里，避免大字号挤在品牌与辅助工具之间。 */
+body[data-care^="large"] .topbar.ant-layout-header {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "brand controls" "nav nav";
+  position: static;
 }
-@media (max-width: 950px) {
+body[data-care^="large"] .topbar-nav { justify-content: center }
+
+@media (max-width: 959px) {
   .topbar.ant-layout-header {
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas: "brand controls" "nav nav";

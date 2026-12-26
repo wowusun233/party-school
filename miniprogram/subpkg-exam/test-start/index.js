@@ -15,7 +15,8 @@ Page({
     // Attempt history
     attempts: [],
     attemptsLoading: false,
-    canRetry: false
+    canRetry: false,
+    resumeId: null
   },
 
   onLoad(options) {
@@ -34,6 +35,8 @@ Page({
     }
   },
 
+  loadTestInfo() { return this.loadAll(this.data.testId) },
+
   async loadAll(testId) {
     this.setData({ loading: true })
     try {
@@ -51,6 +54,7 @@ Page({
               : '不限时',
             durationText: test.duration_minutes ? `${test.duration_minutes}分钟` : '不限时'
           },
+          resumeId: test.in_progress_attempt_id || null,
           canRetry: (test.attempt_count || 0) < (test.max_attempts || 1),
           loading: false
         })
@@ -65,7 +69,7 @@ Page({
                 '，时长' + (test.duration_minutes ? test.duration_minutes + '分钟' : '不限时') +
                 '，及格分' + (test.pass_score || 0) + '分。'
             },
-            { text: '看好了就点下面的开始考试。' }
+            { text: test.in_progress_attempt_id ? '点击继续答题，恢复上次保存的进度。' : '看好了就点下面的开始考试。' }
           ]
         })
       } else {
@@ -101,7 +105,7 @@ Page({
         }))
 
       const testInfo = this.data.testInfo || {}
-      const attemptCount = testAttempts.length
+      const attemptCount = Math.max(testAttempts.length, testInfo.attempt_count || 0)
       const maxAttempts = testInfo.max_attempts || 1
       this.setData({
         attempts: testAttempts,
@@ -116,8 +120,12 @@ Page({
 
   async onStartTest() {
     const testId = this.data.testId
-    if (!testId) return
+    if (!testId || this.data.starting) return
 
+    if (this.data.resumeId) {
+      wx.redirectTo({ url: `/subpkg-exam/test-taking/index?test_id=${testId}&attempt_id=${this.data.resumeId}` })
+      return
+    }
     if (!this.data.canRetry) {
       wx.showToast({ title: '已达到最大考试次数', icon: 'none' })
       return
@@ -140,6 +148,7 @@ Page({
             attemptId,
             questions: attempt.questions || [],
             duration_minutes: attempt.duration_minutes || 0,
+            end_time_limit: attempt.end_time_limit,
             start_time: attempt.start_time || new Date().toISOString()
           }
           wx.redirectTo({
@@ -156,9 +165,11 @@ Page({
   onViewResult(e) {
     const attemptId = e.currentTarget.dataset.attemptId
     if (attemptId) {
-      wx.navigateTo({
-        url: `/subpkg-exam/test-result/index?test_id=${this.data.testId}&attempt_id=${attemptId}`
-      })
+      const row = this.data.attempts.find(a => String(a.id) === String(attemptId))
+      const page = row && row.status === 'in_progress' ? 'test-taking' : 'test-result'
+      const url = `/subpkg-exam/${page}/index?test_id=${this.data.testId}&attempt_id=${attemptId}`
+      if (page === 'test-taking') wx.redirectTo({ url })
+      else wx.navigateTo({ url })
     }
   }
 })

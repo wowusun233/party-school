@@ -31,6 +31,6 @@ export const taskAPI = {
   publish: (id: number) =>
     request.put(`/tasks/${id}/status`, { status: 'active' }),
 
-  getProgress: (id: number) =>
-    request.get(`/records/task/${id}/summary`),
+  getProgress: (id: number, orgId?: number) =>
+    request.get(`/records/task/${id}/summary`, { params: { org_id: orgId } }),
 }

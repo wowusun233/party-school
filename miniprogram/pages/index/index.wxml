@@ -54,7 +54,10 @@
       </view>
     </view>
 
-    <block wx:if="{{isLoggedIn}}"><include src="../../components/recommendation-list.wxml" /></block>
+    <block wx:if="{{isLoggedIn}}">
+      <revision-entry care="{{careMode}}" />
+      <include src="../../components/recommendation-list.wxml" />
+    </block>
 
     <!-- 底部两个按钮并排:左「AI助手」(新) 右「语音播报」(现有,传 compact 只占右半边)。
          ⚠️ 尺寸必须与 care-speak-bar 逐字对齐(左 12px / 底 4px+安全区 / 高 56px) —— 不等高会非常明显。
@@ -167,6 +170,7 @@
     </view>
   </view>
 
+  <revision-entry wx:if="{{isLoggedIn}}" />
   <!-- 学习排行榜（总榜前三 + 我的排名）-->
   <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
     <view class="rank-head">

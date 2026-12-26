@@ -38,6 +38,8 @@
       </view>
     </view>
 
+    <view wx:if="{{canViewBranch}}"
+          class="big-btn" style="margin-top: 0;" bindtap="onBranch">支部学习情况</view>
     <view class="big-btn" style="margin-top: 0;" bindtap="onSettings">设置</view>
   </block>
 
@@ -93,6 +95,14 @@
 
   <!-- Menu List -->
   <view class="menu-section {{userInfo ? '' : 'menu-dimmed'}}">
+    <view class="card menu-card" wx:if="{{canViewBranch}}" bindtap="onBranch">
+      <image class="menu-icon" src="/images/icons/ic_practice.png" mode="aspectFit" />
+      <view class="menu-content">
+        <text class="menu-title">支部学习情况</text>
+        <text class="menu-desc">查看本级和所有下级的学习与考试情况</text>
+      </view>
+      <text class="menu-arrow">›</text>
+    </view>
     <view class="card menu-card" wx:for="{{menuList}}" wx:key="title" data-item="{{item}}" bindtap="onMenuTap">
       <image class="menu-icon {{item.colorIcon ? 'color-icon' : ''}}" src="{{item.icon}}" mode="aspectFit" />
       <view class="menu-content">
