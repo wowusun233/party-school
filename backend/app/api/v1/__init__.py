@@ -10,6 +10,8 @@ from app.dependencies import get_current_user
 
 from app.api.v1.ai import router as ai_router
 from app.api.v1.admin_todo import router as admin_todo_router
+from app.api.v1.teaching_week import router as teaching_week_router
+from app.api.v1.teaching_followup import router as teaching_followup_router
 from app.api.v1.asr import router as asr_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.collect import router as collect_router
@@ -55,6 +57,8 @@ router.include_router(review_router, dependencies=version_checks)
 router.include_router(branch_scope_router)
 router.include_router(statistics_router)
 router.include_router(admin_todo_router)
+router.include_router(teaching_week_router)
+router.include_router(teaching_followup_router)
 router.include_router(ai_router, dependencies=version_checks)
 router.include_router(tts_router)
 router.include_router(asr_router)

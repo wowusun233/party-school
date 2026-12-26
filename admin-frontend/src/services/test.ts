@@ -10,7 +10,8 @@ export const testAPI = {
 
   update: (id: number, data: any) => request.put(`/tests/${id}`, data),
 
-  delete: (id: number) => request.delete(`/tests/${id}`),
+  delete: (id: number, draftOnly = false) =>
+    request.delete(`/tests/${id}`, { params: draftOnly ? { draft_only: true } : undefined }),
 
   updateStatus: (id: number, status: string) =>
     request.put(`/tests/${id}/status`, { status }),

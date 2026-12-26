@@ -2,7 +2,7 @@
 
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -83,6 +83,18 @@ async def get_task(db: AsyncSession, task_id: int) -> LearningTask:
     return task
 
 
+async def _save_materials(db: AsyncSession, task: LearningTask, changed: bool) -> LearningTask:
+    """关联表没有分配时间。材料集合变动时同步更新任务，供周报确定观察期。"""
+    task_id = task.id
+    # 已关闭任务只能借 updated_at 判断停止分配的时间，编辑材料不能延长分配期。
+    if changed and task.status == TaskStatusEnum.active:
+        task.updated_at = func.now()
+    await db.commit()
+    # 关联项按外键单独写入，当前会话可能仍持有修改前的清单。
+    db.expire(task, ["content_items"])
+    return await get_task(db, task_id)
+
+
 async def create_task(
     db: AsyncSession,
     data: TaskCreate,
@@ -94,6 +106,16 @@ async def create_task(
     if org is None:
         raise BadRequestException("所属组织不存在")
 
+    if data.content_ids:
+        if len(set(data.content_ids)) != len(data.content_ids):
+            raise BadRequestException("学习内容不能重复")
+        found = set(await db.scalars(
+            select(LearningContent.id).where(LearningContent.id.in_(data.content_ids)).with_for_update()
+        ))
+        for content_id in data.content_ids:
+            if content_id not in found:
+                raise BadRequestException(f"学习内容 ID {content_id} 不存在")
+
     task = LearningTask(
         title=data.title,
         description=data.description,
@@ -104,34 +126,16 @@ async def create_task(
         is_mandatory=data.is_mandatory,
         status=TaskStatusEnum.draft,
     )
-    task = await BaseRepository.create(db, task)
-
-    # Add content items
-    if data.content_ids:
-        for idx, content_id in enumerate(data.content_ids):
-            content = await BaseRepository.get_by_id(db, LearningContent, content_id)
-            if content is None:
-                raise BadRequestException(f"学习内容 ID {content_id} 不存在")
-            item = TaskContentItem(
-                task_id=task.id,
-                content_id=content_id,
-                sort_order=idx,
-            )
-            db.add(item)
-        await db.commit()
-
-    # Reload with eager-loaded relationships for Pydantic serialization
-    result = await db.execute(
-        select(LearningTask)
-        .options(
-            selectinload(LearningTask.organization),
-            selectinload(LearningTask.content_items).selectinload(
-                TaskContentItem.content
-            ),
-        )
-        .where(LearningTask.id == task.id)
+    # 先取自增 ID，草稿与全部材料关联只提交一次。
+    db.add(task)
+    await db.flush()
+    task_id = task.id
+    db.add_all(
+        TaskContentItem(task_id=task_id, content_id=content_id, sort_order=idx)
+        for idx, content_id in enumerate(data.content_ids)
     )
-    return result.scalar_one()
+    await db.commit()
+    return await get_task(db, task_id)
 
 
 async def update_task(
@@ -214,20 +218,8 @@ async def update_task(
                         )
                     )
 
-        await db.commit()
-
-    # Reload with eager-loaded relationships
-    result = await db.execute(
-        select(LearningTask)
-        .options(
-            selectinload(LearningTask.organization),
-            selectinload(LearningTask.content_items).selectinload(
-                TaskContentItem.content
-            ),
-        )
-        .where(LearningTask.id == task_id)
-    )
-    return result.scalar_one()
+        return await _save_materials(db, task, changed=existing_ids != new_ids)
+    return await get_task(db, task_id)
 
 
 async def delete_task(db: AsyncSession, task_id: int) -> dict:
@@ -292,18 +284,7 @@ async def add_contents(
         )
         db.add(item)
 
-    await db.commit()
-    result = await db.execute(
-        select(LearningTask)
-        .options(
-            selectinload(LearningTask.organization),
-            selectinload(LearningTask.content_items).selectinload(
-                TaskContentItem.content
-            ),
-        )
-        .where(LearningTask.id == task_id)
-    )
-    return result.scalar_one()
+    return await _save_materials(db, task, changed=bool(set(content_ids) - existing_content_ids))
 
 
 async def remove_content(
@@ -325,18 +306,7 @@ async def remove_content(
         raise NotFoundException("该任务中未找到此学习内容")
 
     await db.delete(item)
-    await db.commit()
-    result = await db.execute(
-        select(LearningTask)
-        .options(
-            selectinload(LearningTask.organization),
-            selectinload(LearningTask.content_items).selectinload(
-                TaskContentItem.content
-            ),
-        )
-        .where(LearningTask.id == task_id)
-    )
-    return result.scalar_one()
+    return await _save_materials(db, task, changed=True)
 
 
 async def reorder_contents(

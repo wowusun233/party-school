@@ -1,0 +1,30 @@
+.week-reviews {
+  margin-top: 18px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.week-reviews h3 {
+  margin: 0 0 .5em;
+  font-size: 1.1em;
+}
+.week-review {
+  padding: .8em 0;
+  border-top: 1px solid var(--c-border, #e6edf5);
+}
+.week-review header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .25em;
+}
+.week-review p, .week-review-note { margin: .3em 0; }
+.week-review-note { color: var(--c-text-secondary, #526377); }
+.week-review summary {
+  color: var(--c-primary, #1c5795);
+  cursor: pointer;
+}
+.week-review summary:focus-visible {
+  outline: 2px solid var(--c-primary, #1c5795);
+  outline-offset: 2px;
+}
+.week-review .ant-btn-link { padding-inline: 0; }

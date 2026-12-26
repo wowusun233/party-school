@@ -53,6 +53,7 @@ async def list_tests(
     return await test_service.get_tests(
         db, params, status=status, scope_org_ids=scope,
         creator_id=current_user.id if scope is not None and org_id is None else None,
+        secretary_id=current_user.id if current_user.role == "branch_secretary" else None,
     )
 
 
@@ -80,7 +81,8 @@ async def get_test(
     """Get a single test by ID. Admin role required."""
     scope = scope_ids(await test_service.resolve_exam_scope(db, current_user, test_id, org_id))
     result = await test_service.get_test(db, test_id)
-    return await test_service.exam_view(db, result, scope)
+    secretary_id = current_user.id if current_user.role == "branch_secretary" else None
+    return await test_service.exam_view(db, result, scope, secretary_id)
 
 
 @router.put("/{test_id}", response_model=TestResponse)
@@ -99,12 +101,13 @@ async def update_test(
 @router.delete("/{test_id}", response_model=MessageResponse)
 async def delete_test(
     test_id: int,
+    draft_only: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
     """Delete a test. Admin role required."""
     await test_service.check_exam_write(db, current_user, test_id)
-    await test_service.delete_test(db, test_id)
+    await test_service.delete_test(db, test_id, draft_only=draft_only)
     return MessageResponse(message="考试删除成功")
 
 

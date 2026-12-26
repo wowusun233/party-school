@@ -98,20 +98,30 @@ async def check_exam_write(db: AsyncSession, user: User, test_id: int, *, requir
     assignments = select(TestAssignment.id).where(TestAssignment.test_id == test_id)
     permitted = select(Test.id).where(
         Test.id == test_id, ~_crosses_scope(scope),
+        or_(Test.test_type != TestTypeEnum.practice, Test.created_by == user.id),
         assignments.exists() if require_assigned else or_(assignments.exists(), Test.created_by == user.id),
     ).with_for_update()
     if await db.scalar(permitted) is None:
-        raise ForbiddenException("请联系管理员处理未分配或涉及其他组织的考试")
+        raise ForbiddenException("请联系管理员处理非本人创建的练习、未分配或涉及其他组织的考试")
     return scope
 
 
-async def _exam_views(db: AsyncSession, exams: list[Test], scope: set[int] | None) -> list[TestResponse]:
+async def _exam_views(db: AsyncSession, exams: list[Test], scope: set[int] | None,
+                      secretary_id: int | None = None) -> list[TestResponse]:
     """名单和人数使用相同的组织边界，响应副本不会修改有级联删除的分配关系。"""
     if not exams:
         return []
     ids = [e.id for e in exams]
+    # 以完整分配判断开放性，不能因当前组织看不到其他接收人而算作开放练习。
+    practices = {e.id for e in exams if e.test_type == TestTypeEnum.practice}
+    open_practices = {e.id for e in exams if e.id in practices and not e.assignments}
     direct = select(TestAssignment.test_id, TestAssignment.assignee_id.label("uid")).where(
         TestAssignment.test_id.in_(ids), TestAssignment.assignee_type == "user")
+    if practices:
+        direct = direct.where(or_(
+            TestAssignment.test_id.not_in(practices),
+            TestAssignment.assignee_id.in_(select(User.id).where(User.status == "active")),
+        ))
     by_org = (select(TestAssignment.test_id, User.id.label("uid"))
               .join(User, User.org_id == TestAssignment.assignee_id)
               .where(TestAssignment.test_id.in_(ids), TestAssignment.assignee_type == "org", User.status == "active"))
@@ -128,7 +138,7 @@ async def _exam_views(db: AsyncSession, exams: list[Test], scope: set[int] | Non
     assigned = union_all(direct, by_org).subquery()
     counts = dict((await db.execute(select(assigned.c.test_id, func.count(func.distinct(assigned.c.uid)))
                                     .group_by(assigned.c.test_id))).all())
-    practice_count = await db.scalar(practice) if any(e.test_type == "practice" for e in exams) else 0
+    practice_count = await db.scalar(practice) if open_practices else 0
     views = []
     for exam in exams:
         view = TestResponse.model_validate(exam)
@@ -137,13 +147,16 @@ async def _exam_views(db: AsyncSession, exams: list[Test], scope: set[int] | Non
             view.assignments = [a for a in view.assignments if a.id in visible_ids]
             if view.created_by not in creators:
                 view.created_by = None
-        view.assignment_count = practice_count if exam.test_type == "practice" else counts.get(exam.id, 0)
+        if secretary_id is not None and exam.id in practices and exam.created_by != secretary_id:
+            view.read_only = True
+        view.assignment_count = practice_count if exam.id in open_practices else counts.get(exam.id, 0)
         views.append(view)
     return views
 
 
-async def exam_view(db: AsyncSession, exam: Test, scope: set[int] | None) -> TestResponse:
-    return (await _exam_views(db, [exam], scope))[0]
+async def exam_view(db: AsyncSession, exam: Test, scope: set[int] | None,
+                    secretary_id: int | None = None) -> TestResponse:
+    return (await _exam_views(db, [exam], scope, secretary_id))[0]
 
 
 async def get_tests(
@@ -152,6 +165,7 @@ async def get_tests(
     status: Optional[TestStatusEnum] = None,
     scope_org_ids: Optional[set[int]] = None,
     creator_id: Optional[int] = None,
+    secretary_id: int | None = None,
 ) -> dict[str, Any]:
     """分页和总数均只统计当前范围内的考试。"""
     query = select(Test).options(
@@ -168,7 +182,7 @@ async def get_tests(
         Test.created_at.desc(), Test.id.desc(),
     )
     result = await paginate(db=db, query=query, page=params.page, page_size=params.page_size)
-    result["items"] = await _exam_views(db, result["items"], scope_org_ids)
+    result["items"] = await _exam_views(db, result["items"], scope_org_ids, secretary_id)
     return result
 
 
@@ -263,7 +277,9 @@ async def create_test(
         status=TestStatusEnum.draft,
         created_by=user_id,
     )
-    test = await BaseRepository.create(db, test)
+    # 校验与写入所有分配后再提交，避免留下没有接收范围的开放练习。
+    db.add(test)
+    await db.flush()
 
     # Create assignments
     if data.assignee_ids:
@@ -285,7 +301,7 @@ async def create_test(
             )
             db.add(assignment)
 
-        await db.commit()
+    await db.commit()
 
     # Reload with eager-loaded paper for Pydantic serialization
     result = await db.execute(
@@ -346,14 +362,21 @@ async def update_test(
     return result.scalar_one()
 
 
-async def delete_test(db: AsyncSession, test_id: int) -> dict:
+async def delete_test(db: AsyncSession, test_id: int, *, draft_only: bool = False) -> dict:
     """Delete a test and all associated results, answers, and assignments."""
     from sqlalchemy import delete as sa_delete
     from app.models.test_result import TestResult, TestAnswer
 
-    test = await BaseRepository.get_by_id(db, Test, test_id)
+    if draft_only and db.get_bind().dialect.name == "sqlite":
+        from sqlalchemy import update
+        await db.execute(update(Test).where(False).values(title=Test.title))
+    test = await db.scalar(select(Test).where(Test.id == test_id).with_for_update())
     if test is None:
         raise NotFoundException("考试不存在")
+    if draft_only and (test.status != TestStatusEnum.draft or await db.scalar(
+        select(TestResult.id).where(TestResult.test_id == test_id).limit(1)
+    )):
+        raise ConflictException("练习已发布或已有答卷，请刷新列表")
 
     # Delete test answers linked to results for this test
     results_subq = select(TestResult.id).where(TestResult.test_id == test_id)
@@ -443,9 +466,10 @@ async def assign(
 
 
 async def remove_assignment(db: AsyncSession, test_id: int, assignment_id: int) -> None:
-    """已发布的正式考试不能因撤销最后一项分配而变成开放场次。"""
+    """已发布的正式考试和有卷练习不能因撤销最后一项分配而变成开放场次。"""
     exam = (await db.execute(
-        select(Test.test_type, Test.status).where(Test.id == test_id).with_for_update()
+        select(Test.test_type, Test.status, Test.paper_id, Test.paper_group_id, Test.paper_ids)
+        .where(Test.id == test_id).with_for_update()
     )).one_or_none()
     if exam is None:
         raise NotFoundException("考试不存在")
@@ -454,14 +478,15 @@ async def remove_assignment(db: AsyncSession, test_id: int, assignment_id: int) 
     ))
     if not removed.rowcount:
         raise NotFoundException("考试分配不存在")
-    if exam.test_type == TestTypeEnum.formal_exam and exam.status == TestStatusEnum.published:
+    has_paper = exam.paper_id is not None or exam.paper_group_id is not None or bool(exam.paper_ids)
+    if exam.status == TestStatusEnum.published and (exam.test_type == TestTypeEnum.formal_exam or has_paper):
         # SQLite 不支持行锁，在同一写事务中检查，避免两次并发撤销各自以为还剩一项。
         remaining = await db.scalar(select(TestAssignment.id).where(
             TestAssignment.test_id == test_id,
         ).limit(1).with_for_update())
         if remaining is None:
             await db.rollback()
-            raise ConflictException("已发布的正式考试至少要保留一项分配，请先添加新的发放对象或结束考试")
+            raise ConflictException("已发布的考试或练习至少要保留一项分配，请先添加新的发放对象或结束场次")
     await db.commit()
 
 

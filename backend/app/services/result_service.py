@@ -12,7 +12,7 @@ from app.core.exceptions import BadRequestException, ForbiddenException, NotFoun
 from app.core.pagination import PaginationParams, paginate
 from app.models.exam_paper import ExamPaper, PaperQuestion, PaperStatusEnum
 from app.models.question import Question
-from app.models.test import Test, TestStatusEnum
+from app.models.test import Test, TestAssignment, TestStatusEnum
 from app.models.test_result import (
     ResultStatusEnum,
     TestAnswer,
@@ -142,6 +142,20 @@ def _compare_answer(user_answer: str, correct_answer: str, question_type: str, o
         return user_answer.strip().lower() == correct_answer.strip().lower()
 
 
+async def _check_recipient(db: AsyncSession, test_id: int | None, user_id: int) -> None:
+    """定向练习和考试只认个人或直属组织分配。无分配的自主练习和历史场次仍开放。"""
+    from app.models.user import User
+
+    recipients = select(TestAssignment.id).where(TestAssignment.test_id == test_id)
+    own_org = select(User.org_id).where(User.id == user_id, User.org_id.is_not(None))
+    assigned = recipients.where(
+        ((TestAssignment.assignee_type == "user") & (TestAssignment.assignee_id == user_id))
+        | ((TestAssignment.assignee_type == "org") & TestAssignment.assignee_id.in_(own_org))
+    )
+    if not await db.scalar(select(~recipients.exists() | assigned.exists())):
+        raise ForbiddenException("本场考试或练习未分配给您或您的直属组织")
+
+
 # ── Public API ──────────────────────────────────────────────────────────────────
 
 
@@ -163,19 +177,7 @@ async def start_attempt(
     if test.status != TestStatusEnum.published:
         raise BadRequestException("考试未发布，无法开始答题")
 
-    if test.test_type == "formal_exam":
-        from app.models.test import TestAssignment
-        from app.models.user import User
-
-        # 与本人考试列表一致，只认个人指派或直属组织指派。保留无分配的历史场次。
-        recipients = select(TestAssignment.id).where(TestAssignment.test_id == test_id)
-        own_org = select(User.org_id).where(User.id == user_id, User.org_id.is_not(None))
-        assigned = recipients.where(
-            ((TestAssignment.assignee_type == "user") & (TestAssignment.assignee_id == user_id))
-            | ((TestAssignment.assignee_type == "org") & TestAssignment.assignee_id.in_(own_org))
-        )
-        if not await db.scalar(select(~recipients.exists() | assigned.exists())):
-            raise ForbiddenException("本场考试未分配给您或您的直属组织")
+    await _check_recipient(db, test_id, user_id)
 
     now = datetime.now(timezone.utc)
     window = exam_window_state(test.start_time, test.end_time, now)
@@ -352,6 +354,8 @@ async def list_attempts(db: AsyncSession, test_id: int, user_id: int) -> list[di
         if attempt.status == ResultStatusEnum.in_progress:
             pending[attempt.id] = item["questions"]
     if pending:
+        # 领卷后可能转组或被撤销分配。历史成绩仍可查，续答前重新授权。
+        await _check_recipient(db, test_id, user_id)
         # 答题占位行记录当时的题号、题序、选项顺序。修订后仍按原题号读取，查询不取标准答案。
         questions = (
             select(TestAnswer.result_id, TestAnswer.question_id, TestAnswer.sort_order,
@@ -383,6 +387,7 @@ async def submit_answer(
         raise NotFoundException("答题记录不存在")
     if attempt.status != ResultStatusEnum.in_progress:
         raise BadRequestException("已提交的考试无法修改答案")
+    await _check_recipient(db, attempt.test_id, attempt.user_id)
     result = await db.execute(
         select(TestAnswer).where(
             TestAnswer.result_id == attempt_id,
@@ -456,6 +461,7 @@ async def submit_attempt(
 
     if test_result.status != ResultStatusEnum.in_progress:
         raise BadRequestException("该试卷已提交，无法重复提交")
+    await _check_recipient(db, test_result.test_id, test_result.user_id)
 
     # Calculate total score
     score_result = await db.execute(

@@ -57,6 +57,47 @@ async def test_scope_tree_and_selected_members(branches):
         assert set(counts) <= {"task_due", "user_inactive"}
 
 
+async def test_todo_counts_and_hints_match_each_role_and_selected_scope(branches):
+    async with branches.sessions() as db:
+        db.add(m.User(id=11, username="super", real_name="超级管理员",
+                      password_hash="-", role="super_admin"))
+        db.add(m.ExamPaper(id=1, title="空卷", status="published",
+                           total_score=100, pass_score=60, duration_minutes=30))
+        db.add(m.Test(id=1, title="待发布考试", test_type="formal_exam", status="draft", paper_id=1))
+        await db.commit()
+
+    async def check(uid, suffix, expected, scope_hint):
+        todos = await branches("/admin/todos" + suffix, uid=uid)
+        items = {item["type"]: item for item in todos["items"]}
+        assert {key: item["count"] for key, item in items.items()} == expected
+        assert todos["total"] == sum(expected.values())
+        assert scope_hint in items["user_inactive"]["hint"]
+
+    # 全校包含所有在用账号。书记汇总只计本级、下级的在用学员和书记。
+    for uid in (1, 11):
+        await check(uid, "", dict(user_inactive=10, task_due=4, draft_test=1, paper_empty=1), "全校")
+    # 两份同名练习分别有卷和无卷，均不应改变正式考试待办的数量或未绑定提示。
+    original = await branches("/admin/todos")
+    async with branches.sessions() as db:
+        for paper_id in (1, None):
+            db.add(m.Test(title="待发布考试", test_type="practice", status="draft", paper_id=paper_id))
+        await db.commit()
+    assert await branches("/admin/todos") == original
+    await check(4, "", dict(user_inactive=4, task_due=3), "本组织及下级")
+    for uid in (1, 4):
+        await check(uid, "?org_id=2", dict(user_inactive=2, task_due=1), "所选组织直属")
+        await check(uid, "?org_id=3", dict(user_inactive=1, task_due=1), "所选组织直属")
+    assert await branches("/admin/todos?org_id=6", uid=4) == {"total": 0, "items": []}
+
+
+async def test_todos_never_expand_an_unauthorized_scope(branches):
+    for uid in (3, 9, 10):  # 普通学员、未绑定组织和所属组织不存在的书记
+        for suffix in ("", "?org_id=2"):
+            await branches("/admin/todos" + suffix, uid=uid, status=403)
+    for oid in (1, 5, 99):  # 上级、旁支、无效组织
+        await branches(f"/admin/todos?org_id={oid}", uid=4, status=403)
+
+
 async def test_knowledge_only_shows_aggregate_in_authorized_scope(branches):
     for suffix, learners, observed in [
         ("", 4, 3), ("?org_id=2", 2, 1), ("?org_id=3", 1, 1), ("?org_id=4", 1, 1), ("?org_id=6", 0, 0),

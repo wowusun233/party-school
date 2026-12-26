@@ -386,12 +386,15 @@ async def submit_practice(
 
     score = round((correct_count / total_questions) * 100, 1) if total_questions > 0 else 0
 
-    # Ensure permanent "自主练习" test exists (find by title)
-    from app.models.test import Test, TestStatusEnum, TestTypeEnum
-    practice_test_result = await db.execute(
-        select(Test).where(Test.title == "自主练习")
+    # 同名的定向练习、试卷或草稿不能接收自主练习的成绩。
+    candidates = await db.scalars(
+        select(Test).where(
+            Test.title == "自主练习", Test.test_type == TestTypeEnum.practice,
+            Test.status == TestStatusEnum.published, Test.paper_id.is_(None),
+            Test.paper_group_id.is_(None), ~Test.assignments.any(),
+        ).order_by(Test.id)
     )
-    practice_test = practice_test_result.scalar_one_or_none()
+    practice_test = next((t for t in candidates if not t.paper_ids), None)
     if practice_test is None:
         practice_test = Test(
             title="自主练习",

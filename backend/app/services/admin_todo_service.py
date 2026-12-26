@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.exam_paper import ExamPaper, PaperQuestion, PaperStatusEnum
 from app.models.learning_task import LearningTask, TaskStatusEnum
-from app.models.test import Test, TestStatusEnum
+from app.models.test import Test, TestStatusEnum, TestTypeEnum
 from app.models.user import User, UserStatusEnum
 from app.services.org_scope import OrgFilter, org_match
 from app.schemas.admin_todo import AdminTodoItem, AdminTodoResponse
@@ -25,20 +25,16 @@ async def get_todos(db: AsyncSession, org_id: OrgFilter = None) -> AdminTodoResp
 
     # ── 1. 草稿状态的考试（尚未发布）────────────────────────────
     if not scoped:
-        # 只有已绑定试卷的草稿才是「可以发布」的；
-        # 没绑定试卷的还在编辑中，不算待办。
-        draft_with_paper = await db.scalar(
-            select(func.count())
-            .select_from(Test)
-            .where(
-                Test.status == TestStatusEnum.draft,
-                (Test.paper_id.is_not(None)) | (Test.paper_group_id.is_not(None)),
-            )
+        # 专项练习走独立的确认流程，不计入正式考试待办或未绑定试卷的提示。
+        drafts = select(func.count()).select_from(Test).where(
+            Test.status == TestStatusEnum.draft,
+            Test.test_type == TestTypeEnum.formal_exam,
         )
-        draft_total = await db.scalar(
-            select(func.count()).select_from(Test).where(Test.status == TestStatusEnum.draft)
-        )
+        draft_with_paper = await db.scalar(drafts.where(
+            Test.paper_id.is_not(None) | Test.paper_group_id.is_not(None)
+        ))
         if draft_with_paper:
+            draft_total = await db.scalar(drafts)
             other = (draft_total or 0) - draft_with_paper
             hint = "已绑定试卷，可直接发布"
             if other > 0:
@@ -117,15 +113,14 @@ async def get_todos(db: AsyncSession, org_id: OrgFilter = None) -> AdminTodoResp
         user_query = user_query.where(org_match(User.org_id, org_id), User.role.in_(("member", "branch_secretary")))
     inactive = await db.scalar(user_query)
     if inactive:
+        audience = "全校在用账号"
+        if scoped:
+            audience = "本组织及下级组织成员" if isinstance(org_id, frozenset) else "所选组织直属成员"
         items.append(
             AdminTodoItem(
                 type="user_inactive",
                 title="党员长期未登录",
-                hint=(
-                    f"本支部成员中，从未登录或超过 {INACTIVE_DAYS} 天未活跃"
-                    if scoped
-                    else f"从未登录或超过 {INACTIVE_DAYS} 天未活跃"
-                ),
+                hint=f"{audience}中，从未登录或距上次登录已超过 {INACTIVE_DAYS} 天",
                 count=inactive,
                 route="/personnel",
             )

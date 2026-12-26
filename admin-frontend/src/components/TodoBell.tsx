@@ -1,4 +1,11 @@
 import { useState } from 'react'
+import { useAuthStore } from '../stores/authStore'
+import { useMetricResource } from '../hooks/useMetricResource'
+import { getWeekSummary } from '../services/teachingWeek'
+import { readStatus } from './weeklyState'
+import { WeeklyRow } from './WeeklyRow'
+import { fetchFollowupSummary } from './WeeklyFollowups'
+import WeeklyDrawer from './WeeklyDrawer'
 import { Link } from 'react-router-dom'
 import { Badge, Popover, Skeleton } from 'antd'
 import {
@@ -6,7 +13,6 @@ import {
   CheckCircleFilled, RightOutlined,
 } from '@ant-design/icons'
 import type { AdminTodos } from '../services/admin'
-import type { useMetricResource } from '../hooks/useMetricResource'
 import { MetricFailure } from './MetricFeedback'
 
 export type TodoResource = ReturnType<typeof useMetricResource<AdminTodos>>
@@ -45,26 +51,38 @@ export function TodoList({ todos, onSelect, linkState }: { todos: TodoResource; 
   </div>
 }
 
-export default function TodoBell({ todos }: { todos: TodoResource }) {
-  const [open, setOpen] = useState(false)
-  const total = todos.data?.total ?? 0
-  if (!total && !todos.failed) {
-    return <span className="todo-bell-idle" title={todos.loading ? '正在加载待办' : '暂无待办'}>
-      <BellOutlined />
-    </span>
-  }
+const followups = (params?:{org_id?:number}, signal?:AbortSignal) =>
+  fetchFollowupSummary(params?.org_id, signal)
 
-  return (
+export default function TodoBell({ todos }: { todos: TodoResource }) {
+  const user = useAuthStore(s => s.user)
+  const owner = [user?.id, user?.role, user?.org_id].join(':')
+  return <Bell key={owner} owner={owner} todos={todos} />
+}
+
+function Bell({ todos, owner }: { todos: TodoResource; owner:string }) {
+  const [open, setOpen] = useState(false)
+  const [reading, setReading] = useState(false)
+  const total = todos.data?.total ?? 0
+  // The weekly requests only run while the administrator has opened the bell.
+  const summary = useMetricResource(getWeekSummary, undefined, open, 300_000)
+  const reviews = useMetricResource(followups, undefined, open, 120_000)
+  return <>
     <Popover
       content={<div className="todo-panel">
         <div className="todo-panel-head">
           <b>待办事项</b>
           {todos.data && <span>共 {total} 项</span>}
         </div>
+        <WeeklyRow summary={summary.data} failed={summary.failed}
+          due={reviews.data?.due_count ?? 0}
+          state={summary.data ? readStatus(owner, summary.data) : 'unread'}
+          onOpen={() => { setOpen(false); setReading(true) }} />
         <TodoList todos={todos} onSelect={() => setOpen(false)} />
       </div>}
       trigger="click"
       placement="bottomRight"
+      align={{ overflow: { shiftX: true, shiftY: true, adjustY: true } }}
       arrow={false}
       open={open}
       onOpenChange={setOpen}
@@ -76,5 +94,6 @@ export default function TodoBell({ todos }: { todos: TodoResource }) {
         </Badge>
       </button>
     </Popover>
-  )
+    {reading && <WeeklyDrawer owner={owner} onClose={() => setReading(false)} />}
+  </>
 }

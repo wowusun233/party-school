@@ -66,6 +66,7 @@ interface TestItem {
   shuffle_options: boolean
   status: string
   assignment_count: number
+  assignments?: Assignment[]
   read_only?: boolean
   created_at: string
 }
@@ -395,9 +396,9 @@ function TestsView({ scope }: { scope: BranchScope }) {
 
   // ===== Delete =====
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: number, draftOnly = false) => {
     try {
-      await testAPI.delete(id)
+      await testAPI.delete(id, draftOnly)
       message.success('删除成功')
       loadData()
     } catch (err: any) {
@@ -577,6 +578,22 @@ function TestsView({ scope }: { scope: BranchScope }) {
       render: (_: any, record: TestItem) => (
         <Space size="small" wrap>
           {record.read_only && <Tag title="这场考试还涉及当前范围外的分配或历史答卷。可返回汇总查看，或联系管理员处理。">只读</Tag>}
+          {!record.read_only && record.test_type === 'practice' && !!record.paper_id && !!record.assignments?.length && (
+            <>
+              {record.status === 'published' && (
+                <Popconfirm title="确定结束该专项练习？" onConfirm={() => handleEnd(record.id)}
+                  okText="结束" cancelText="取消">
+                  <Button type="link" size="small" icon={<StopOutlined />} danger>结束练习</Button>
+                </Popconfirm>
+              )}
+              {record.status === 'draft' && (
+                <Popconfirm title="确定删除该练习草稿？" description="删除后不可恢复"
+                  onConfirm={() => handleDelete(record.id, true)} okText="删除" cancelText="取消">
+                  <Button type="link" size="small" danger icon={<DeleteOutlined />}>删除草稿</Button>
+                </Popconfirm>
+              )}
+            </>
+          )}
           {!record.read_only && record.test_type !== 'practice' && (
             <>
               <Button

@@ -240,13 +240,13 @@ async def test_creation_and_practice_counts_respect_the_organization_tree(exams)
     assert detail["assignments"][0]["assignee_id"] == 3
 
 
-async def test_start_formal_exam_checks_actual_recipient_before_creating_an_attempt(exams):
+async def test_start_exam_or_practice_checks_actual_recipient_before_creating_an_attempt(exams):
     from sqlalchemy import select
 
     async with exams.sessions() as db:
         db.add(m.ExamPaper(id=1, title="试卷", total_score=1, pass_score=1, duration_minutes=15,
                            status="published", paper_questions=[m.PaperQuestion(question_id=1, score=1)]))
-        for tid, kind in ((5, "formal_exam"), (6, "formal_exam"), (7, "practice")):
+        for tid, kind in ((5, "formal_exam"), (6, "formal_exam"), (7, "practice"), (8, "practice")):
             db.add(m.Test(id=tid, title=f"考试{tid}", test_type=kind, paper_id=1, status="published"))
         db.add_all([
             m.TestAssignment(test_id=5, assignee_type="org", assignee_id=3),
@@ -260,11 +260,13 @@ async def test_start_formal_exam_checks_actual_recipient_before_creating_an_atte
         await exams("/tests/5/start", uid=uid, method="POST", status=403)
     for uid in (6, 7):
         assert (await exams("/tests/5/start", uid=uid, method="POST"))["attempt_id"]
+    await exams("/tests/7/start", uid=3, method="POST", status=403)
+    assert (await exams("/tests/7/start", uid=6, method="POST"))["attempt_id"]
     async with exams.sessions() as db:
         attempts = await db.scalars(select(m.TestResult.user_id).where(m.TestResult.test_id == 5))
         assert set(attempts) == {6, 7}
     # 无分配的历史正式考试与自主练习沿用原规则。
-    for tid in (6, 7):
+    for tid in (6, 8):
         assert (await exams(f"/tests/{tid}/start", uid=3, method="POST"))["attempt_id"]
 
 

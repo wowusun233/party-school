@@ -1,6 +1,7 @@
 """按请求投影题版、知识点、先修边与有权阅读的资料。图谱不会批准或改写题。"""
 from collections import defaultdict
 from dataclasses import dataclass, field
+from unicodedata import normalize
 
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +17,11 @@ from app.services.question_versions import held_question
 
 def point_key(pid):
     return f"point:{pid}"
+
+
+def canonical_stem(text):
+    """周报选题和复查使用同一口径去掉标点、空格及全半角差异。"""
+    return "".join(ch for ch in normalize("NFKC", text or "").casefold() if ch.isalnum())
 
 
 def _check_dependencies(edges, start, requested):

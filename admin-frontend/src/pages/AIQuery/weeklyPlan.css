@@ -1,0 +1,36 @@
+.weekly-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font: 400 var(--care-size, 14px)/1.65 var(--font-sans, sans-serif);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--c-text, #1f3450);
+}
+.weekly-plan .weekly-plan-head {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #dce6f1;
+  padding-bottom: 12px;
+}
+.weekly-plan-head strong { font-size: 1.12em; color: var(--c-text-heading) }
+.weekly-plan p, .weekly-plan ul, .weekly-plan ol { margin: 5px 0 }
+.weekly-plan ul, .weekly-plan ol { padding-inline-start: 1.6em }
+.weekly-plan .ant-select, .weekly-plan .ant-picker, .weekly-plan .ant-input { width: 100%; margin-top: 6px }
+.weekly-plan .ant-picker { flex-wrap: wrap; gap: 4px }
+.weekly-plan .ant-picker .ant-picker-input { flex: 1 0 132px }
+.weekly-plan .ant-select-selection-item { max-width: 100% }
+.weekly-plan .ant-btn { white-space: normal; height: auto; min-height: 36px }
+.weekly-plan-scope, .weekly-preview { border-radius: 12px; padding: 14px 16px; background: var(--c-table-head, #f0f6fd); color: var(--c-text, #234463) }
+.weekly-plan-scope summary { cursor: pointer; color: var(--c-primary, #195b9b) }
+.weekly-preview { background: #fafcfe; border: 1px solid #dce6f1 }
+.weekly-preview h3 { margin: 8px 0 }
+.weekly-preview li, .weekly-plan-scope details p { white-space: pre-wrap }
+.weekly-plan .ant-alert { margin-block: 4px }
+@media (max-width: 540px) {
+  .weekly-plan .ant-picker .ant-picker-input { flex-basis: 100% }
+  .weekly-plan .ant-picker-range-separator { display: none }
+}
