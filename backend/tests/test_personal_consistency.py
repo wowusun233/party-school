@@ -130,7 +130,10 @@ async def scenario():
             assert "暂无" in (await ask("我的已完成的学习任务"))["reply"]
             assert "未找到" in (await ask("解读评估",other,report_id=report["id"]))["reply"]
             assert "关注" in (await ask("我还需要提升哪些方面"))["reply"]
-            assert len((await ask("我哪里学得不好"))["actions"]) == 3
+            weak = await ask("我哪里学得不好")
+            assert len(weak["actions"]) == 3
+            body, note = weak["reply"].split("\n\n温馨提示\n")
+            assert "重复作答" not in body and ("重复作答" in note or "答题记录不足" in note)
             assert "未来待复习2项" in (await ask("今天有哪些内容要复习"))["reply"]
             task_response = await ask("我的学习任务")
             assert "已逾期17天" in task_response["reply"] and "学习计划" not in task_response["reply"]
@@ -143,6 +146,9 @@ async def scenario():
                 assert "今日学习安排" in plan["reply"]
                 assert "已到期的1项" in plan["reply"]
                 assert "平均 0" not in plan["reply"]
+                body, note = plan["reply"].split("\n\n温馨提示\n")
+                assert "只计算有效学习时间" not in body and "复习用时" not in body
+                assert "只计算有效学习时间" in note and "复习用时" in note
                 assert plan["actions"][0]["params"] == {"task_id":1,"content_id":1}
                 sync_review.assert_not_awaited()
             for minutes in (5,10,15,30):
@@ -169,21 +175,95 @@ def test_failed_retrieval_is_distinct_from_no_results():
     async def run():
         history = [{"role": "user", "content": "党章有哪些主要内容？"}]
         user = SimpleNamespace(id=1)
+        action = {"label": "学习中心", "path": "/pages/learning/learning"}
 
         async def stream(**kwargs):
             assert not kwargs["chunks"]
-            yield "回答"
+            yield "回"
+            yield "答"
 
-        with patch.object(ai_service, "_log_chat", AsyncMock()), \
+        with patch.object(ai_service, "_log_chat", AsyncMock()) as log, \
              patch("app.services.knowledge.retrieve", AsyncMock(return_value=RetrievalResult(failed=True))), \
              patch("ai_models.chat_with_assistant", AsyncMock(return_value=("回答", 1))), \
              patch("ai_models.chat_with_assistant_stream", stream), \
-             patch("ai_models.generate_actions", AsyncMock(return_value=[])):
+             patch("ai_models.generate_actions", AsyncMock(return_value=[action])) as actions:
             response = await ai_service.chat(None, None, history, user=user)
-            assert "知识库查询失败" in response["reply"] and not response["sources"]
-            events = [json.loads(line) async for line in ai_service.chat_stream(None, None, history, user=user)]
-            assert "知识库查询失败" in events[0]["text"] and events[-1]["type"] == "done"
+            assert response["reply"].startswith("回答\n\n温馨提示\n知识库查询失败")
+            assert not response["sources"]
+            wire = ai_service.chat_stream(None, None, history, user=user)
+            first = json.loads(await anext(wire))
+            assert first == {"type": "delta", "text": "回"}
+            actions.assert_not_awaited()
+            events = [first] + [json.loads(line) async for line in wire]
+            assert [e["type"] for e in events] == ["delta", "delta", "delta", "action", "done"]
+            assert "".join(e["text"] for e in events[:-2]) == response["reply"]
+            assert [c.args[4] for c in log.await_args_list] == [response["reply"]] * 2
         with patch("app.services.knowledge.retrieve", AsyncMock(return_value=RetrievalResult())):
             assert await ai_service._retrieve_or_degrade(None, "党章", None) == ("", [])
 
     asyncio.run(run())
+
+
+def test_tutor_keeps_one_final_note_and_distinguishes_no_match():
+    import json
+
+    async def run():
+        history = [{"role": "user", "content": "请概括本篇材料"}]
+        answer = "原文要点。\n\n温馨提示\n请以教材原文为准。"
+
+        async def stream(**kwargs):
+            assert kwargs["body"] == "资料正文"
+            yield answer[:9]
+            yield answer[9:]
+
+        with patch.object(ai_service, "_load_material", AsyncMock(return_value=("标题", "资料正文"))), \
+             patch.object(ai_service, "_retrieve_or_degrade", AsyncMock()) as retrieve, \
+             patch.object(ai_service, "_log_chat", AsyncMock()) as log, \
+             patch("ai_models.chat_with_context", AsyncMock(return_value=(answer, 1))), \
+             patch("ai_models.chat_with_context_stream", stream):
+            for chunks in (None, ""):
+                retrieve.return_value = (chunks, [])
+                response = await ai_service.chat(None, 3, history)
+                reply = response["reply"]
+                assert reply.startswith(answer) and reply.count("温馨提示") == 1
+                if chunks is None:
+                    assert reply.endswith("知识库查询失败，本次改用当前资料正文。")
+                else:
+                    assert reply == answer
+                events = [json.loads(line) async for line in ai_service.chat_stream(None, 3, history)]
+                assert events[-1]["type"] == "done"
+                assert "".join(e["text"] for e in events[:-1]) == reply
+                assert [c.args[4] for c in log.await_args_list[-2:]] == [reply, reply]
+
+    asyncio.run(run())
+
+
+def test_tutor_interruption_does_not_emit_standalone_retrieval_note():
+    import json
+
+    async def run():
+        async def interrupted(**kwargs):
+            yield "开头"
+            raise RuntimeError("中断")
+
+        with patch.object(ai_service, "_load_material", AsyncMock(return_value=("标题", "正文"))), \
+             patch.object(ai_service, "_retrieve_or_degrade", AsyncMock(return_value=(None, []))), \
+             patch.object(ai_service, "_log_chat", AsyncMock()) as log, \
+             patch("ai_models.chat_with_context_stream", interrupted):
+            history = [{"role": "user", "content": "请概括本篇材料"}]
+            events = [json.loads(line) async for line in ai_service.chat_stream(None, 3, history)]
+            assert [e["type"] for e in events] == ["delta", "error"]
+            assert events[0]["text"] == log.await_args.args[4] == "开头"
+
+    asyncio.run(run())
+
+
+def test_answer_notes_merge_duplicate_lines_and_preserve_answer():
+    from app.services.answer_notes import with_notes
+
+    answer = "结论 [1]。\n温馨提示\n本期记录有限。"
+    assert with_notes(answer, ["", "本期记录有限。", " 请核对原文。", "请核对原文。"]) == (
+        answer + "\n请核对原文。"
+    )
+    assert with_notes("", ["请核对原文。"]) == ""
+    assert with_notes("本次暂时查不到。", []) == "本次暂时查不到。"

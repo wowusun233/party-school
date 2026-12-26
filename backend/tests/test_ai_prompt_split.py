@@ -2,9 +2,18 @@
 
 from ai_models.service import (
     ASSISTANT_SYSTEM_TEMPLATE,
+    ASSISTANT_SYSTEM_WITH_CHUNKS_TEMPLATE,
     CHAT_SYSTEM_TEMPLATE,
     CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE,
 )
+
+
+def test_notes_follow_the_answer_in_every_chat_prompt():
+    for template in (CHAT_SYSTEM_TEMPLATE, CHAT_SYSTEM_WITH_CHUNKS_TEMPLATE,
+                     ASSISTANT_SYSTEM_TEMPLATE, ASSISTANT_SYSTEM_WITH_CHUNKS_TEMPLATE):
+        assert "先回答问题" in template
+        assert "末尾" in template and "温馨提示" in template
+        assert "无法回答" in template
 
 
 class TestTutorTemplate:

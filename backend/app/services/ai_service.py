@@ -32,11 +32,16 @@ from app.models.ai_log import (
     TriggerTypeEnum,
 )
 from app.models.learning_content import LearningContent
+from app.services.answer_notes import notes_suffix, with_notes
 from app.services.recommendation_engine import recommend
 from app.models.organization import Organization
 from app.models.question import Question
 from app.models.user import User
 from app.repositories.base import BaseRepository
+
+
+_TUTOR_RETRIEVAL_NOTE = "知识库查询失败，本次改用当前资料正文。"
+_ASSISTANT_RETRIEVAL_NOTE = "知识库查询失败，本次回答未引用知识库。"
 
 
 # 题库与学习资源使用独立分类树，不能直接按分类 ID 连接。
@@ -521,7 +526,7 @@ class AIService:
     async def _retrieve_or_degrade(
         self, db: AsyncSession, question: str, content_id: Optional[int]
     ) -> tuple[str | None, list[dict]]:
-        """空字符串表示未启用或无匹配，None 表示查询失败，调用方提示后继续。"""
+        """空字符串表示未启用或无匹配，None 表示查询失败，在回答末尾说明。"""
         import logging  # noqa: PLC0415 —— 与文件里其他方法一致，函数内 import
 
         from app.services.knowledge import format_chunks_for_prompt, retrieve  # noqa: PLC0415
@@ -673,7 +678,7 @@ class AIService:
             if not reply:
                 raise BadRequestException("AI 暂时没有回应，请稍后再试")
             if chunks_block is None:
-                reply = "知识库查询失败，本次改用当前资料正文。\n\n" + reply
+                reply = with_notes(reply, [_TUTOR_RETRIEVAL_NOTE])
             log.info("[ai_chat] content_id=%s turns=%s tokens=%s", content_id, len(history), tokens)
             await self._log_chat(
                 db, user, "tutor", history, reply, tokens,
@@ -700,7 +705,7 @@ class AIService:
         if not reply:
             raise BadRequestException("AI 暂时没有回应，请稍后再试")
         if chunks_block is None:
-            reply = "知识库查询失败，本次回答未引用知识库。\n\n" + reply
+            reply = with_notes(reply, [_ASSISTANT_RETRIEVAL_NOTE])
         log.info("[ai_chat] assistant user_id=%s tokens=%s", user.id, tokens)
         await self._log_chat(
             db, user, source, history, reply, tokens,
@@ -749,10 +754,6 @@ class AIService:
             )
             chunks_block, sources = await self._retrieve_or_degrade(db, question, content_id)
             tutor_parts: list[str] = []
-            if chunks_block is None:
-                notice = "知识库查询失败，本次改用当前资料正文。\n\n"
-                tutor_parts.append(notice)
-                yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
             try:
                 async for delta in chat_with_context_stream(
                     title=title, body=body, messages=history, usage=usage, chunks=chunks_block or ""
@@ -771,17 +772,23 @@ class AIService:
                 ) + "\n"
                 return
 
+            reply = "".join(tutor_parts)
+            if chunks_block is None:
+                notice = notes_suffix(reply, [_TUTOR_RETRIEVAL_NOTE])
+                if notice:
+                    reply += notice
+                    yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
             log.info(
                 "[ai_chat_stream] content_id=%s turns=%s tokens=%s",
                 content_id, len(history), usage["tokens"],
             )
             await self._log_chat(
-                db, user, "tutor", history, "".join(tutor_parts), usage["tokens"],
+                db, user, "tutor", history, reply, usage["tokens"],
                 int((time.time() - start_time) * 1000), content_id=content_id,
             )
             # 引用行必须发在 done **之前**：前端把 done 当"本轮结束"的信号，
             # 之后再发的行会被丢掉。没有引用就干脆不发，不要推一个空数组。
-            sources = cited_sources("".join(tutor_parts), sources)
+            sources = cited_sources(reply, sources)
             if sources:
                 yield json.dumps(
                     {"type": "sources", "items": sources}, ensure_ascii=False
@@ -818,10 +825,6 @@ class AIService:
         question = history[-1]["content"]
         snapshot, chunks_block, sources = await self._assistant_context(db, user, history)
         answer_parts: list[str] = []
-        if chunks_block is None:
-            notice = "知识库查询失败，本次回答未引用知识库。\n\n"
-            answer_parts.append(notice)
-            yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
         try:
             async for delta in chat_with_assistant_stream(
                 snapshot=snapshot,
@@ -843,9 +846,16 @@ class AIService:
             ) + "\n"
             return
 
+        reply = "".join(answer_parts)
+        if chunks_block is None:
+            notice = notes_suffix(reply, [_ASSISTANT_RETRIEVAL_NOTE])
+            if notice:
+                reply += notice
+                yield json.dumps({"type": "delta", "text": notice}, ensure_ascii=False) + "\n"
+
         # 引用行发在正文之后、动作与 done 之前：前端把 done 当"本轮结束"，
         # 晚了会被丢。没有引用就不发，不要推空数组。
-        sources = cited_sources("".join(answer_parts), sources)
+        sources = cited_sources(reply, sources)
         if sources:
             yield json.dumps(
                 {"type": "sources", "items": sources}, ensure_ascii=False
@@ -859,7 +869,7 @@ class AIService:
 
             raw_actions = await generate_actions(
                 question=question,
-                answer="".join(answer_parts),
+                answer=reply,
                 pages=ai_pages.prompt_lines(),
             )
             for action in sanitize_actions(raw_actions):
@@ -869,7 +879,7 @@ class AIService:
 
         log.info("[ai_chat_stream] assistant user_id=%s tokens=%s", user.id, usage["tokens"])
         await self._log_chat(
-            db, user, source, history, "".join(answer_parts), usage["tokens"],
+            db, user, source, history, reply, usage["tokens"],
             int((time.time() - start_time) * 1000),
         )
         yield json.dumps(

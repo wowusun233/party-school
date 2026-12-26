@@ -531,6 +531,7 @@ Component({
           if (localAnswer && localAnswer.tasks && localAnswer.tasks.length) {
             patch.tasks = localAnswer.tasks
             patch.taskSummary = localAnswer.summary
+            patch.taskNote = localAnswer.note
           }
           list[i] = Object.assign({}, list[i], patch)
           break

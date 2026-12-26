@@ -123,6 +123,30 @@ test('ranking precedes learning tasks and AI recommendations, followed by public
   assert.ok(!xml.includes('home-links'))
 })
 
+test('task card puts the same progress note as the copied text after the last task', async t => {
+  token = 'session'
+  route = 'pages/index/index'
+  app.globalData.aiFloat = ai.defaultState()
+  t.mock.method(api, 'getMyTasks', async () => ({items:[
+    {id:1, title:'未获取进度'}, {id:2, title:'已知零进度', my_progress_percent:0}
+  ]}))
+  const c = {...assistant.methods, data:{...assistant.data}, setData, abortRecording(){}}
+  const unsub = ai.subscribe(() => c.syncFromGlobal())
+  try {
+    c.onOpen()
+    c.data.draft = '我的学习任务'
+    await c.onSend()
+    const answer = c.data.messages.at(-1)
+    assert.equal(answer.taskNote, '温馨提示\n1 项任务的进度暂缺。')
+    assert.ok(answer.content.endsWith('\n\n' + answer.taskNote))
+    assert.doesNotMatch(answer.taskSummary, /温馨提示/)
+    assert.deepEqual(answer.tasks.map(row => row.progress), [null, 0])
+    const xml = require('node:fs').readFileSync(require.resolve('../components/ai-float/index.wxml'),'utf8')
+    assert.match(xml,/class="af-task-link"[\s\S]*?\{\{item\.taskNote\}\}/)
+    assert.doesNotMatch(xml,/task\.progressText\s*\|\|/)
+  } finally { unsub() }
+})
+
 test('reference cards match pending citations, retain original numbers and toggle in place', () => {
   const c = { ...assistant.methods, data: {}, setData, _generation: store.generation, _pending: '][3]' }
   const sources = [1, 2, 3].map(content_id => ({ content_id, heading: '同名章节' }))

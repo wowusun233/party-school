@@ -30,10 +30,11 @@
             <view wx:if="{{item.taskSummary}}" class="af-task-info">{{item.taskSummary}}</view>
             <view class="af-task" wx:for="{{item.tasks}}" wx:for-item="task" wx:key="id" data-id="{{task.id}}" bindtap="onAssignedTask">
               <view class="af-task-title">{{task.title}}</view>
-              <view class="af-task-info">{{task.deadline ? '截止 ' + task.deadline : '无截止日期'}} · {{task.state}} {{task.time}} · {{task.progressText || '已完成 ' + task.progress + '%'}}</view>
+              <view class="af-task-info">{{task.deadline ? '截止 ' + task.deadline : '无截止日期'}} · {{task.state}} {{task.time}}{{task.progressText ? ' · ' + task.progressText : ''}}</view>
               <view wx:if="{{task.progress != null}}" class="at-track"><view class="at-fill" style="width:{{task.progress}}%"></view></view>
               <view class="af-task-link">{{task.action}} ›</view>
             </view>
+            <view wx:if="{{item.taskNote}}" class="af-task-info af-task-note">{{item.taskNote}}</view>
           </view>
           <view wx:elif="{{item.table}}" class="af-plan"><template is="answerTable" data="{{table: item.table}}" /></view>
           <view wx:elif="{{item.content || item.streaming}}" class="af-msg {{item.role === 'user' ? 'me' : ''}}">{{item.content || '正在整理回答…'}}</view>

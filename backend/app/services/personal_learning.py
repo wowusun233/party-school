@@ -11,6 +11,7 @@ from app.models.study_log import StudyLog
 from app.models.test import Test
 from app.models.test_result import TestResult as Result, TestAnswer as Answer
 from app.services import record_service, review_service, task_service
+from app.services.answer_notes import with_notes
 from app.services.learning_metrics import NAMES, bounds, local_day, today, scored_result, report_dimensions
 from app.services.participation import organization_stats, exam_summary
 from app.services.record_service import duration_text, remaining_text
@@ -93,6 +94,37 @@ def priority(state):
     return {"today": 0, "soon": 0, "overdue": 1, "active": 3}.get((state or {}).get("code"), 5)
 
 
+def _report_comments(comments, lines, notes, limited):
+    # Older reports store the sample label, facts and advice together. Only
+    # separate the evaluator's known notices, never arbitrary quoted content.
+    kept = []
+    for original in re.split(r"(?<=。)", comments or ""):
+        sentence = original.strip()
+        if sentence in ("样本不足。", "数据较少。", "暂无有效数据。"):
+            if not limited:
+                notes.append(sentence)
+        elif sentence in (
+            "本期暂无有效练习答题或原题微测记录，暂不判断知识掌握情况。",
+            "本期暂无有效正式考试成绩。",
+        ):
+            notes.append(sentence)
+        else:
+            kept.append(original)
+    text = "".join(kept).strip()
+    if text:
+        lines.append(text)
+
+
+def _reason_text(reason, notes):
+    # This qualifier belongs to recommendation_engine.weaknesses, not to
+    # quoted titles, excerpts, or answer text supplied by the user.
+    marker = "次答错（不含已掌握题目）。"
+    if reason.startswith("近90天「") and marker in reason:
+        notes.append("推荐依据中的答题统计不含已掌握的题目。")
+        return reason.replace(marker, "次答错。", 1)
+    return reason
+
+
 async def explain(db, user, q, context, resolve, report_id=None):
     query = select(Log).where(Log.user_id == user.id)
     if report_id:
@@ -109,6 +141,7 @@ async def explain(db, user, q, context, resolve, report_id=None):
     checked, _ = await report_dimensions(db, logs, resolve)
     dims = {k:v for k,v in checked[log.id].items() if k in NAMES.values() and type(v) in (int,float)}
     score = log.composite_score
+    notes = []
     lines = [f"评估周期 {log.evaluation_period_start} 至 {log.evaluation_period_end}" if log.evaluation_period_start else "最近一次评估"]
     if score is None:
         lines.append("暂无综合分。")
@@ -118,15 +151,18 @@ async def explain(db, user, q, context, resolve, report_id=None):
                 and all(r.evaluation_period_start and r.evaluation_period_end for r in logs)
                 and log.evaluation_period_end - log.evaluation_period_start ==
                     logs[1].evaluation_period_end - logs[1].evaluation_period_start):
-            lines.append(f"较上次 {float(score)-float(logs[1].composite_score):+.1f} 分，比较时请留意统计周期和权重。")
+            lines.append(f"较上次 {float(score)-float(logs[1].composite_score):+.1f} 分。")
+            notes.append("比较两次得分时，请留意统计周期和权重。")
     details = {d["name"]:d for d in ev.get("details", [])}
     if details:
         weighted = [d for d in details.values() if d["name"] in dims and d["weight"]]
-        lines.append(f"共 {len(weighted)} 个维度计分，有效权重合计 {ev['denominator']}%。缺项不计分。")
+        lines.append(f"共 {len(weighted)} 个维度计分，有效权重合计 {ev['denominator']}%。")
+        if any(d.get("weight") and d["name"] not in dims for d in details.values()):
+            notes.append("缺少数据的维度不计分。")
         if weighted and re.search("为什么|综合分|评分|怎么算|依据|权重|贡献", q):
             lines.append("各项折算贡献（分）：" + "、".join(f"{d['name']} {d['contribution']}（配置 {d['weight']}%，实际 {100*d['weight']/ev['denominator']:.2f}%）" for d in weighted))
     else:
-        lines.append("历史报告未保存完整权重和指标，无法还原当时的计算过程。")
+        notes.append("历史报告未保存完整权重和指标，无法还原当时的计算过程。")
     # Keep the table readable in plain-text history, clipboard and older clients.
     rows = ["评估维度｜得分｜实际权重"]
     for name in NAMES.values():
@@ -143,26 +179,31 @@ async def explain(db, user, q, context, resolve, report_id=None):
         mentions = re.findall("关注「([^」]+)」", context)
         named = mentions[-1] if mentions else None
     if named and named not in dims:
-        return "\n".join(lines+[f"{named}暂缺有效数据，不作高低判断。"]), [REPORT]
+        lines.append(f"{named}暂无有效数据。")
+        return with_notes("\n".join(lines), notes), [REPORT]
     eligible = [k for k in dims if not details or details.get(k, {}).get("weight")]
     if not named and not eligible:
-        return "\n".join(lines+["当前没有可用于分析的计分维度。"]), [REPORT, RECORDS]
+        lines.append("当前没有可用于分析的计分维度。")
+        return with_notes("\n".join(lines), notes), [REPORT, RECORDS]
     key = named or min(eligible, key=dims.get)
     focus = [key]
     if not named and re.search("两点|两项|两个|2点|2项|2个", q):
         focus = sorted(eligible, key=dims.get)[:2]
+    limited = []
     for i, item in enumerate(focus):
         detail = details.get(item)
         label = "其次是" if i else "可以先关注"
         lines.append(f"{label}「{item}」，本期 {dims[item]} 分。")
         if detail:
             if detail["status"] == "样本不足":
-                lines.append("本项样本不足，暂不判断长期表现。")
+                limited.append(f"「{item}」")
             lines.extend(v for v in detail["metrics"] if "暂无数据" not in v)
             lines.append(detail["advice"])
+    if limited:
+        notes.append("、".join(limited) + "的记录较少，得分仅供本期参考。")
     if re.search("报告|评语|解读", q) and details:
-        lines.append(log.comments or "")
-    return "\n".join(lines), [PRACTICE if key in ("知识掌握度","考试表现力") else LEARN, REPORT]
+        _report_comments(log.comments, lines, notes, limited)
+    return with_notes("\n".join(lines), notes), [PRACTICE if key in ("知识掌握度","考试表现力") else LEARN, REPORT]
 
 
 async def answers(db, uid, practice=False):
@@ -191,26 +232,31 @@ async def answers(db, uid, practice=False):
                 fixed.add(qid)
             else:
                 wrong[qid] += 1
-    lines = []
+    lines, notes = [], []
     if practice:
         from sqlalchemy import func
         count = await db.scalar(select(func.count(Result.id)).join(Test, Result.test_id == Test.id).where(
             Result.user_id == uid, Test.test_type == "practice", *scored_result(), Result.submit_time >= mid, Result.submit_time < hi))
         lines.append(f"近90天自主练习 {count} 次。")
     if not groups:
-        lines.append("近90天没有足够的已判分答题记录，暂时无法判断具体薄弱知识点。可以先做一组自主练习。")
+        lines.append("近90天没有已判分的答题记录。可以先做一组自主练习。")
+        if not practice:
+            notes.append("答题记录不足，暂时无法判断薄弱知识点。")
     else:
-        lines.append("近90天答题情况（含重复作答）")
+        lines.append("近90天答题情况")
+        notes.append("答题次数和正确率包含重复作答。")
+        if len(groups) > 5:
+            notes.append("仅列出正确率最低的5组。")
         for (name, source), values in sorted(groups.items(), key=lambda pair: sum(pair[1])/len(pair[1]))[:5]:
             lines.append(f"「{name}」{source}作答 {len(values)} 次，答错 {values.count(False)} 次，正确率 {100*sum(values)/len(values):.1f}%。")
         lines.append(f"重复答错且未掌握 {sum(n>1 for n in wrong.values())} 题，答错后已掌握 {len(fixed)} 题。")
         if not wrong:
-            lines.append("目前没有未掌握的错题证据。")
+            lines.append("目前没有待巩固的错题。")
         if recent:
             lines.append(f"练习共答 {len(recent)} 题次，正确率 {100*sum(recent)/len(recent):.1f}%。")
             if prior:
                 lines.append(f"与此前90天相比变化 {100*(sum(recent)/len(recent)-sum(prior)/len(prior)):+.1f} 个百分点。")
-    return "\n".join(lines), [PRACTICE, WRONG, RECORDS]
+    return with_notes("\n".join(lines), notes), [PRACTICE, WRONG, RECORDS]
 
 
 async def personal_answer(db, user, history, hidden, targets, match, resolve, retrieve, report_id=None):
@@ -219,7 +265,7 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
     kind = intent(q, context)
     if not kind:
         return None
-    lines, actions, sources = [], [], []
+    lines, actions, sources, notes = [], [], [], []
     day = today()
     if kind == "profile":
         from app.models.organization import Organization
@@ -238,7 +284,7 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
                 Result.user_id == user.id, Test.test_type=="formal_exam", Result.submit_time.isnot(None)).limit(1))
             msg = "正式考试尚无有效成绩，暂时没有平均分。" if submitted else "你目前还没有提交过正式考试，暂时没有考试成绩和平均分。"
             return msg, [], [button("考试记录","subpkg-exam/results")]
-        lines.append(f"正式考试 {stats['completed_tests']} 场，每场取最高有效成绩，百分制平均 {stats['avg_score']:g} 分。")
+        lines.append(f"正式考试 {stats['completed_tests']} 场，百分制平均 {stats['avg_score']:g} 分。")
         if stats["pass_rate"] is not None:
             lines.append(f"通过率 {stats['pass_rate']:g}%。")
         recent = (await db.execute(
@@ -247,7 +293,9 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
             .where(Result.user_id == user.id, Test.test_type == "formal_exam", *scored_result())
             .order_by(Result.submit_time.desc(), Result.id.desc()).limit(9)
         )).all()
-        lines.append("最近 8 次有效交卷，更多请查看考试记录。" if len(recent) > 8 else "有效交卷明细（含重考）。")
+        notes.append("平均分按每场最高有效成绩计算，交卷明细包含重考。")
+        if len(recent) > 8:
+            notes.append("这里只列出最近8次有效交卷，更多请查看考试记录。")
         rows = ["考试及日期｜得分/满分｜结果"]
         for name, submitted, score, maximum, passed in recent[:8]:
             title = " ".join(name.split()).replace("｜", "|")
@@ -267,14 +315,20 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
             if not report or not report.evaluation_period_start or not report.evaluation_period_end or report.composite_score is None:
                 return "暂无可比较的有效评估报告。", [], [REPORT]
             stats = await organization_stats(db, user, report.evaluation_period_start, report.evaluation_period_end)
-            return stats.get("organization_note","当前账号尚未绑定组织。"), [], [REPORT]
+            if not stats:
+                return "当前账号尚未绑定组织。", [], [REPORT]
+            if not stats.get("evaluation_rank"):
+                summary = f"本期暂无评估排名。所在组织共有{stats['org_total']}名成员，本期有{stats['evaluation_count']}人生成有效评估报告。"
+                return with_notes(summary, ["同一周期内可按相同标准比较的报告不足。"]), [], [REPORT]
+            return stats["organization_note"], [], [REPORT]
         if "考试" in q:
-            return "学习积分榜不代表考试排名。可在考试记录中核对同一场考试的有效成绩。", [], [button("考试记录","subpkg-exam/results")]
+            return with_notes("可在考试记录中核对同一场考试的有效成绩。", ["学习积分榜不代表考试排名。"]), [], [button("考试记录","subpkg-exam/results")]
         scope = "org" if user.org_id and "全校" not in q else "all"
         mine = await record_service.get_leaderboard(db,user,period="week",scope=scope,limit=100)
         branch = await record_service.get_org_leaderboard(db,user,period="week",limit=100)
         if mine["my_rank"]:
-            lines.append(f"本周{'组织内' if scope=='org' else '全校'}学习榜共{mine['total_users']}人，你排第{mine['my_rank']}。完成{mine['my_completed']}项，每项10分，有效学习{mine['my_study_minutes']}整分钟，共{mine['my_points']}分。同分时先比较有效秒数。")
+            lines.append(f"本周{'组织内' if scope=='org' else '全校'}学习榜共{mine['total_users']}人，你排第{mine['my_rank']}。完成{mine['my_completed']}项，每项10分，有效学习{mine['my_study_minutes']}整分钟，共{mine['my_points']}分。")
+            notes.append("个人积分相同时，先比较有效学习秒数。")
         else:
             lines.append("当前账号未进入学习榜。")
         if branch["my_org_rank"]:
@@ -315,15 +369,20 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
             codes = {"overdue"} if "补学" in q else {"overdue", "expired"}
             tasks = [t for t in tasks if t["task_state"]["code"] in codes]
         lines.append(f"共有{len(tasks)}项符合条件的已分配学习任务。" if tasks else "暂无符合条件的已分配学习任务。")
-        for t in tasks[:8]:
+        missing_progress = []
+        for i, t in enumerate(tasks[:8], 1):
             progress = t.get("my_progress_percent")
-            completion = f"完成{progress}%" if progress is not None else "进度待核实"
-            lines.append(f"《{t['title']}》{'必修' if t['is_mandatory'] else '选修'}，{t['task_state']['label']}，截止 {t['end_date'] or '不限'}，{completion}。")
+            if progress is None:
+                missing_progress.append(str(i))
+            completion = f"，完成{progress}%" if progress is not None else ""
+            lines.append(f"{i}. 《{t['title']}》{'必修' if t['is_mandatory'] else '选修'}，{t['task_state']['label']}，截止 {t['end_date'] or '不限'}{completion}。")
             if len(actions) < 3:
                 label = "去补学" if t["task_state"]["code"] == "overdue" else "查看任务"
                 actions.append(button(label + str(len(actions)+1), "subpkg-learning/task-detail", task_id=t["id"]))
         if len(tasks) > 8:
-            lines.append("以上先列8项，其余可在学习中心的任务列表查看。")
+            notes.append("这里只列出前8项，其余可在学习中心查看。")
+        if missing_progress:
+            notes.append("第" + "、".join(missing_progress) + "项的进度暂缺。")
         actions.append(LEARN)
     elif kind == "review":
         summary = await review_service.get_today(db, user.id)
@@ -342,7 +401,7 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
         rows, weak, scores = await recommend(db,user,"all",topic,(),hidden,match,resolve,limit=100 if kind=="plan" else 5,
                                               targets=targets,by_report=report,report_id=report_id)
         if report and not scores:
-            lines.append("暂无有效评估维度，以下仅按当前学习记录筛选。")
+            notes.append("暂无有效评估维度，本次按现有学习记录筛选。")
         if kind=="plan":
             rows = [r for r in rows if not r["is_completed"]]
             rows.sort(key=lambda r: priority(r["task_state"]) if r["task_state"] else 3 if r["studied_seconds"] else 4 if r["kind"]=="weak" else 5)
@@ -364,13 +423,22 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
         summary = await review_service.get_summary(db, user.id, sync=False) if kind == "plan" and not targets else {}
         due = summary.get("overdue",0) + summary.get("due_today",0)
         if kind=="plan":
-            lines.append(("七天学习计划" if week else f"{cap//60}分钟学习计划" if cap else "今日学习安排")+"（仅计算有效学习时间，阅读进度需另达标）")
+            lines.append("七天学习计划" if week else f"{cap//60}分钟学习计划" if cap else "今日学习安排")
+            if selected:
+                notes.append("计划时长只计算有效学习时间。" + (
+                    "文章阅读进度需另行达标。" if any(r["content_type"] == "article" for r in selected) else ""))
+            if due:
+                notes.append("复习用时未计入计划时长。")
         for i,r in enumerate(selected,1):
             if due and priority(r["task_state"])>1:
-                lines.append(f"先复习已到期的{due}项。复习用时未计入。")
+                lines.append(f"先复习已到期的{due}项。")
                 actions.append(REVIEW)
                 due = 0
-            reason = " ".join(r["evidence"]) if kind=="why" else next((v for v in r["evidence"] if report and v.startswith(("最近报告","所选报告"))), r["reason"])
+            if kind == "why":
+                reason = " ".join(_reason_text(v, notes) for v in r["evidence"])
+            else:
+                reason = next((v for v in r["evidence"] if report and v.startswith(("最近报告","所选报告"))), r["reason"])
+                reason = _reason_text(reason, notes)
             index = f"第{i}天" if week else str(i)
             lines.append(f"{index}. 《{r['title']}》 · {'视频' if r['content_type']=='video' else '文章'} · {r['progress_percent']:g}% · {remaining_text(r)}\n{reason}")
             params = dict(content_id=r["content_id"])
@@ -378,7 +446,7 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
                 params["task_id"] = r["task_id"]
             actions.append(button(f"学习第{i}项","subpkg-learning/content-detail",**params))
         if due:
-            lines.append(f"复习已到期的{due}项。复习用时未计入。")
+            lines.append(f"复习已到期的{due}项。")
             actions.append(REVIEW)
         if kind=="plan":
             if week:
@@ -387,7 +455,7 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
             if selected:
                 lines.append((f"所选内容合计还需{duration_text(total)}。" if total else "时长已满足，请继续阅读正文。") + (f"本次先学{duration_text(cap)}，余下下次继续。" if cap is not None and total>cap else ""))
             if weak:
-                lines.append(weak[0][2]+"可做一次针对性练习。")
+                lines.append(_reason_text(weak[0][2], notes) + "可做一次针对性练习。")
                 actions.append(PRACTICE)
         if not selected and not actions:
             lines.append("当前没有匹配的可学资料。")
@@ -395,8 +463,8 @@ async def personal_answer(db, user, history, hidden, targets, match, resolve, re
             first = selected[0]
             block, found = await retrieve(db,topic or first["title"],first["content_id"])
             if block is None:
-                lines.append("知识库查询失败，推荐仅依据学习记录和可访问的资料。")
+                notes.append("知识库查询失败，推荐仅依据学习记录和可访问的资料。")
             sources = [s for s in found if s.get("content_id")==first["content_id"] and s.get("text") and (not topic or topic in s["text"])][:1]
             if sources:
                 lines.append("原文摘录 [1]\n"+sources[0]["text"])
-    return "\n\n".join(lines), sources, actions
+    return with_notes("\n\n".join(lines), notes), sources, actions

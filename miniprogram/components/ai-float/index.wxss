@@ -209,6 +209,7 @@
 .af-task { margin-top: 10px; border-top: 1px solid #CCD6E3; padding-top: 10px; }
 .af-task-title { font-size: 16px; font-weight: 600; line-height: 1.5; word-break: break-all; }
 .af-task-link { text-align: right; font-weight: 600; font-size: 14px; color: #A32A29; margin-top: 4px; }
+.af-task-note { white-space: pre-wrap; margin-top: 12px; border-top: 1px solid #DAC7A9; padding-top: 10px; }
 .af-error { background: transparent; border: 1px dashed #A32A29; color: #46556B; font-size: 14px; line-height: 1.6; padding-bottom: 0; }
 .af-msg { white-space: pre-wrap; }
 

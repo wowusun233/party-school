@@ -49,7 +49,7 @@ function normalizeTask(row, now) {
     deadline: date(row.end_date),
     days: dayFor(row.end_date) - day(now),
     progress,
-    progressText: progress == null ? '进度待核实' : (state.code === 'completed' ? '' : '已完成 ') + progress + '%',
+    progressText: progress == null ? '' : (state.code === 'completed' ? '' : '已完成 ') + progress + '%',
     state: state.label,
     status: state.code,
     canStudy: state.can_study === true,
@@ -98,16 +98,26 @@ function taskFilter(q, list) {
   return result
 }
 
+function learningNote(notes, missingProgress) {
+  const text = notes.join('') + (missingProgress ? missingProgress + ' 项任务的进度暂缺。' : '')
+  return text ? '温馨提示\n' + text : ''
+}
+
 function taskAnswer(question, data, now = Date.now()) {
   const tasks = taskFilter(question, sortTasks(data.rows, now))
   const shown = tasks.slice(0, 8)
   const summary = tasks.length
-    ? (data.partial ? '已查到' : '共') + ' ' + tasks.length + ' 项学习任务' + (tasks.length > shown.length ? '，下方先列前 ' + shown.length + ' 项。' : '。')
-    : data.partial ? '在当前已读取的任务中未找到符合条件的项目。' : '暂无符合条件的已分配学习任务。'
+    ? (data.partial ? '已查到' : '共') + ' ' + tasks.length + ' 项学习任务。'
+    : data.partial ? '暂未查到符合条件的学习任务。' : '暂无符合条件的已分配学习任务。'
+  const notes = []
+  if (data.partial) notes.push('本次仅查询了部分任务。')
+  if (tasks.length > shown.length) notes.push('这里只列出前 ' + shown.length + ' 项，可在学习中心查看更多。')
+  const note = learningNote(notes, shown.filter(t => t.progress == null).length)
   const lines = shown.map((t, i) =>
     (i + 1) + '. 《' + t.title + '》 · ' + (t.mandatory ? '必修' : '选修')
-    + ' · ' + t.state + ' · ' + (t.deadline ? '截止 ' + t.deadline : '无截止日期') + ' · ' + t.progressText)
-  return { kind: 'tasks', summary, reply: [summary, ...lines].join('\n'), tasks: shown,
+    + ' · ' + t.state + ' · ' + (t.deadline ? '截止 ' + t.deadline : '无截止日期') + (t.progressText ? ' · ' + t.progressText : ''))
+  const reply = [summary, ...lines].join('\n') + (note ? '\n\n' + note : '')
+  return { kind: 'tasks', summary, note, reply, tasks: shown,
     actions: [...shown.slice(0, 3).map((t, i) => action(t.action + ' ' + (i + 1), PATHS.task, { task_id: t.id })), action('查看学习任务', PATHS.tasks)],
     followups: TASK_FOLLOWUPS }
 }
@@ -161,8 +171,9 @@ function normalizeRecords(rows) {
 function taskStep(t, records) {
   const r = records.find(record => record.tid === t.id)
   const proof = (t.mandatory ? '必修' : '选修') + ' · ' + t.state + (t.deadline ? '，截止 ' + t.deadline : '')
-    + ' · ' + t.progressText + (r ? '。可接着学《' + r.title + '》' : '')
+    + (t.progressText ? ' · ' + t.progressText : '') + (r ? '。可接着学《' + r.title + '》' : '')
   return { title: (t.status === 'overdue' ? '补学任务' : '完成任务') + '《' + t.title + '》', proof,
+    missingProgress: t.progress == null,
     remaining: r && r.remaining != null ? r.remaining : t.remaining,
     link: r ? action('继续《' + r.title.slice(0, 9) + '》', PATHS.content, { content_id: r.id, task_id: t.id })
       : action(t.status === 'overdue' ? '打开补学任务' : '打开学习任务', PATHS.task, { task_id: t.id }) }
@@ -175,7 +186,6 @@ function planAnswer(q, facts, now = Date.now()) {
   const weak = recentWeak(facts.report, now)
   const budget = availableMinutes(q)
   const week = /七天|7天|一周/.test(q)
-  const left = (n) => n > 0 ? '还需 ' + secondsText(n) + '有效学习' : ''
   const candidates = []
   const urgent = tasks.filter(t => t.mandatory && (t.status === 'today' || t.status === 'soon'))
   if (urgent[0]) candidates.push(taskStep(urgent[0], records))
@@ -186,35 +196,39 @@ function planAnswer(q, facts, now = Date.now()) {
   }
   if (review && review.dueToday + review.overdue > 0) {
     candidates.push({ title: '处理已到期的复习项',
-      proof: '已逾期 ' + review.overdue + ' 项，今日到期 ' + review.dueToday + ' 项' + (review.future ? '；另有未来 ' + review.future + ' 项，本次不提前排入' : ''),
+      proof: '已逾期 ' + review.overdue + ' 项，今日到期 ' + review.dueToday + ' 项',
       remaining: null, link: action('打开今日复习', PATHS.review) })
   }
   const continued = records.filter(r => !r.tid)
   for (const r of continued.slice(0, week ? 3 : 1)) {
     const proof = (r.percent == null ? '有未完成的学习记录' : '已完成 ' + r.percent + '%')
-      + (r.started != null ? '，已记录 ' + secondsText(r.started) + '有效学习' : '')
+      + (r.started != null ? '，已学 ' + secondsText(r.started) : '')
     candidates.push({ title: '继续学习《' + r.title + '》', proof, remaining: r.remaining,
       link: action('继续《' + r.title.slice(0, 9) + '》', PATHS.content, {content_id: r.id}) })
   }
   if (weak) candidates.push({ title: '复盘「' + weak.name + '」错题',
-    proof: '截至 ' + weak.end + ' 的有依据评估中，此类有 ' + weak.count + ' 道错题，不代表长期水平',
+    proof: '截至 ' + weak.end + '，本期有 ' + weak.count + ' 道错题',
+    note: '错题记录仅反映本期表现。',
     remaining: null, link: action('打开错题复习', PATHS.review, {tab:'quiz'}) })
   for (const t of tasks.filter(t => !urgent[0] || t.id !== urgent[0].id)) candidates.push(taskStep(t, records))
 
   const head = (week ? '未来七天学习计划' : '今日学习计划') + (budget == null ? '' : ' · ' + budget + ' 分钟')
   const lines = [head]
   const actions = []
-  const scope = []
-  if (!facts.tasks) scope.push('分配任务')
-  else if (facts.tasks.partial) scope.push('较早的任务')
-  if (!facts.records) scope.push('学习进度')
-  else if (facts.records.partial) scope.push('较早的学习进度')
-  if (!review) scope.push('最新复习到期情况')
-  if (scope.length) lines.push('本次未能完整核实' + scope.join('、') + '，以下只按已核实的信息安排。')
+  const notes = []
+  let missingProgress = 0
+  const missing = []
+  if (!facts.tasks) missing.push('学习任务')
+  else if (facts.tasks.partial) missing.push('较早的任务')
+  if (!facts.records) missing.push('学习进度')
+  else if (facts.records.partial) missing.push('较早的学习进度')
+  if (!review) missing.push('最新复习信息')
+  if (missing.length) notes.push(missing.join('、') + '暂缺' + (candidates.length ? '，已按现有记录安排。' : '。'))
+  if (review && review.future > 0) notes.push('另有 ' + review.future + ' 项复习尚未到期。')
+  if (!weak) notes.push('本次未评估薄弱点。')
 
   if (!candidates.length) {
-    lines.push('暂未找到可安排的个人学习项，不能据此判断你的学习薄弱点。')
-    lines.push('可以打开学习中心挑一项目标，或做一组自主练习，形成学习或答题记录后再来安排。')
+    lines.push('暂时没有可安排的内容。可以先到学习中心选一篇文章，或做一组自主练习。')
     actions.push(action('打开学习中心', PATHS.tasks), action('开始自主练习', PATHS.practice, {mode:'practice'}))
     if (!review) actions.push(action('核对复习到期项', PATHS.review))
   } else {
@@ -222,26 +236,27 @@ function planAnswer(q, facts, now = Date.now()) {
     const count = Math.min(candidates.length, week ? 7 : 4)
     for (let i = 0; i < count && available > 0; i++) {
       const c = candidates[i]
-      const timeText = left(c.remaining)
-      let step = (week ? '优先事项 ' : '') + (i + 1) + '. ' + c.title + '：' + c.proof + (timeText ? '；' + timeText : '')
+      let title = (week ? '优先事项 ' : '') + (i + 1) + '. ' + c.title
+      let detail = c.proof + (c.remaining > 0 ? '，还需 ' + secondsText(c.remaining) : '')
       if (budget != null) {
         const wish = c.remaining > 0 ? Math.ceil(c.remaining / 60) : 5
         const reserve = available > 1 && i + 1 < count ? Math.min(Math.floor(available / 2), count - i - 1) : 0
         const n = Math.min(wish, available - reserve)
         available -= n
-        step += '。本次先用 ' + n + ' 分钟' + (timeText && n < wish ? '，剩余下次继续' : '')
+        title += '（' + n + ' 分钟）'
+        if (c.remaining > 0 && n < wish) detail += '，剩余内容下次继续'
       }
-      lines.push(step + '。')
+      lines.push(title + '\n' + detail + '。')
+      if (c.missingProgress) missingProgress++
+      if (c.note) notes.push(c.note)
       if (!actions.some(a => a.label === c.link.label && a.path === c.link.path && JSON.stringify(a.params) === JSON.stringify(c.link.params))) {
         actions.push(c.link)
       }
     }
-    if (review && review.dueToday + review.overdue === 0 && review.future > 0) {
-      lines.push('另有 ' + review.future + ' 项复习尚未到期，不放入今天的安排。')
-    }
-    if (!weak) lines.push('暂不依据缺失或样本不足的答题记录判断薄弱点。')
-    if (week) lines.push('先做临期事项，其余各天按实际进度及当日到期项调整，不把未来复习项算作今日待办。')
+    if (week) lines.push('优先完成临近截止的任务，再按每天的进度和到期复习调整安排。')
   }
+  const note = learningNote(notes, missingProgress)
+  if (note) lines.push(note)
   return { kind: 'plan', reply: lines.join('\n\n'), actions: actions.slice(0, 7) }
 }
 
