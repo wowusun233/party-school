@@ -42,8 +42,8 @@
                 wx:if="{{basisLine && item.role === 'assistant' && idx === messages.length - 1}}">{{basisLine}}</view>
           <!-- 跳转按钮:后端已 sanitize(最多 2 个、文字最多 8 字),前端仍会再校验路径 -->
           <view class="answer-tools" wx:if="{{item.role === 'assistant' && !item.error}}">
-            <text wx:if="{{item.content}}" data-index="{{idx}}" bindtap="onCopyAnswer">复制</text>
-            <text wx:if="{{!sending}}" data-index="{{idx}}" bindtap="onRetry">重新回答</text>
+            <text class="answer-tool" wx:if="{{item.content}}" data-index="{{idx}}" bindtap="onCopyAnswer">复制</text>
+            <text class="answer-tool" wx:if="{{!sending}}" data-index="{{idx}}" bindtap="onRetry">重新回答</text>
           </view>
           <view class="cs-acts" wx:if="{{item.actions.length > 0}}">
             <view class="cs-act" wx:for="{{item.actions}}" wx:for-item="act" wx:key="label"

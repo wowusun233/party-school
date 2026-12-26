@@ -138,12 +138,15 @@
 .empty-title { font-size: 34rpx; font-weight: 600; color: #24211C; margin-bottom: 12rpx; }
 .empty-desc { font-size: 28rpx; color: #9A948A; line-height: 1.6; margin-bottom: 40rpx; padding: 0 40rpx; }
 
-.hero-card { padding: 0 28rpx; gap: 28rpx; }
+.hero-card { padding: 0 28rpx; gap: 0 28rpx; flex-wrap: wrap; }
 .hero-content { flex-shrink: 0; padding: 32rpx 0; }
 .hero-date { font-size: 21rpx; color: #746856; margin-top: 8rpx; }
 .comparison { color: #864E12; font-size: 26rpx; }
 .report-brief { position: relative; flex: 1; min-width: 0; }
 .headline { font-size: 29rpx; line-height: 1.7; color: #382E23; }
+.sample-rows { position: relative; width: 100%; text-align: left; color: #514635; font-size: 27rpx; line-height: 1.6; padding-bottom: 10rpx; }
+.sample-row { padding: 18rpx 0; border-top: 1rpx solid #E5DAC8; }
+.care .sample-rows { font-size: calc(32rpx * var(--care-scale, 1)); }
 .report-link { color: #1677FF; font-size: 28rpx; padding: 18rpx 0; font-weight: 600; }
 .trend-canvas { display: block; width: 100%; height: 245rpx; margin-top: 18rpx; }
 .legend { font-size: 24rpx; text-align: center; color: #665B4D; }

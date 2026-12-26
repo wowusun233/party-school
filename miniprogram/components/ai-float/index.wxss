@@ -213,7 +213,7 @@
 .af-msg { white-space: pre-wrap; }
 
 .answer-tools, .answer-stop { display:flex; gap:30rpx; color:#155a9e; font-size:26rpx; }
-.answer-tools text { padding:14rpx 8rpx; }
+.answer-tool { padding:14rpx 8rpx; }
 .answer-stop { justify-content:center; padding:16rpx; background:#f1f7ff; flex-shrink:0; }
 .af-body { min-height:0; }
 .af-acts { flex-wrap:wrap; padding-bottom:20rpx; }

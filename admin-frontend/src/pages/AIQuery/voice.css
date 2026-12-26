@@ -16,11 +16,24 @@
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.voice-feedback .voice-countdown {
+.ai-ask-foot > .voice-feedback {
+  order: 1;
+}
+.voice-feedback .voice-recording, .voice-feedback .voice-countdown {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: #9b2929;
 }
+.voice-recording::before {
+  content: '';
+  display: inline-block;
+  width: .65em;
+  height: .65em;
+  margin-right: .45em;
+  background: currentColor;
+  border-radius: 50%;
+}
+.voice-preview { flex-basis: 100%; }
 .voice-feedback .voice-note {
   color: #385670;
   font-size: 13px;

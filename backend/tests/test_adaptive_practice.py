@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from app import models as m
 from app.models.policy import utcnow
 from app.services.adaptive_models import bkt_update
-from test_policy_workflow import api, begin, active
+from test_policy_workflow import api, begin, active, PRACTICE
 
 pytestmark = pytest.mark.asyncio
 ME = "/adaptive/me"
@@ -32,6 +32,67 @@ async def seed_bank(api):
     a = await api(MANUAL, dict(name="关联原文", question_ids=[1], content_ids=[10], prerequisites=[]))
     b = await api(MANUAL, dict(name="分辨条件", question_ids=[2, 3], content_ids=[], prerequisites=[a["id"]]))
     return a["id"], b["id"]
+
+
+@pytest.mark.parametrize("answer,opened", [("A", True), ("A", False), ("B", False)])
+async def test_due_original_is_reviewed_once_in_adaptive_practice(api, answer, opened):
+    await seed_bank(api)
+    await api(PRACTICE, dict(question_ids=[1], answers={"1": "B"}), uid=2)
+    async with api.sessions() as db:
+        await db.execute(update(m.TestResult).values(submit_time=utcnow() - timedelta(days=5)))
+        await db.commit()
+    if opened:
+        assert (await api("/review/today", uid=2))["overdue"] == 1
+    run = await api(PLAY, dict(mode="due", count=5), uid=2)
+    assert [q["id"] for q in run["items"]] == [1]
+    body = dict(answers={"1": answer})
+    result = await api(SUBMIT, body, uid=2)
+    assert await api(SUBMIT, body, uid=2) == result
+    path = await api(ME, uid=2)
+    assert path["topics"][0]["samples"] == 2 and path["due"] == 0
+    after = await api("/review/today", uid=2)
+    assert after["overdue"] == after["due_today"] == 0
+    assert after["completed_today"] == after["upcoming"] == 1
+    item, = after["items"]
+    assert item["previous_answer"] == answer
+    assert item["step"] == item["correct_streak"] == (1 if answer == "A" else 0)
+    assert item["wrong_count"] == (1 if answer == "A" else 2)
+    await api(f"/review/{item['id']}/quiz", dict(question_id=1, answer="A"), uid=2, status=409)
+    async with api.sessions() as db:
+        row = await db.scalar(select(m.ReviewItem))
+        assert row.due_at - row.reviewed_at == timedelta(days=3 if answer == "A" else 1)
+        assert await db.scalar(select(func.count(m.ReviewEvent.id))) == 0
+        assert await db.scalar(select(func.count(m.TestResult.id))) == 1
+
+
+async def test_review_first_updates_the_learning_path_without_a_second_submission(api):
+    await seed_bank(api)
+    await api(PRACTICE, dict(question_ids=[1], answers={"1": "B"}), uid=2)
+    async with api.sessions() as db:
+        await db.execute(update(m.TestResult).values(submit_time=utcnow() - timedelta(days=5)))
+        await db.commit()
+    assert (await api(ME, uid=2))["due"] == 1
+    item, = (await api("/review/today", uid=2))["items"]
+    await api(f"/review/{item['id']}/quiz", dict(question_id=1, answer="A"), uid=2)
+    path = await api(ME, uid=2)
+    assert path["due"] == 0 and path["topics"][0]["samples"] == 2
+    await api(PLAY, dict(mode="due", count=5), uid=2, status=400)
+
+
+async def test_adaptive_practice_keeps_future_mistakes_and_other_users_separate(api):
+    a, _ = await seed_bank(api)
+    wrong = dict(question_ids=[1, 2], answers={"1": "B", "2": "A"})
+    await api(PRACTICE, wrong, uid=3)
+    await api(PRACTICE, dict(question_ids=[2], answers={"2": "A"}), uid=2)
+    async with api.sessions() as db:
+        await db.execute(update(m.TestResult).values(submit_time=utcnow() - timedelta(days=5)))
+        await db.commit()
+    await api(PRACTICE, dict(question_ids=[1], answers={"1": "B"}), uid=2)
+    before = [await api("/review/today", uid=u) for u in (2, 3)]
+    await api(PLAY, dict(mode="topic", topic_id=a, count=5), uid=2)
+    await api(SUBMIT, dict(answers={"1": "A"}), uid=2)
+    for uid, original in zip((2, 3), before):
+        assert await api("/review/today", uid=uid) == original
 
 
 async def test_mobile_resume_grade_and_replay(api):

@@ -146,6 +146,20 @@ if (!fs.existsSync(AIF)) {
   }
 }
 
+console.log('C3. 微信样式编译兼容性')
+for (const file of scanFiles(ROOT, '.wxss')) {
+  const css = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const rel = path.relative(ROOT, file)
+  // wcsc 会拒绝 > *，同一分包的其他页面也会无法打开。仅检查选择器，跳过 calc 乘法。
+  for (const [, selector] of css.matchAll(/([^{};]+)\{/g)) {
+    if (/>\s*\*/.test(selector)) bad(rel + ' 不支持通配子选择器 ' + selector.trim())
+    if (path.basename(file) === 'index.wxss' && path.dirname(rel).split(path.sep)[0] === 'components'
+        && /(?:^|[\s>,+~])text\b/.test(selector)) {
+      bad(rel + ' 自定义组件请用类选择器替代 text 标签选择器 ' + selector.trim())
+    }
+  }
+}
+
 console.log('D. 前后端页面白名单一致')
 // AI 跳转按钮的路径白名单有两份：后端 ai_pages.PAGES 与前端 utils/ai-pages.js。
 // 只改一边就会漂移 —— 后端放行、前端拒绝（按钮点了没反应），或反过来（点到空白页）。

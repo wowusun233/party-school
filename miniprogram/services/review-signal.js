@@ -3,7 +3,7 @@ const store = require('../stores/userStore')
 const FIVE_MINUTES = 5 * 60 * 1000
 const DAY = 86400000, BEIJING = 28800000
 const count = v => Number.isInteger(v) && v >= 0 ? v : null
-let observed, revision = 0
+let observed, revision = 0, changes = 0
 
 // Observe the application's existing review badge read. The older server's
 // review GET may initialize the review queue; answering a plan must not add a GET.
@@ -28,6 +28,8 @@ function latestReview(now = Date.now()) {
   return { dueToday: observed.dueToday, overdue: observed.overdue, future: observed.future }
 }
 
-function invalidateReview() { revision++; observed = null }
+function invalidateReview() { revision++; changes++; observed = null }
+// 只在进度改变时更新，避免刷新角标或切到后台打断语音复习。
+function reviewVersion() { return changes }
 
-module.exports = { observeReview, latestReview, invalidateReview }
+module.exports = { observeReview, latestReview, invalidateReview, reviewVersion }

@@ -1,10 +1,6 @@
 <import src="../../components/adaptive-entry.wxml" />
-<view class="container {{careRootClass}} has-speak-bar">
+<view class="container review-page {{careRootClass}} has-speak-bar">
   <nav-bar title="今日复习" />
-  <revision-entry hidden="{{reviewVoiceMode || batch || !!quiz}}" care="{{careMode}}" />
-  <block wx:if="{{!reviewVoiceMode && !batch && !quiz}}">
-    <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
-  </block>
   <view wx:if="{{!loading && !error}}">
     <view class="summary-card {{speakIndex === 0 ? 'speaking' : ''}}">
       <view class="progress-head">
@@ -51,7 +47,7 @@
       <!-- ⚠️ Task 24:末尾那句「 · 录音 X 秒 · XKB」已删 —— mp3 是固定码率,2 秒不论有没有
            声音都是 12~13KB,这个数字证明不了麦克风收到没有。判据改成"把录到的音频放一遍",
            见遮罩内语音行右端的「重听录音」胶囊。 -->
-      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('听到：' + voiceHeard) : reviewSubText}}</text>
+      <text class="vt-sub">{{reviewVoiceMode && voiceHeard ? ('识别结果：' + voiceHeard) : reviewSubText}}</text>
     </view>
     <!-- Task 11:「跳过」入口必须在**念卡片正文**时也能看见。
          原来带「下一项」胶囊的语音行在微测验弹层内(本文件下方 quiz-mask 里),念卡片时不在屏幕上,
@@ -62,6 +58,10 @@
     <text class="voice-pill" wx:if="{{reviewVoiceMode && voiceCardReading}}" catchtap="onReviewSkipCard">下一项</text>
     <text class="voice-pill" wx:if="{{reviewVoiceMode}}" catchtap="onToggleReviewVoice">退出</text>
   </view>
+
+  <block wx:if="{{!reviewVoiceMode && !batch && !quiz}}">
+    <template is="adaptiveEntry" data="{{careMode: careMode, practice: false, compact: true}}" />
+  </block>
 
   <!-- Task 18:主路径「按住说答案」—— 与答题页(subpkg-exam/test-taking)同一套手势与视觉契约：
        整宽 / 56px / 圆角 28px / 朱红底白字 / 按住转深红 + 「松开就识别…」。
@@ -79,7 +79,7 @@
     bindtouchend="onVoicePressEnd"
     bindtouchcancel="onVoicePressEnd"
   >
-    <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
+    <text>{{voicePress ? voiceHoldText : '按住说答案'}}</text>
   </view>
 
   <!-- 加载中 -->
@@ -221,7 +221,7 @@
           <text class="vt-main">{{voiceMainText}}</text>
           <!-- Task 15:优先显示识别原文(「听到：西」= 引擎把 C 听成了西) -->
           <!-- ⚠️ Task 24:「 · 录音 X 秒 · XKB」已删(mp3 固定码率,大小证明不了有没有声音) -->
-          <text class="vt-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+          <text class="vt-sub">{{voiceHeard ? ('识别结果：' + voiceHeard) : voiceHint}}</text>
         </view>
         <text class="voice-pill" catchtap="onReviewNext">下一项</text>
         <!-- ⚠️ Task 24:「重听录音」= 把这一轮录到的音频放一遍,是判断"麦克风到底有没有收到声音"
@@ -243,7 +243,7 @@
         bindtouchend="onVoicePressEnd"
         bindtouchcancel="onVoicePressEnd"
       >
-        <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
+        <text>{{voicePress ? voiceHoldText : '按住说答案'}}</text>
       </view>
 
       <view class="quiz-foot" wx:if="{{!reviewVoiceMode}}">

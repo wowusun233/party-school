@@ -70,7 +70,22 @@
   color: #fff;
   background: #10365d4d;
 }
-.ai-ask textarea.ai-ask-input { color: #142e47; font-size: 16px !important; }
+.ai-ask textarea.ai-ask-input {
+  color: #142e47;
+  font-size: 16px !important;
+  /* 字号更新时旧的 autoSize 内联高度可能不再容纳两行。始终允许滚动核对。 */
+  min-height: calc(2lh + 24px) !important;
+  max-height: calc(6lh + 24px) !important;
+  overflow-y: auto !important;
+  overscroll-behavior-y: contain;
+  transition-property: border-color, box-shadow, background-color;
+}
+@supports (field-sizing: content) {
+  .ai-ask textarea.ai-ask-input {
+    field-sizing: content;
+    height: auto !important;
+  }
+}
 .ai-ask textarea.ai-ask-input:focus { box-shadow: 0 0 0 3px #9cd8ff; }
 .ai-ask textarea.ai-ask-input::placeholder { color: #64788e; }
 .ai-ask .ai-length { margin: 6px 0 0; color: #fff1c8; text-align: right; }

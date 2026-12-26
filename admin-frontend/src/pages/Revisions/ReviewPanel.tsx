@@ -137,7 +137,8 @@ function ReviewCard({ data, item, saved, loading }: {
       styles={{ body: { maxHeight: '67vh', overflow: 'auto' } }}>
       <div className="rev-stack">
         {command === 'publish' ? <>
-          <Alert showIcon type="warning" message="请核对发布对象和四道判断题。每组只能发布一次，发布后不能修改。学员先答三题，完成 7 天后再答一道复测题。" />
+          <Alert showIcon type="warning" message="请先确认学员端支持「修订补学」"
+            description="已移除该入口的小程序版本无法完成题组，请勿向使用这些版本的学员下发。每组只能发布一次，发布后不能修改。请核对学员范围和四道判断题，前三题完成 7 天后再答复测题。" />
           <Radio.Group className="rev-stack" aria-label="发布对象" value={audience} onChange={e => setAudience(e.target.value)}>
             <Radio value="affected">仅限答过旧题{data.content_id ? '或学过关联原文的学员（须有原文阅读权限）' : '的学员'}</Radio>
             <Radio value="all">{data.content_id ? '全部有权查看关联原文的学员' : '所有账号已启用的学员（未关联原文，不限组织）'}</Radio>

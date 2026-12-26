@@ -99,7 +99,7 @@ console.log('C. 识别为空时:留文件给「重听录音」,且不落答案')
   host._lastFile = 'wxfile://tmp_empty.mp3'
   host._uploadPending = false
   host.upload()
-  is(host.data.voiceHeard, '（没听到声音）', '空文本 → 明确说「没听到声音」')
+  is(host.data.voiceHeard, '（未识别出文字）', '空文本时不能推断用户没说话')
   is(unlinkCalls.length, 0, '⚠️ 空识别不删文件(删了重听会播失败)')
   is(host.data.voiceReplayPath, 'wxfile://tmp_empty.mp3', '留下路径供重听')
 }

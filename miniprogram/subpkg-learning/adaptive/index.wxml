@@ -22,7 +22,7 @@
         <picker mode="selector" range="{{counts}}" value="{{countIndex}}" bindchange="onCount" disabled="{{busy}}">
           <view class="ap-line ap-picker"><text>每组最多 {{count}} 题</text><text class="ap-link">更改 ›</text></view>
         </picker>
-        <button wx:if="{{view.dueReady}}" class="ap-btn ap-primary" bindtap="onPractice" data-mode="due" disabled="{{busy}}" loading="{{busy && starting === 'due'}}">开始复习</button>
+        <button wx:if="{{view.dueReady}}" class="ap-btn ap-primary" bindtap="onPractice" data-mode="due" disabled="{{busy}}" loading="{{busy && starting === 'due'}}">巩固到期知识点</button>
         <button class="ap-btn {{view.dueReady ? 'ap-secondary' : 'ap-primary'}}" bindtap="onPractice" data-mode="personal" disabled="{{busy}}" loading="{{busy && starting === 'personal'}}">开始个性化练习</button>
       </block>
       <view wx:else class="ap-muted">可先查看下方的知识点或学习资料。题库有可用题目后再来练习。</view>
@@ -46,7 +46,7 @@
           <view class="ap-subhead">怎样判断是否掌握？</view>
           <view>贝叶斯知识追踪（BKT）根据答题对错估计掌握的可能性，也考虑猜对或失误。新旧版本分开计算。</view>
           <view class="ap-subhead">怎样安排复习？</view>
-          <view>间隔复习算法（FSRS）根据作答和回想时的难易程度调整复习时间。补学复测单独安排在初测 7 天后。</view>
+          <view>间隔复习算法（FSRS）根据作答和回想时的难易程度调整复习时间。</view>
           <view class="ap-muted" wx:if="{{view.topic.interval}}">本次间隔 {{view.topic.interval}} 天。预计现在能想起的概率为 {{view.topic.recall}}，记忆稳定性为 {{view.topic.stability}} 天。</view>
         </block>
       </view>
@@ -65,11 +65,10 @@
       </view>
       <view class="ap-subhead">{{view.topic.schedule}}</view>
       <view class="ap-muted" wx:if="{{view.topic.interval}}">按北京时间显示，复习时间会随答题情况调整。</view>
-      <view class="ap-muted" wx:if="{{view.topic.rules.length}}">补学复测仍在初测 7 天后进行。</view>
       <button wx:if="{{!view.active && view.topic.count}}" disabled="{{busy}}" class="ap-btn ap-primary" data-mode="topic" bindtap="onPractice" loading="{{busy && starting === 'topic'}}">专项练习 · 最多 {{count > view.topic.count ? view.topic.count : count}} 题</button>
       <view wx:elif="{{!view.topic.count}}" class="ap-muted">该知识点暂无可练习题目。</view>
 
-      <view wx:if="{{view.topic.prerequisites.length || view.topic.next.length || view.topic.rules.length || view.topic.articles.length}}" class="ap-relations">
+      <view wx:if="{{view.topic.prerequisites.length || view.topic.next.length || view.topic.articles.length}}" class="ap-relations">
         <view class="ap-branch" wx:if="{{view.topic.prerequisites.length}}">
           <view class="ap-caption">建议先学</view>
           <button class="ap-row" wx:for="{{view.topic.prerequisites}}" wx:key="id" data-id="{{item.id}}" bindtap="onTopic">
@@ -81,14 +80,6 @@
           <view class="ap-caption">相关学习资料</view>
           <navigator class="ap-row" wx:for="{{view.topic.articles}}" wx:key="id" url="{{item.url}}">
             <text>{{item.title}}</text><text class="ap-link">去学习 ›</text>
-          </navigator>
-        </view>
-        <view class="ap-branch" wx:if="{{view.topic.rules.length}}">
-          <view class="ap-caption">新旧条文与补学</view>
-          <navigator class="ap-rule" wx:for="{{view.topic.rules}}" wx:key="id" url="{{item.url}}">
-            <view>{{item.title}}</view>
-            <view class="ap-muted">{{item.label}} · {{item.date}} 生效</view>
-            <view class="ap-line"><text>{{item.progress}}</text><text class="ap-link">{{item.action}} ›</text></view>
           </navigator>
         </view>
         <view class="ap-branch" wx:if="{{view.topic.next.length}}">

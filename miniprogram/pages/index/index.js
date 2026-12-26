@@ -315,7 +315,6 @@ Page({
           : '复习，今天没有到期的复习。'
       ]
       this.data.careGrid.forEach((g) => { if (modules[g.key]) texts.push(modules[g.key]) })
-      if (token) texts.push('修订补学，查看新旧条款，参加诊断或复测。')
       patch.speakParts = texts.filter(Boolean).map((t) => ({ text: t }))
       this.setData(patch)
       if (token && this._recVisible) this.loadRecommendations()

@@ -1,4 +1,5 @@
 import { runtimeURL, type Report, type VoiceProgress } from './voiceRuntime'
+import { inputLevel, transcript } from './voiceInput'
 import { Button } from 'antd'
 import { AudioOutlined, StopOutlined } from '@ant-design/icons'
 import { useEffect, useRef, useState } from 'react'
@@ -226,22 +227,6 @@ export function VoiceCheck() {
   </div>
 }
 
-// Vosk separates Chinese words with spaces. Convert spoken query quantities
-// only where the analytics parser expects digits, leaving names untouched.
-function transcript(text: string) {
-  const compact = text.replace(/\s+/g, '')
-  const digit = (v: string) => '零一二三四五六七八九'.indexOf(v === '两' ? '二' : v)
-  return compact.replace(/(?:[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])(?=(天|分钟|道题|篇文章|名))/g, (n, unit, index) => {
-    const before = compact[index - 1]
-    if (unit === '天' && before !== '近') return n
-    if (unit === '名' && before !== '第' && before !== '前') return n
-    if (/[零〇一二两三四五六七八九十百千万]/.test(before)) return n
-    if (!n.includes('十')) return String(digit(n))
-    const [tens, ones] = n.split('十')
-    return String((tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0))
-  })
-}
-
 type Phase = 'idle' | 'audio' | 'loading' | 'permission' | 'recording' | 'finishing'
 const labels: Record<Phase, string> = {
   idle: '本地语音输入', audio: '初始化音频', loading: '加载本地模型', permission: '等待麦克风权限',
@@ -294,16 +279,15 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
     let node: AudioWorkletNode | ScriptProcessorNode | undefined
     let ended = false, finishing = false, final = '', partial = ''
     let timer = 0, clock = 0
-    let lastUpdate = 0, peak = 0, heard = false
+    let lastUpdate = 0, levelMax = 0
 
     function accept(samples: Float32Array, rate: number) {
       if (ended) return
-      for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
-      if (peak > 0.003) heard = true
+      levelMax = Math.max(levelMax, inputLevel(samples))
       const now = performance.now()
       if (now - lastUpdate > 120) {
-        setLevel(Math.min(100, Math.round(peak * 400)))
-        peak = 0
+        setLevel(levelMax)
+        levelMax = 0
         lastUpdate = now
       }
       decoder?.acceptWaveformFloat(samples, rate)
@@ -339,7 +323,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       cancel()
       const text = transcript(final + partial)
       if (text) onText(text)
-      else setNotice(heard ? '收到声音，但没有识别出文字。请靠近麦克风重试。' : '未检测到明显声音，请检查麦克风静音键和电脑的默认输入设备。')
+      else setNotice('录音已停止，没有识别到清晰语音。请检查麦克风，准备好后再点「本地语音输入」。')
     }
 
     function flush() {
@@ -460,13 +444,18 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
     {phase !== 'idle' && <>
       <Button size="large" onClick={() => active.current?.cancel()}>取消语音</Button>
       <div className="voice-feedback">
-        {recording && <span className="voice-countdown" role="timer">剩余 {seconds} 秒</span>}
         {phase === 'loading' ? <LoadingProgress value={loading} /> :
-          <span role="status">{recording ? preview || '正在听，请说话…' : labels[phase]}</span>}
-        {recording && temporary && <span>浏览器未能保存模型，下次打开可能需要重新下载。</span>}
-        {recording && <label>麦克风音量 <meter value={level} max={100} /></label>}
+          <span role="status" className={recording ? 'voice-recording' : undefined}>
+            {recording ? '录音中，请说话' : phase === 'finishing' ? '录音已停止，正在整理文字' : labels[phase]}
+          </span>}
+        {recording && <>
+          <span className="voice-countdown" role="timer">剩余 {seconds} 秒</span>
+          <label>麦克风音量 <meter value={level} max={100} /></label>
+          {temporary && <span>浏览器未能保存模型，下次打开可能需要重新下载。</span>}
+          {preview && <span className="voice-preview" role="status">{preview}</span>}
+        </>}
         <span className="voice-note">{phase === 'loading'
-          ? '首次使用建议连接 Wi-Fi。看到「正在听」再说话。'
+          ? '首次使用建议连接 Wi-Fi。看到「录音中」再说话。'
           : recording ? '说完点「停止并填入」，核对文字后点「发送」。' : '录音只在本机识别。'}</span>
       </div>
     </>}

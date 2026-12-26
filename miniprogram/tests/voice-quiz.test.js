@@ -236,7 +236,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
     //    **识别结果为空**。以前空文本照样写进 voiceHeard(等于界面上什么都不说),用户与 Lead
     //    都分不清"没录到声音"还是"听错了"。空识别必须有话说,且有文本时**绝不覆盖**原文。
     hooks.onDone && hooks.onDone('')
-    is(host.data.voiceHeard, '（没听到声音）', '空识别 -> voiceHeard = （没听到声音）(与"没录到"区分开)')
+    is(host.data.voiceHeard, '（未识别出文字）', '空文本时不能推断用户没说话')
 
     // 识别服务失败:不能留着上一次的原文(用户会以为那就是这一次听到的)
     hooks.onFail && hooks.onFail()
@@ -1392,13 +1392,41 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
       host.onVoicePressStart()
       auth23 && auth23.onGranted()
       await sleep23(RECORD_ARM_MS + 60)          // 老缓冲(250ms)早就该到点了
+      is(host.data.voiceHoldText, '准备中，请继续按住', '录音器没准备好时不让用户提前说话')
       is(startAt23.length, 0, '⚠️ 按住后 ' + (RECORD_ARM_MS + 60) + 'ms 还不许开录(通道还在切换)')
       await sleep23(Math.max(ARM23 - (RECORD_ARM_MS + 60), 0))
       is(startAt23.length, 1, '按住 ' + PRESS_ARM_MS + 'ms 后才真的开录')
+      if (recHooks23.onStart) recHooks23.onStart()
+      is(host.data.voiceHoldText, '请说答案，松开识别', '录音器确认启动后再请用户开口')
       clearTimeout(host._win); clearTimeout(host._idle); clearTimeout(host._fix)
       clearTimeout(host._minRec)
     }
 
+    // 模拟定时器提前 1ms 回调，不能提前停止或重复停止。
+    {
+      const host = makeHost23()
+      const now = Date.now, timer = global.setTimeout
+      let at = 10000, pending
+      try {
+        Date.now = () => at
+        global.setTimeout = (fn, delay) => (pending = { fn, delay })
+        host._recording = true
+        host._recordStartedAt = at - 320
+        host._pressAt = at - 920
+        host.dispatch = () => {}
+        stopCalls23.length = 0
+        host.onVoicePressEnd()
+        at += MIN23 - 321
+        pending.fn()
+        is(stopCalls23.length, 0, '录音 799ms 时继续等待')
+        at++
+        pending.fn()
+        is(stopCalls23.length, 1, '录满 800ms 恰好停止一次')
+      } finally {
+        Date.now = now
+        global.setTimeout = timer
+      }
+    }
     // ── ②③ 只录到几百毫秒:不许立刻停,补到 800ms;录音信息**不再**摊开(见上方 ③)
     {
       const host = makeHost23()
@@ -1432,7 +1460,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
       // ⚠️ 用户要求①：「空识别时用户能看出"录到的是空气"」—— 现在靠**留下这段音频供重听**
       //    (听到自己的声音 = 麦克风没问题;一片静音 = 麦克风确实没收到)
       transHooks23 && transHooks23.onDone && transHooks23.onDone('')
-      is(host.data.voiceHeard, '（没听到声音）', '空识别:voiceHeard 说「没听到声音」')
+      is(host.data.voiceHeard, '（未识别出文字）', '空文本时不能推断用户没说话')
       is(host.data.voiceReplayPath, 'a23.mp3', '⚠️ 空识别时留下这段录音(「重听录音」要放的就是它)')
 
       // ⚠️ 隐私:识别**成功**时音频立刻删掉、重听入口清空(音频已交给识别服务,用户只要文本)
@@ -1567,7 +1595,7 @@ console.log('K. 副作用层:动作 -> 真的调用 tts/asr(用假实现)')
       transHooks24.onDone('')
       is(host.data.voiceReplayPath, 'a24.mp3', '⚠️ 空识别 → 留下文件路径,行尾才有「重听录音」')
       is(cleaned24.length, 0, '⚠️ 空识别**不许** cleanupFile(删了重听就会播失败)')
-      is(host.data.voiceHeard, '（没听到声音）', '空识别照旧说「没听到声音」')
+      is(host.data.voiceHeard, '（未识别出文字）', '空文本时不能推断用户没说话')
 
       // ── ② 这一轮识别成功:立刻删音频 + 清空重听入口(隐私:音频已交给识别服务)
       transHooks24.onDone('B')

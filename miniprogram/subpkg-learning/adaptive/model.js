@@ -7,7 +7,7 @@ const number = value => Number.isFinite(value)
 const pct = value => number(value) ? Math.round(value * 100) + '%' : '暂无估计'
 const fixed = value => number(value) ? value.toFixed(2) : '暂无估计'
 const typeNames = { true_false: '判断题', single_choice: '单选题', multi_choice: '多选题' }
-const modeNames = { personal: '个性化练习', due: '到期复习', topic: '专项练习' }
+const modeNames = { personal: '个性化练习', due: '知识点巩固', topic: '专项练习' }
 const ratings = ['忘记', '困难', '良好', '容易']
 const positive = value => Number.isSafeInteger(value) && value > 0
 
@@ -20,19 +20,6 @@ function node(topic) {
   }
 }
 
-function ruleLink(rule) {
-  const state = { pending: '去补学', waiting: '查看初测', due: '去复测', completed: '查看复测' }
-  const label = [rule.old_label || '原版未列出', rule.new_label || '新版已删除'].join(' → ')
-  const progress = []
-  if (rule.completed) progress.push(rule.passed ? '初测通过' : '初测需巩固')
-  if (rule.retested) progress.push(rule.retained ? '复测通过' : '复测需巩固')
-  return {
-    id: rule.study_id, title: rule.title, label, date: rule.effective_date,
-    action: state[rule.study_status], progress: progress.join(' · '),
-    url: '/subpkg-learning/revisions/index?id=' + rule.study_id
-  }
-}
-
 function topicDetail(topic, topics) {
   const byId = new Map(topics.map(t => [t.id, t]))
   const prerequisites = topic.prerequisites.map(id => byId.get(id)).filter(Boolean).map(node)
@@ -41,8 +28,8 @@ function topicDetail(topic, topics) {
     id: a.id, title: a.title, url: '/subpkg-learning/content-detail/index?content_id=' +
       a.id + (positive(a.task_id) ? '&task_id=' + a.task_id : '')
   }))
-  // 条文原文与诊断结果仅在已授权的补学页面打开，原版掌握情况不折算为新版成绩。
-  const rules = topic.rules.filter(r => positive(r.study_id) && r.study_status).map(ruleLink)
+  // 旧接口的学习建议可能指向已移除的功能，展示与朗读共用同一份提示。
+  const advice = /修订补学|七日复测/.test(topic.advice) ? '' : topic.advice
   const due = beijingTime(topic.due_at)
   const schedule = due ? (topic.due ? '已到复习时间' : '下次复习') + ' · ' + due : '暂无复习安排'
   const difficulty = number(topic.mean_difficulty)
@@ -50,26 +37,26 @@ function topicDetail(topic, topics) {
     : '暂无难度数据'
   const current = node(topic)
   return {
-    ...current, prerequisites, next, articles, rules, schedule, difficulty,
+    ...current, prerequisites, next, articles, schedule, difficulty,
     revised: topic.version > 0, prior: number(topic.previous_mastery) ? pct(topic.previous_mastery) : '',
     interval: topic.interval_days, recall: pct(topic.recall), stability: fixed(topic.stability),
-    advice: topic.advice || (current.current ? '可通过专项练习继续巩固。' : '完成一次练习后再查看掌握变化。'),
+    advice: advice || (!current.count ? '可先复习相关学习资料。'
+      : current.current ? '可通过专项练习继续巩固。' : '完成一次练习后再查看掌握变化。'),
     uncalibrated: topic.calibrated_items < topic.question_count
   }
 }
 
-function pathView(path, selected, assignment) {
+function pathView(path, selected) {
   const topics = path.topics
   const focus = topics.find(t => t.id === selected) ||
-    topics.find(t => positive(assignment) && t.rules.some(r => r.study_id === assignment)) ||
-    topics.find(t => t.rules.some(r => r.study_id && ['due', 'pending'].includes(r.study_status))) ||
     topics.find(t => t.due && t.question_count) || topics.find(t => t.due) || topics[0]
   const topic = focus && topicDetail(focus, topics)
   const calibrated = path.calibrated && number(path.ability)
-  const ability = calibrated ? '能力估计 ' + fixed(path.ability) : '能力样本不足'
+  const ability = calibrated ? '能力估计 ' + fixed(path.ability)
+    : '暂不显示能力估计。需要至少 5 道不同题目的首次作答，且有答对和答错的记录。'
   const active = positive(path.active_session_id) ? path.active_session_id : null
   const dueReady = topics.filter(t => t.due && t.question_count).length
-  const summary = active ? '上次练习尚未提交' : path.due ? '有 ' + path.due + ' 个知识点待复习'
+  const summary = active ? '上次练习尚未提交' : path.due ? '有 ' + path.due + ' 个知识点待巩固'
     : path.available ? '今天可以练一练' : '暂无可用练习题'
   const strength = calibrated
     ? '已参考你做过的 ' + path.ability_samples + ' 道题，为你选择难度合适的题目。'
@@ -82,7 +69,6 @@ function pathView(path, selected, assignment) {
       topic.schedule].join('。'))
     if (topic.prerequisites.length) speech.push('先修内容。' + topic.prerequisites.map(t => t.name).join('，'))
     topic.articles.forEach(a => speech.push('学习资料。' + a.title))
-    topic.rules.forEach(r => speech.push('修订补学。' + r.title + '。' + r.action))
     if (topic.next.length) speech.push('后续内容。' + topic.next.map(t => t.name).join('，'))
   }
   return {

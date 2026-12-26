@@ -1,4 +1,4 @@
-/* 学习中心的“今日复习”、补学和学习路径共用入口。 */
+/* 今日复习和学习路径共用的入口样式。 */
 .review-entry {
   display: flex;
   align-items: center;
@@ -22,25 +22,25 @@
 }
 .review-entry-sub {
   font-size: 24rpx;
-  color: #8A97A8;
+  color: #536982;
   margin-top: 6rpx;
 }
 .review-entry-arrow {
   font-size: 34rpx;
-  color: #C6D3E4;
+  color: #0F5FD7;
   margin-left: 12rpx;
 }
 
-/* 关怀版大卡和按钮。补学组件样式隔离，使用同一套规则。 */
-.care .big-card, .entry-care.big-card {
+/* 关怀版大卡和按钮。 */
+.care .big-card {
   background: #FFFFFF;
   border: 1rpx solid #E3DAC0;
   border-radius: 8rpx;
   padding: 40rpx 36rpx;
   margin-bottom: 28rpx;
 }
-.care .big-label, .entry-care .big-label { font-size: 38rpx; color: #6B665C; }
-.care .big-btn, .entry-care .big-btn {
+.care .big-label { font-size: 38rpx; color: #6B665C; }
+.care .big-btn {
   margin-top: 28rpx;
   height: 128rpx;
   border-radius: 16rpx;

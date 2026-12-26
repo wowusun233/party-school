@@ -4,25 +4,12 @@ const api = require('../../services/api')
 const { displayReport, prepareReports, examCount } = require('../report-dimensions')
 const userStore = require('../../stores/userStore')
 const { buildReportPdf, cleanText, duration } = require('./report-pdf')
+const { sampleNotes, organizationNote } = require('./sample-notes')
 const speak = require('../../utils/speak-text')
 const careModeUtil = require('../../utils/care-mode')
 
 const hasScore = value => (typeof value === 'number' ||
   (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value))
-
-// 仅展示本期报告保存的独立诊断，不用今天的新进度替换历史快照。
-function transferSummary(diagnostic) {
-  if (!diagnostic || !(diagnostic.completed || diagnostic.retested)) return []
-  const { completed, passed, paraphrase, condition, retested, retained } = diagnostic
-  const lines = []
-  if (completed > 0) {
-    lines.push('完成初测 ' + completed + ' 组，通过 ' + passed + ' 组。',
-      '基题与改写题均答对 ' + paraphrase + ' 组，基题与条件变化题均答对 ' + condition + ' 组。')
-  }
-  if (retested > 0) lines.push('完成第 7 天复测 ' + retested + ' 次，答对 ' + retained + ' 次。')
-  lines.push('以上结果单独记录，不计入六维评分。')
-  return lines
-}
 
 Page({
   behaviors: [require('../../behaviors/care-mode')],
@@ -128,21 +115,23 @@ Page({
       evidence.sources = (evidence.sources || []).map(cleanText)
       evalData = {...evalData, evidence}
     }
-    const transferLines = transferSummary(evidence && evidence.transfer_diagnostic)
     const weak = evidence && evidence.weak ? evidence.weak :
       (evalData.weak_areas || []).map(w => typeof w === 'string' ? { category: w } : w).filter(w => w && w.category)
-    const basis = evidence ? [
-      '完成 ' + evidence.completed + ' / ' + evidence.records + ' 条学习记录，完成率 ' + (evidence.completion_rate == null ? '暂无数据' : evidence.completion_rate + '%'),
-      '练习 ' + evidence.practice_count + ' 次' + (evidence.practice_count && evidence.practice_average != null ? '，平均 ' + evidence.practice_average + ' 分' : ''),
-      '正式考试 ' + evidence.exam_count + ' 次' + (evidence.exam_count && evidence.exam_average != null ? '，平均 ' + evidence.exam_average + ' 分' : '')
-    ] : []
+    const basis = []
+    if (evidence && evidence.completed != null && evidence.records != null)
+      basis.push('完成 ' + evidence.completed + ' / ' + evidence.records + ' 条学习记录，完成率 ' + (evidence.completion_rate == null ? '暂无数据' : evidence.completion_rate + '%'))
+    if (evidence && evidence.practice_count != null)
+      basis.push('练习 ' + evidence.practice_count + ' 次' + (evidence.practice_count && evidence.practice_average != null ? '，平均 ' + evidence.practice_average + ' 分' : ''))
+    if (evidence && evidence.exam_count != null)
+      basis.push('正式考试 ' + evidence.exam_count + ' 次' + (evidence.exam_count && evidence.exam_average != null ? '，平均 ' + evidence.exam_average + ' 分' : ''))
     if (evidence && evidence.mastered_count != null) basis.push('期间复习后掌握 ' + evidence.mastered_count + ' 项')
     if (evalData.examUnverified) basis.push('无法核实本期正式考试记录，暂不展示考试表现。')
     else if (examCount(evalData) === 0 && !evidence) basis.push('本期无有效正式考试成绩，不展示考试表现。')
     const period = evalData.period_start && evalData.period_end ? evalData.period_start + ' 至 ' + evalData.period_end : ''
 
     const dimensions = this.parseBarData(evalData.dimensions || evalData.details || evalData.scores || [])
-    const comments = this.parseTextData(evalData.comments || evalData.overall_assessment || evalData.summary || '').map(cleanText)
+    const comments = this.parseTextData(evalData.comments || evalData.overall_assessment || evalData.summary || '')
+      .map(line => cleanText(line).replace(/^\s*(?:本期)?(?:样本不足|数据较少|数据充分)(?:[。！？]|，[^。]*。|$)\s*/, '')).filter(Boolean)
     const suggestions = this.parseListData(evalData.suggestions || evalData.recommendations || evalData.advice || [])
 
     // Calculate gauge angle (180 degrees max, from -180 to 0)
@@ -154,13 +143,13 @@ Page({
     const scoreLevel = evidence && evidence.grade || (missing ? '暂无数据' : this.getScoreLevel(totalScore))
     const raw = evidence && evidence.details || []
     const sum = raw.reduce((n,d) => n + (d.score == null ? 0 : d.weight), 0)
-    const details = raw.map(d => ({...d, effective_weight: d.effective_weight != null ? d.effective_weight : d.score == null || !sum ? 0 :
+    const details = raw.map(d => ({...d, status: d.status === '样本不足' ? '仅供参考' : d.status,
+      effective_weight: d.effective_weight != null ? d.effective_weight : d.score == null || !sum ? 0 :
       Number((100*d.weight/sum).toFixed(2))}))
-    if (evidence && evidence.organization_note) basis.push(evidence.organization_note)
+    if (evidence && evidence.organization_note) basis.push(organizationNote(evidence))
     if (details.length) {
       if (evidence.eligible_days != null) basis.push('注册后本期可评估 ' + evidence.eligible_days + ' 天')
       basis.push('本次参与评分 ' + details.filter(d => d.weight && d.score != null).length + ' 个维度')
-      basis.push('有效学习 ' + duration(evidence.seconds) + '，活跃 ' + evidence.active + ' 天，' + evidence.sufficiency)
       const comparisons = []
       if (evidence.best != null) comparisons.push('个人最高 ' + evidence.best)
       if (evidence.average != null) comparisons.push('历史均分 ' + evidence.average)
@@ -176,13 +165,19 @@ Page({
     const previous = prev ? this.parseBarData(prev.dimensions) : []
     const prevValues = dimensions.map(d => previous.find(v => v.name === d.name))
     this._prevValues = prevValues.every(Boolean) ? prevValues : []
-    const firstLine = comments.join('').split(/[。！？]/)[0] || insight
-    const headline = firstLine.length > 88 ? firstLine.slice(0, 88) + '…' : firstLine
+    const activity = [
+      evidence && evidence.active != null && '活跃 ' + evidence.active + ' 天',
+      evidence && evidence.seconds != null && '累计学习 ' + duration(evidence.seconds).replace(' 分', ' 分钟')
+    ].filter(Boolean)
+    const headline = activity.length ? '本期' + activity.join('，') + '。' : insight
+    const sampleRows = sampleNotes(evidence)
+    const sampleText = sampleRows.map(row => row.name + '，' + row.text).join('\n')
+    this._basisSpeech = [insight, ...basis, weak.length && '可以复习' + weak.map(w => w.category).join('、')].filter(Boolean).join('。')
 
     this.setData({
-      evaluation: evalData, transferLines, details, missing, detail:"", showSources:false,
+      evaluation: evalData, details, missing, detail:"", showSources:false,
       trendImage: '', radarImage: '', radarFailed: false, trendFailed: false,
-      comparison, trend, weak, basis, period, insight, headline,
+      comparison, trend, weak, basis, period, insight, headline, sampleRows, sampleText, showCriteria: false,
       showPrevious: !!this._prevValues.length,
       displayDate: beijingTime(evalData.evaluation_date || evalData.created_at),
       totalScore,
@@ -195,23 +190,22 @@ Page({
       comments,
       suggestions,
       loading: false,
-      // 缺数据的模块给空串，保持分数、雷达图、建议、修订诊断的高亮下标。
+      // 缺数据的模块给空串，保持分数、雷达图、建议的高亮下标。
       speakParts: [
-        { text: (missing ? '暂无综合分，' : '综合评估' + totalScore + '分，等级') + scoreLevel + '。' + comparison + '。' + headline },
-        { text: insight + basis.join('。') + (weak.length ? '。可以复习' + weak.map(w => w.category).join('、') : '') },
+        { text: (missing ? '暂无综合分' : '综合评估' + totalScore + '分，等级' + scoreLevel) + '。' + comparison + '。' + headline },
+        { text: this._basisSpeech },
         {
           text: suggestions.length > 0
             ? '改进建议：' + suggestions.map((s) => s.title || s.content || s).join('；') + '。'
             : ''
         },
-        { text: transferLines.length ? '本期修订补学。' + transferLines.join('') : '' },
-        ...details.map(d=>({text:d.name + (d.score==null?'暂无数据':d.score+'分') + '，实际权重百分之' + d.effective_weight + '。' + d.metrics.join('。') + '。' + d.advice}))
+        ...details.map(d=>({text:d.name + (d.score==null?'暂无数据':d.score+'分') + '，实际权重百分之' + d.effective_weight + '。' + (d.metrics || []).join('。') + '。' + (d.advice || '')}))
       ],
       // 关怀模式:播报文案(comments 是段落数组,join 成整段)
       speakText: missing ? '暂无综合分。' + comments.join('') : speak.evaluationText({
         totalScore,
         scoreLevel,
-        comments: comments.join('')
+        comments: headline
       })
     }, () => {
       if (this._closed || version !== this._chartVersion) return
@@ -296,6 +290,12 @@ Page({
     this.setData({detail:this.data.detail===name?'':name})
   },
   toggleSources() { this.setData({showSources:!this.data.showSources}) },
+  toggleCriteria() {
+    const showCriteria = !this.data.showCriteria
+    const speakParts = this.data.speakParts.slice()
+    speakParts[1] = { text: this._basisSpeech + (showCriteria ? '。' + this.data.sampleText : '') }
+    this.setData({ showCriteria, speakParts })
+  },
   onUnload() {
     this._closed = true
     if (this._pdfPath) wx.getFileSystemManager().unlink({ filePath: this._pdfPath, fail() {} })

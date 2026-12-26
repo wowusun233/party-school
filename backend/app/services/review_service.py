@@ -132,25 +132,34 @@ async def sync_from_records(db: AsyncSession, user_id: int) -> dict[str, int]:
         )
         created["content"] += 1
 
-    # ② 错题类：答错的题（首次答错时间 + 累计答错次数）
-    rows = (
-        await db.execute(
-            select(
-                TestAnswer.question_id,
-                func.min(TestResult.submit_time).label("first_at"),
-                func.max(TestResult.submit_time).label("latest_at"),
-                func.count().label("wrong_count"),
-            )
-            .join(TestResult, TestResult.id == TestAnswer.result_id)
-            .where(
-                TestResult.user_id == user_id,
-                TestAnswer.is_correct.is_(False),
-                TestAnswer.question_id.is_not(None),
-                TestResult.submit_time.is_not(None),
-            )
-            .group_by(TestAnswer.question_id)
+    created["question"] = await _sync_questions(db, user_id, have)
+    if created["content"] or created["question"] or db.dirty:
+        await db.commit()
+    return created
+
+
+async def _sync_questions(db, user_id, have, question_ids=None) -> int:
+    """按普通答题记录补齐错题。可限定本次练习题目，由调用方提交事务。"""
+    query = (
+        select(
+            TestAnswer.question_id,
+            func.min(TestResult.submit_time).label("first_at"),
+            func.max(TestResult.submit_time).label("latest_at"),
+            func.count().label("wrong_count"),
         )
-    ).all()
+        .join(TestResult, TestResult.id == TestAnswer.result_id)
+        .where(
+            TestResult.user_id == user_id,
+            TestAnswer.is_correct.is_(False),
+            TestAnswer.question_id.is_not(None),
+            TestResult.submit_time.is_not(None),
+        )
+        .group_by(TestAnswer.question_id)
+    )
+    if question_ids is not None:
+        query = query.where(TestAnswer.question_id.in_(question_ids))
+    rows = (await db.execute(query)).all()
+    created = 0
     for question_id, first_at, latest_at, wrong_count in rows:
         if first_at is None:
             continue
@@ -167,23 +176,21 @@ async def sync_from_records(db: AsyncSession, user_id: int) -> dict[str, int]:
                 item.due_at = latest_at + timedelta(days=INTERVALS[0])
                 item.last_answer = item.last_question_id = None
             continue
-        db.add(
-            ReviewItem(
-                user_id=user_id,
-                source_type=ReviewSourceTypeEnum.question,
-                source_id=question_id,
-                origin=ReviewOriginEnum.wrong_answer,
-                step=0,
-                first_at=first_at,
-                last_at=latest_at,
-                due_at=latest_at + timedelta(days=INTERVALS[0]),
-                wrong_count=int(wrong_count),
-            )
+        have[key] = ReviewItem(
+            user_id=user_id,
+            source_type=ReviewSourceTypeEnum.question,
+            source_id=question_id,
+            origin=ReviewOriginEnum.wrong_answer,
+            step=0,
+            status=ReviewStatusEnum.pending,
+            correct_streak=0,
+            first_at=first_at,
+            last_at=latest_at,
+            due_at=latest_at + timedelta(days=INTERVALS[0]),
+            wrong_count=int(wrong_count),
         )
-        created["question"] += 1
-
-    if created["content"] or created["question"] or db.dirty:
-        await db.commit()
+        db.add(have[key])
+        created += 1
     return created
 
 
@@ -422,17 +429,18 @@ async def _get_item(db: AsyncSession, user_id: int, item_id: int) -> ReviewItem:
     return item
 
 
-async def _advance(
-    db: AsyncSession, item: ReviewItem, *, reset: bool = False, question_id: int | None = None
-) -> dict[str, Any]:
-    """推进或回退复习节奏。
+def _record_answer(item: ReviewItem, question_id: int, answer: str, correct: bool) -> None:
+    # 变式答案不可覆盖原题的上一次作答。
+    if question_id == item.source_id:
+        item.last_question_id, item.last_answer = question_id, answer
+    if correct:
+        item.correct_streak += 1
+    else:
+        item.review_errors = (item.review_errors or 0) + 1
+        item.wrong_count += 1
 
-    完成/答对 → step+1，按 INTERVALS[step] 顺延；走完序列即 mastered 出列。
-    答错       → step 归零、间隔回到 1 天（这就是「变式错题」的入口）。
-    """
-    from app.models.review_item import ReviewEvent
-    due = item.due_at
-    now = _now()
+
+def _reschedule(item: ReviewItem, now: datetime, reset: bool) -> tuple[int, bool]:
     if reset:
         item.step = 0
         item.correct_streak = 0
@@ -450,11 +458,43 @@ async def _advance(
             interval = INTERVALS[item.step]
             item.due_at = now + timedelta(days=interval)
             mastered = False
+    item.reviewed_at = item.last_at = now
+    return interval, mastered
+
+
+async def record_adaptive_reviews(db: AsyncSession, user_id: int, feedback: list[dict], now: datetime):
+    """只同步本人已到期的原题。AdaptiveRun 已记录作答，不重复生成微测验或成绩。"""
+    ids = {row["id"] for row in feedback}
+    kind = ReviewSourceTypeEnum.question
+    items = (await db.scalars(select(ReviewItem).where(
+        ReviewItem.user_id == user_id, ReviewItem.source_type == kind, ReviewItem.source_id.in_(ids)
+    ).with_for_update())).all()
+    have = {(kind, item.source_id): item for item in items}
+    # 用户可能从未打开过今日复习，或在上次打开后又答错了原题。
+    await _sync_questions(db, user_id, have, ids)
+    for row in feedback:
+        item = have.get((kind, row["id"]))
+        if item and item.status == ReviewStatusEnum.pending and item.due_at <= now:
+            _record_answer(item, row["id"], row["answer"], row["is_correct"])
+            _reschedule(item, now, reset=not row["is_correct"])
+
+
+async def _advance(
+    db: AsyncSession, item: ReviewItem, *, reset: bool = False, question_id: int | None = None
+) -> dict[str, Any]:
+    """推进或回退复习节奏。
+
+    完成/答对 → step+1，按 INTERVALS[step] 顺延；走完序列即 mastered 出列。
+    答错       → step 归零、间隔回到 1 天（这就是「变式错题」的入口）。
+    """
+    from app.models.review_item import ReviewEvent
+    due = item.due_at
+    now = _now()
+    interval, mastered = _reschedule(item, now, reset)
 
     db.add(ReviewEvent(user_id=item.user_id, item_id=item.id, source_id=item.source_id,
                        question_id=question_id, due_at=due, reviewed_at=now,
                        correct=None if question_id is None else not reset, mastered=mastered))
-    item.reviewed_at = item.last_at = now
     await db.commit()
 
     return {
@@ -492,20 +532,11 @@ async def submit_quiz(
         origin = await db.get(Question, item.source_id)
         if not origin or not origin.category_id or not _related(origin, question):
             raise BadRequestException("题目与复习项不匹配")
-    if question.id == item.source_id:
-        # 变式答案不可覆盖原题的上一次作答。
-        item.last_question_id, item.last_answer = question.id, answer
     is_correct = _compare_answer(
         answer, question.answer, _enum_value(question.question_type), question.options
     )
-
-    if is_correct:
-        item.correct_streak += 1
-        result = await _advance(db, item, question_id=question_id)
-    else:
-        item.review_errors = (item.review_errors or 0) + 1
-        item.wrong_count += 1
-        result = await _advance(db, item, reset=True, question_id=question_id)
+    _record_answer(item, question.id, answer, is_correct)
+    result = await _advance(db, item, reset=not is_correct, question_id=question_id)
 
     result.update(
         {

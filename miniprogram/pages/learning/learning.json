@@ -1,7 +1,6 @@
 {
   "navigationBarTitleText": "学习中心",
   "usingComponents": {
-    "revision-entry": "/components/revision-entry/index",
     "nav-bar": "/components/nav-bar/index",
     "ai-float": "/components/ai-float/index",
     "care-speak-bar": "/components/care-speak-bar/index"

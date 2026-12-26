@@ -4,10 +4,10 @@
 <!-- 固定导航栏 -->
 <view
   class="nav-bar {{careMode ? 'care' : ''}}"
-  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px; background: {{careMode ? '#F7F2E3' : background}}; color: {{color}};"
+  style="height: {{totalHeight}}px; padding-top: {{statusBarHeight}}px; background: {{careMode ? '#F7F2E3' : background}}; color: {{careMode ? '#7A2320' : color}};"
 >
   <view class="nav-inner" style="height: {{navBarHeight}}px;">
-    <view wx:if="{{showBack}}" class="nav-back" bindtap="onBack" hover-class="nav-back-hover" hover-stay-time="80">
+    <view wx:if="{{showBack}}" class="nav-back" bindtap="onBack" aria-role="button" aria-label="返回" hover-class="nav-back-hover" hover-stay-time="80">
       <view class="nav-back-arrow"></view>
     </view>
     <view class="nav-title" style="line-height: {{navBarHeight}}px; max-width: {{titleMaxWidth}}px;">{{title}}</view>

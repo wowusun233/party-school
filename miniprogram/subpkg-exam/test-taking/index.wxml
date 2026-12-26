@@ -186,12 +186,12 @@
           bindtouchcancel="onVoicePressEnd">
       <view class="vi-cap"></view><view class="vi-arc"></view><view class="vi-stem"></view>
     </view>
-    <text class="vs-main">{{voicePress ? '松开就识别…' : voiceMainText}}</text>
+    <text class="vs-main">{{voicePress ? voiceHoldText : voiceMainText}}</text>
     <!-- ⚠️ Task 24:原来这里还挂着「 · 录音 X 秒 · XKB」—— **已删**:mp3 是固定码率,
          2 秒不论有没有声音都是 12~13KB,那个数字证明不了任何事(把用户和我们一起带偏了)。
          判断"麦克风到底收到没有"唯一可靠的办法是把音频放一遍 →
          点语音行右端那颗「重听录音」(识别为空/失败时才出现)。 -->
-    <text class="vs-sub">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+    <text class="vs-sub">{{voiceHeard ? ('识别结果：' + voiceHeard) : voiceHint}}</text>
     <!-- 倒计时环只在「自动听」打开时才有意义（默认关时没有自动开的 5 秒窗，
          画一个 5 会让人以为它在听）。 -->
     <view class="vs-ring" wx:if="{{voicePhase === 'listening' && voiceAuto}}">
@@ -213,7 +213,7 @@
       <!-- Task 15:副文案优先显示**识别原文** —— 用户要能看见"它听成了什么",
            否则分不清是"没识别"还是"听错了"(真机反馈「我说了c，结果它没有帮我选择」) -->
       <!-- ⚠️ Task 24:末尾那句「 · 录音 X 秒 · XKB」已删(见上面「只看状态」面板同一处注释) -->
-      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHeard ? ('听到：' + voiceHeard) : voiceHint}}</text>
+      <text class="vt-sub" wx:if="{{voiceMode}}">{{voiceHeard ? ('识别结果：' + voiceHeard) : voiceHint}}</text>
     </view>
     <block wx:if="{{!voiceMode}}">
       <switch class="voice-switch" checked="{{false}}" bindchange="onToggleVoice" color="#D94234" />
@@ -246,7 +246,7 @@
         bindtouchstart="onVoicePressStart"
         bindtouchend="onVoicePressEnd"
         bindtouchcancel="onVoicePressEnd">
-    <text>{{voicePress ? '松开就识别…' : '按住说答案'}}</text>
+    <text>{{voicePress ? voiceHoldText : '按住说答案'}}</text>
   </view>
 
   <!-- Bottom Bar: Navigation + Submit -->

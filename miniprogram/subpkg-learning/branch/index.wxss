@@ -29,7 +29,9 @@
   flex-wrap: wrap;
   gap: 10rpx;
 }
-.br-line > *, .br-grid > *, .br-search > * { min-width: 0; max-width: 100%; }
+.br-line > text, .br-line > button,
+.br-grid > view, .br-grid > button,
+.br-search > input, .br-search > button { min-width: 0; max-width: 100%; }
 .br-grid { align-items: stretch; }
 .br-record { display: block; border-bottom: 1rpx solid var(--rule); padding: 22rpx 0; }
 .br-record:last-child { border-bottom: none; padding-bottom: 0; }

@@ -14,6 +14,7 @@ global.wx = {
 }
 const credentials = require('../services/session-credentials')
 const store = require('../stores/userStore')
+const { observeReview, latestReview } = require('../services/review-signal')
 const model = require('../subpkg-learning/adaptive/model')
 require('../subpkg-learning/adaptive/index')
 const tap = dataset => ({ currentTarget: { dataset } })
@@ -92,9 +93,9 @@ beforeEach(() => {
   wx.showModal = opts => opts.success({ confirm: true })
 })
 
-test('图谱先修、后续、可见资料和已授权补学可达，旧版掌握与当前估计分开', async () => {
+test('图谱先修、后续和可见资料可达，旧版掌握与当前估计分开', async () => {
   mock(route => { assert.equal(route, 'GET /adaptive/me'); return profile() })
-  const p = page('7')
+  const p = page()
   await p.onShow()
   assert.equal(p.data.careRootClass, 'care care-fs-5')
   const { topic } = p.data.view
@@ -104,20 +105,39 @@ test('图谱先修、后续、可见资料和已授权补学可达，旧版掌�
   assert.match(topic.schedule, /2026-12-01 01:30/)
   assert.equal(topic.prerequisites[0].name, '请假程序')
   assert.equal(topic.next[0].name, '时限豁免')
-  assert.equal(topic.rules[0].label, '第一条 → 第二条')
-  assert.equal(topic.rules[0].url, '/subpkg-learning/revisions/index?id=7')
+  assert.equal(topic.revised, true)
+  assert.ok(!('rules' in topic))
   assert.equal(topic.articles[0].url, '/subpkg-learning/content-detail/index?content_id=5&task_id=8')
-  assert.doesNotMatch(JSON.stringify(p.data), /未授权标题|内部备注/)
+  assert.doesNotMatch(JSON.stringify(p.data), /校规|未授权标题|内部备注/)
   p.onTopic(tap({ id: 'point:1' }))
   assert.equal(p.data.view.topic.id, 'point:1')
   p.onTopic(pick(2))
   assert.equal(p.data.view.topic.id, 'point:3')
 })
 
+test('忽略旧补学参数和提示，优先展示到期知识点，并正常朗读其他学习建议', async () => {
+  const me = profile()
+  Object.assign(me.topics[0], { due: 1, advice: '可先复习请假程序。' })
+  Object.assign(me.topics[1], { due: 0, advice: '先做已到期的七日复测。' })
+  me.topics[2].advice = '先对照新旧条款，再完成修订补学。'
+  delete me.topics[2].rules
+  mock(() => me)
+  const p = page('7')
+  await p.onShow()
+  assert.equal(p.data.view.topic.id, 'point:1')
+  assert.match(JSON.stringify(p.data.speakParts), /可先复习请假程序/)
+  for (const id of ['point:2', 'point:3']) {
+    p.onTopic(tap({ id }))
+    assert.ok(p.data.view.topic.advice)
+    assert.doesNotMatch(JSON.stringify(p.data), /补学|复测|校规|revisions/)
+  }
+})
+
 test('稀疏样本不展示假精度，区分未评估、零值、空题库和不同量尺', () => {
   const s = profile()
   s.ability = 2.1
-  assert.match(model.pathView(s).ability, /样本不足/)
+  assert.match(model.pathView(s).ability, /5 道不同题目.*答对和答错/)
+  assert.doesNotMatch(model.pathView(s).ability, /2\.10/)
   s.calibrated = true
   assert.match(model.pathView(s).ability, /2.10/)
   s.topics[0].mastery = .25
@@ -131,6 +151,7 @@ test('稀疏样本不展示假精度，区分未评估、零值、空题库和�
 })
 
 test('专项练习、断点恢复、多选与提交确认，结算前无答案，交卷后可查看更新', async () => {
+  await observeReview(Promise.resolve({ due_today: 1, overdue: 0 }))
   const me = profile(), s = session()
   let starts = 0, submissions = 0
   mock((route, body) => {
@@ -178,9 +199,11 @@ test('专项练习、断点恢复、多选与提交确认，结算前无答案�
   wx.showModal = opts => opts.success({ confirm: false })
   await resumed.onSubmit()
   assert.equal(submissions, 0)
+  assert.equal(latestReview().dueToday, 1)
   wx.showModal = opts => opts.success({ confirm: true })
   await Promise.all([resumed.onSubmit(), resumed.onSubmit()])
   assert.equal(submissions, 1)
+  assert.equal(latestReview(), null)
   const result = resumed.data.view
   assert.equal(result.mode, 'result')
   assert.equal(result.plan.coverage, '75%')
@@ -229,6 +252,7 @@ test('过期练习不能再次提交。本机其他账号草稿不会混入，�
 })
 
 test('交卷时断网只重读，不自动重交。恶意和过期草稿字段被丢弃', async () => {
+  await observeReview(Promise.resolve({ due_today: 2, overdue: 0 }))
   const s = session()
   assert.deepEqual(model.validDraft(s, { answers: { 1: 'A,B', 2: 'Z', 3: 'B', 4: 'E' },
     ratings: { 1: 1, 2: 1, 3: 9 } }), { answers: { 3: 'B' }, ratings: {} })
@@ -255,9 +279,11 @@ test('交卷时断网只重读，不自动重交。恶意和过期草稿字段�
   p.onPick(step(1))
   await p.onSubmit()
   assert.ok(p.data.error)
+  assert.equal(latestReview().dueToday, 2)
   await p.load()
   assert.equal(submissions, 1)
   assert.equal(p.data.view.mode, 'result')
+  assert.equal(latestReview(), null)
 })
 
 test('注册、导航与 WXML 事件完整，关怀语音开关可用', () => {
@@ -267,9 +293,13 @@ test('注册、导航与 WXML 事件完整，关怀语音开关可用', () => {
   for (const file of ['pages/learning/learning', 'pages/exams/exams', 'subpkg-learning/review/index']) {
     assert.match(read(file), /components\/adaptive-entry.wxml/)
   }
-  assert.match(read('subpkg-learning/revisions/index'), /bindtap="onPath"/)
   assert.match(read('components/adaptive-entry'), /subpkg-learning\/adaptive\/index/)
+  const review = read('subpkg-learning/review/index')
+  assert.ok(review.indexOf('开始复习') < review.indexOf('is="adaptiveEntry"'))
   const xml = read('subpkg-learning/adaptive/index')
+  assert.match(xml, /巩固到期知识点/)
+  assert.doesNotMatch(xml, /开始复习/)
+  assert.doesNotMatch(xml, /补学|复测|topic\.rules/)
   for (const [, handler] of xml.matchAll(/bind(?:tap|change)="(\w+)"/g)) assert.equal(typeof definition[handler], 'function')
   assert.match(xml, /care-speak-bar/)
   assert.doesNotMatch(xml, /\{\{[^}]*\w+\(/)

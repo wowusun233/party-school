@@ -3,7 +3,7 @@ import { useAuthStore } from '../../stores/authStore'
 import Voice from './Voice'
 import Planner from './Planner'
 import { intent, type Kind } from './planRules'
-import { useState, useEffect, useRef, type ComponentRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ComponentRef } from 'react'
 import {
   Input,
   Button,
@@ -124,11 +124,23 @@ export default function AIQuery() {
   const [tool, setTool] = useState<{tool: Tool; query: string}>()
   const [plan, setPlan] = useState<{query: string; initial: Kind}>()
   const [listening, setListening] = useState(false)
+  const [reviewVoice, setReviewVoice] = useState(false)
   const [favoriting, setFavoriting] = useState(false)
   const queryLength = Array.from(queryText.trim()).length
   const locked = loading || listening
   const busy = useRef(false)
   const capture = useRef<(() => string | undefined) | null>(null)
+
+  useLayoutEffect(() => {
+    if (!reviewVoice) return
+    const field = inputRef.current?.resizableTextArea?.textArea
+    if (!field) return
+    const revealEnd = () => { field.scrollTop = field.scrollHeight }
+    revealEnd()
+    // PanelMode 在字号切换后也会触发 resize，长草稿需要重新定位到回填处。
+    window.addEventListener('resize', revealEnd)
+    return () => window.removeEventListener('resize', revealEnd)
+  }, [reviewVoice])
 
   function exportAll(format: string) {
     if (!result?.id) return
@@ -180,6 +192,7 @@ export default function AIQuery() {
   // 只有主动发送才能打开管理界面。历史、图表和查询选项直接调用 runQuery。
   function sendInput() {
     if (busy.current || listening) return
+    setReviewVoice(false)
     setQueryError('')
     const text = queryText.trim()
     if (!text) return message.warning('请输入您的问题')
@@ -236,6 +249,7 @@ export default function AIQuery() {
   // 首页示例和结果区的管理建议都先填入，允许编辑后再发送。
   const handleExampleClick = (example: string) => {
     if (locked) return
+    setReviewVoice(false)
     setQueryError('')
     setQueryText(example)
     requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
@@ -377,13 +391,14 @@ export default function AIQuery() {
             ref={inputRef}
             className="ai-ask-input"
             value={queryText}
-            onChange={(e) => { setQueryError(''); setQueryText(e.target.value) }}
+            onChange={(e) => { setReviewVoice(false); setQueryError(''); setQueryText(e.target.value) }}
             onKeyDown={handleKeyDown}
             aria-label="输入问题或管理需求"
             placeholder={parent ? '继续提问，或点击「新查询」重新开始' : privileged
               ? '例如，比较本月各支部的学习完成率' : '例如，根据本支部近 30 天的错题组卷'}
             autoSize={{minRows: 2, maxRows: 6}}
-            disabled={locked}
+            disabled={loading}
+            readOnly={listening}
           />
           {queryLength > 450 && <p className="ai-length" role="status">
             {queryLength > 500 ? '请再精简 ' + (queryLength - 500) + ' 字' : queryLength + ' / 500 字'}
@@ -394,10 +409,17 @@ export default function AIQuery() {
             setPlan(undefined);setTool({tool:list,query:plan.query||'查看管理列表'})
           }}/>}
           <div className="ai-ask-foot">
-            {!loading && <Voice onBusy={setListening} onText={value => {
+            {!loading && <Voice onBusy={busy => {
+              if (busy) setReviewVoice(false)
+              setListening(busy)
+            }} onText={value => {
               setQueryError('')
               setQueryText(prev => prev + value)
+              setReviewVoice(true)
             }} />}
+            {reviewVoice && queryText && !locked && <div className="voice-feedback" role="status">
+              录音已停止，文字已填入。请核对时间、对象和指标后再发送。
+            </div>}
             <span className="hint" title={parent ? question : undefined}>
               {parent ? '基于「' + question + '」' : 'Enter 发送 · Shift+Enter 换行'}
             </span>

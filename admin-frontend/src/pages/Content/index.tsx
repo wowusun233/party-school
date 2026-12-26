@@ -8,6 +8,7 @@ dayjs.extend(timezone)
 import {
   Table,
   Button,
+  Drawer,
   Modal,
   Form,
   Input,
@@ -29,7 +30,6 @@ import {
   DeleteOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
-  EyeOutlined,
   SendOutlined,
   StopOutlined,
   UploadOutlined,
@@ -45,13 +45,15 @@ import { CONTENT_TYPE_MAP } from '../../utils/constants'
 import PageHeader from '../../components/PageHeader'
 import StatusPill from '../../components/StatusPill'
 import type { PillTone } from '../../components/StatusPill'
+import ContentPreview, { mediaSource, statusLabelMap } from './ContentPreview'
+import './content-preview.css'
 
-// ---- Types ----
-function coverSource(path: string) {
-  return new URL(path, new URL(import.meta.env.VITE_API_BASE_URL || '/api/v1', window.location.origin)).href
+function mediaBase() {
+  return new URL(import.meta.env.VITE_API_BASE_URL || '/api/v1', window.location.origin)
 }
 
-interface ContentItem {
+// ---- Types ----
+export interface ContentItem {
   id: number
   title: string
   content_type: 'article' | 'video'
@@ -88,11 +90,6 @@ const statusToneMap: Record<string, PillTone> = {
   published: 'green',
   archived: 'red',
 }
-const statusLabelMap: Record<string, string> = {
-  draft: '草稿',
-  published: '已发布',
-  archived: '已归档',
-}
 /** 内容类型 → 胶囊色调（非状态标签，渲染时不带圆点） */
 const contentTypeToneMap: Record<string, PillTone> = {
   article: 'blue',
@@ -121,6 +118,10 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
   const [filterCategory, setFilterCategory] = useState<number | undefined>(undefined)
   const [filterStatus, setFilterStatus] = useState<string | undefined>(undefined)
   const [activeTab, setActiveTab] = useState<string>('all')
+
+  // 列表已返回完整正文和媒体信息。单条详情接口会增加浏览量，管理预览直接读取当前行。
+  const [previewItem, setPreviewItem] = useState<ContentItem | null>(null)
+  const closePreview = () => setPreviewItem(null)
 
   // Modal
   const [modalOpen, setModalOpen] = useState(!!initialCreate)
@@ -197,7 +198,15 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
       width: 220,
       ellipsis: true,
       render: (text: string, record: ContentItem) => (
-        <a onClick={() => message.info(`查看内容详情: ${record.id}`)}>{text}</a>
+        <button
+          type="button"
+          className="content-preview-title"
+          aria-haspopup="dialog"
+          title={text}
+          onClick={() => setPreviewItem(record)}
+        >
+          {text || '查看详情'}
+        </button>
       ),
     },
     {
@@ -903,6 +912,19 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
         />
       </div>
 
+      <Drawer
+        title={previewItem ? CONTENT_TYPE_MAP[previewItem.content_type] + '详情' : '内容详情'}
+        open={!!previewItem}
+        onClose={closePreview}
+        width="min(820px, 100vw)"
+        destroyOnHidden
+        closable={false}
+        extra={<Button onClick={closePreview}>返回列表</Button>}
+        styles={{ body: { overscrollBehavior: 'contain', padding: 'clamp(16px, 3vw, 32px)' } }}
+      >
+        {previewItem && <ContentPreview key={previewItem.id} item={previewItem} apiBase={mediaBase()} />}
+      </Drawer>
+
       {/* Create / Edit Modal */}
       <Modal
         title={editingItem ? '编辑内容' : '发布内容'}
@@ -1066,7 +1088,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
           </Form.Item>
           {cover?.startsWith('/uploads/images/article-') && (
             <Form.Item label="采集封面">
-              <img src={coverSource(cover)} alt="采集封面" style={{ maxWidth: '100%', maxHeight: 164, borderRadius: 8 }} />
+              <img src={mediaSource(cover, mediaBase())} alt="采集封面" style={{ maxWidth: '100%', maxHeight: 164, borderRadius: 8 }} />
               <Button type="link" onClick={() => form.setFieldValue('cover_image_url', '')}>移除封面</Button>
             </Form.Item>
           )}
@@ -1128,7 +1150,7 @@ export default function Content({ collectTopic, initialCreate }: ContentProps = 
         footer={<Button onClick={() => setAiPreviewOpen(false)}>关闭</Button>}
       >
         {aiPreviewData?.cover_image_url
-          ? <img src={coverSource(aiPreviewData.cover_image_url)} alt="原文封面" style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8 }} />
+          ? <img src={mediaSource(aiPreviewData.cover_image_url, mediaBase())} alt="原文封面" style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8 }} />
           : <p>未找到可用封面，导入后可手动上传。</p>}
         {aiPreviewData?.warning && (
           <div

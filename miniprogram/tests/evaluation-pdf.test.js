@@ -33,15 +33,13 @@ test('中文、真实零分、6/5维雷达图及不足3维的降级', async () =
   }
 })
 
-test('修订补学作为独立章节导出，历史报告不补推数据', async () => {
+test('导出历史报告时忽略旧的修订补学章节，保留评语和建议', async () => {
   const canvas = fakeCanvas()
   const transferLines = ['完成初测 1 组，通过 0 组。']
   await buildReportPdf({...view, transferLines},canvas,()=>jpg)
-  assert.ok(canvas.labels.includes('本期修订补学 · 迁移诊断'))
-  assert.ok(canvas.labels.includes(transferLines[0]))
-  const legacy = fakeCanvas()
-  await buildReportPdf(view, legacy, ()=>jpg)
-  assert.ok(!legacy.labels.includes('本期修订补学 · 迁移诊断'))
+  assert.doesNotMatch(canvas.labels.join(''), /修订补学|迁移诊断|完成初测/)
+  assert.ok(canvas.labels.includes('测试评语'))
+  assert.match(canvas.labels.join(''), /分段学习/)
 })
 
 test('各页使用内嵌图像，无外部字体依赖，二进制流与交叉引用完整', async () => {
@@ -67,6 +65,126 @@ global.getApp = () => ({globalData:{}})
 global.wx = {getStorageSync: () => 'test'}
 require('../subpkg-ai/evaluation/index')
 const store = require('../stores/userStore')
+
+function render(evidence, comments = '样本不足。期间有效学习 30 分。') {
+  const target = {...page, data: {...page.data}, setData(v) { Object.assign(this.data, v) }}
+  target.renderEvaluation({composite_score: 30.1, evidence, comments})
+  return target.data
+}
+const sample = (name, count, score = 0, weight = 10) =>
+  ({name, count, score, weight, status: '样本不足', metrics: [], advice: '继续学习'})
+
+test('近七天评估按计分维度合并活跃天数，首答按题计，朗读和 PDF 都能解释差额', async () => {
+  const data = render({
+    version: 2, sufficiency: '样本不足', seconds: 1800, active: 2, completed: 1, records: 2,
+    practice_count: 0, exam_count: 0, details: [
+      sample('学习投入度', 2, 24, 24), sample('知识掌握度', 3, 33, 31),
+      sample('学习持续性', 2, 41, 5), sample('任务完成度', 1, 80, 0),
+      sample('综合素养', 0, null, 40)
+    ]
+  })
+  assert.equal(data.totalScore, 30.1)
+  assert.equal(data.details[0].effective_weight, 40)
+  assert.equal(data.headline, '本期活跃 2 天，累计学习 30 分钟。')
+  assert.doesNotMatch([data.headline, data.speakParts[0].text, data.speakText, ...data.comments].join(''), /样本不足|仅供参考|还差|扣分/)
+  assert.equal(data.showCriteria, false)
+  assert.ok(data.details.every(d => d.status !== '样本不足'))
+  const markup = require('node:fs').readFileSync(require.resolve('../subpkg-ai/evaluation/index.wxml'), 'utf8')
+  assert.doesNotMatch(markup.slice(markup.indexOf('class="hero-card'), markup.indexOf('<!-- Radar Chart')), /sampleRows|sampleText|还差|样本不足/)
+  assert.equal(data.sampleRows.length, 2)
+  const canvas = fakeCanvas()
+  await buildReportPdf(data, canvas, () => jpg)
+  const p = {...page, data, setData(patch) { Object.assign(this.data, patch) }}
+  p.toggleCriteria()
+  assert.equal(data.showCriteria, true)
+  for (const text of [data.speakParts[1].text, canvas.labels.join('')]) {
+    assert.doesNotMatch(text, /样本不足/)
+    assert.match(text, /学习投入度.*学习持续性.*活跃 2 天.*3 天.*还差 1 天/)
+    assert.match(text, /今日复习.*同一天只算一次/)
+    assert.match(text, /普通练习.*不增加活跃天数/)
+    assert.match(text, /知识掌握度.*普通练习.*原题微测.*首答.*3 题.*5 题.*还差 2 题/)
+    assert.equal((text.match(/还差 1 天/g) || []).length, 1)
+  }
+  p.toggleCriteria()
+  assert.doesNotMatch(data.speakParts[1].text, /还差/)
+})
+
+test('评估依据只解释当前可见、有权重的项目，不恢复已隐藏的考试维度', () => {
+  const data = render({version: 2, sufficiency: '数据较少', details: [
+    {...sample('学习投入度', 3), status: '可评估'},
+    {...sample('任务完成度', 0, null), status: '暂无数据'},
+    {...sample('考试表现力', 0, null), status: '暂无数据'},
+    {...sample('综合素养', 0, null, 0), status: '暂无数据'}
+  ]}, '数据较少。')
+  assert.doesNotMatch(data.headline, /数据较少|样本不足/)
+  assert.match(data.sampleText, /任务完成度.*3 项.*本期未计分/)
+  assert.doesNotMatch(data.sampleText, /综合素养|考试表现力/)
+})
+
+test('其余样本不足按任务、正式考试、综合素养各自的口径展示，零分仍计入', () => {
+  const data = render({version: 2, details: [
+    sample('任务完成度', 1), sample('考试表现力', 2), sample('综合素养', 1),
+    {...sample('学习投入度', 3), status: '可评估'}
+  ]})
+  const text = data.sampleText
+  assert.match(text, /任务完成度.*1 项.*还差 2 项/)
+  assert.match(text, /考试表现力.*2 场.*还差 1 场/)
+  assert.match(text, /综合素养.*1 项.*还差 2 项/)
+  assert.doesNotMatch(text, /学习投入度/)
+})
+
+test('组织排名按可比较人数说明，不能把报告数、其他学员数或组织人数当作样本数', () => {
+  const data = render({
+    version: 2, sufficiency: '数据充分', evaluation_count: 6, comparable_count: 1, peer_count: 0,
+    organization_note: '所在组织共有9名成员，本期有6名成员生成有效评估报告。可比较样本不足，暂不展示评估排名。'
+  }, '数据充分。')
+  assert.doesNotMatch(data.speakParts[0].text, /样本不足|仅供参考/)
+  assert.match(data.basis.join(''), /排名.*1 人.*至少.*2 人.*不影响.*综合分/)
+  const note = '同口径可比较3人（含本人），排名第2。'
+  assert.ok(render({organization_note: note, comparable_count: 3}, '数据充分。').basis.includes(note))
+  const legacy = render({organization_note: '可比较样本不足', evaluation_count: 6}, '数据充分。')
+  assert.match(legacy.basis.join(''), /排名.*至少.*2 人/)
+  assert.doesNotMatch(legacy.basis.join(''), /6 人/)
+})
+
+test('旧报告无明细、缺少首答数或评分版本变化时不猜测还差几题', () => {
+  for (const evidence of [undefined, {practice_count: 3},
+    {version: 2, details: [{name: '知识掌握度', status: '样本不足', score: 0, weight: 20}]},
+    {version: 3, details: [sample('知识掌握度', 1)]}]) {
+    const data = render(evidence)
+    assert.doesNotMatch(data.headline, /样本不足|仅供参考|扣分/)
+    assert.doesNotMatch(data.speakParts.map(p => p.text).join(''), /还差|undefined|NaN/)
+  }
+})
+
+test('旧报告只有部分统计时 PDF 仍展示已有依据，不把缺失指标当成零', async () => {
+  const data = render({seconds: 1800, practice_count: 3, sufficiency: '样本不足'})
+  const canvas = fakeCanvas()
+  await buildReportPdf(data, canvas, () => jpg)
+  const text = canvas.labels.join('')
+  assert.match(text, /30 分.*练习 3 次/)
+  assert.doesNotMatch(text, /样本不足/)
+  assert.doesNotMatch(text, /undefined|NaN|活跃 0 天|正式考试 0 次|还差/)
+})
+
+test('历史报告不再展示或朗读补学，评分明细紧跟建议段', () => {
+  const target = {...page, data: {...page.data}, setData(v) { Object.assign(this.data, v) }}
+  target.renderEvaluation({
+    composite_score: 72,
+    suggestions: ['分段学习'],
+    evidence: {
+      completed: 1, records: 1, practice_count: 0, exam_count: 0,
+      transfer_diagnostic: {completed: 3, passed: 1, paraphrase: 2, condition: 1, retested: 1, retained: 0},
+      details: [{name: '学习投入度', score: 72, weight: 20, metrics: ['已学习'], advice: '继续学习'}]
+    }
+  })
+  const {totalScore, speakParts, transferLines} = target.data
+  assert.equal(totalScore, 72)
+  assert.equal(transferLines, undefined)
+  assert.doesNotMatch(speakParts.map(p => p.text).join(''), /修订补学|初测|复测/)
+  assert.match(speakParts[2].text, /分段学习/)
+  assert.match(speakParts[3].text, /学习投入度72分/)
+})
 
 async function simulate(statusCode, records, switchAccount = false) {
   const events = {removed:0}

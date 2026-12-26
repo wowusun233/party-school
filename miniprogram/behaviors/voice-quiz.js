@@ -63,7 +63,8 @@ module.exports = Behavior({
     //    微信的授权/录音在非手势上下文里会静默失败(TTS 的 onEnd 回调里起录就是这种),
     //    这条路修不好。voiceAuto=true 时仍走老的 startWindow()(那条路上有 ensureRecordAuth)。
     voiceAuto: false,
-    voicePress: false,   // 正在按住说话(按钮切成「松开就识别…」)
+    voicePress: false,
+    voiceHoldText: '',
   },
 
   attached() {
@@ -142,7 +143,7 @@ module.exports = Behavior({
       this._minRec = null
       this._recordStartedAt = 0
       this._pressAt = Date.now()
-      this.setData({ voicePress: true })
+      this.setData({ voicePress: true, voiceHoldText: '准备中，请继续按住', voiceHeard: '' })
       // ⚠️ Task 19 关键①:先把相位推到 listening(动作只含 stopAll —— 停朗读,不在这里开录)
       this.dispatch({ type: 'pressStart' })
       asr.ensureRecordAuth({
@@ -173,7 +174,7 @@ module.exports = Behavior({
       //    落地,不会窜到新一轮录音上。
       asr.resetRecorder()
       // ⚠️ Task 23:缓冲期间给用户一个交代(设计里那句「准备中…」),别让 600ms 看起来像卡住
-      this.setData({ voiceHint: '准备中…（继续说）' })
+      this.setData({ voiceHint: '请继续按住，准备好后再说', voiceHoldText: '准备中，请继续按住' })
       // ⚠️ Task 23(真机 20:35):**这条缓冲必须是 PRESS_ARM_MS(600ms)**,不能用
       //    RECORD_ARM_MS(250ms)—— 朗读刚被 tts.stopAll() 掐掉,音频通道还在从"播放"切到
       //    "录音",250ms 后开录只会录到空气(识别回来是空文本)。
@@ -186,9 +187,16 @@ module.exports = Behavior({
         this._recording = true
         // ⚠️ Task 23 硬要求②:最短录音的基准是**开录这一刻**,不是按下那一刻 ——
         //    按住的时长 ≠ 录音的时长(前面还有 PRESS_ARM_MS 缓冲)。
+        // 没有 onStart 的环境以请求开录时间兜底，收到微信回调后以实际启动时间为准。
         this._recordStartedAt = Date.now()
-        this.setData({ voiceHint: this.hintFor(this.data.voicePhase, this.data.voiceAuto) })
         asr.startRecord({
+          onStart: () => {
+            if (!this._recording) return
+            this._recordStartedAt = Date.now()
+            if (this.data.voicePress) {
+              this.setData({ voiceHoldText: '请说答案，松开识别', voiceHint: '正在录音，说完后松开' })
+            }
+          },
           onDone: (res) => {
             this._recording = false
             const p = (res && res.tempFilePath) || ''
@@ -254,12 +262,18 @@ module.exports = Behavior({
         return
       }
       // 录太短:等满 MIN_RECORD_MS 再停(定时器随时可能被"新一轮按住/退出语音"作废)
-      const t = setTimeout(() => {
-        if (this._minRec !== t) return       // 已被新的一轮或收尾作废
-        this._minRec = null
-        asr.stopRecord(false)                // discard=false:补足的这段照样去识别
-      }, wait)
-      this._minRec = t
+      const stopAfter = delay => {
+        const t = setTimeout(() => {
+          if (this._minRec !== t) return
+          // 定时器可能提前触发，或录音器在松手后才报告实际开始时间。
+          const remaining = MIN_RECORD_MS - (Date.now() - this._recordStartedAt)
+          if (remaining > 0 && remaining <= MIN_RECORD_MS) return stopAfter(remaining)
+          this._minRec = null
+          asr.stopRecord(false)
+        }, delay)
+        this._minRec = t
+      }
+      stopAfter(wait)
     },
 
     onVoiceRepeat() { this.dispatch({ type: 'recognized', kind: 'command', command: 'repeat', indexes: [] }) },
@@ -483,11 +497,11 @@ module.exports = Behavior({
           //    是"没识别"还是"听错了"。成功的、以及没听清(解析不出)的两种情况下都要留着原文。
           // ⚠️ Task 22(真机 20:23 那张「没听清，再说一遍」):录音起来了但**识别结果为空** ——
           //    空文本不能再默默写进去,否则界面上什么都不说,用户与我们都分不清
-          //    "没录到声音"(failNoAudio:（没有录到声音）)与"听到了但没听懂"(（没听到声音）)。
+          //    没有录音文件与有文件但没识别出文字是两种情况。
           //    有文本时**保持原文不变**,绝不覆盖。
           // ⚠️ Task 24:原来这里还挂着一行 `voiceRecInfo`(成功时清空、失败时留着)—— 已随字段一起删掉,
           //    副文案现在只显示识别原文。
-          self.setData({ voiceHeard: said || '（没听到声音）' })
+          self.setData({ voiceHeard: said || '（未识别出文字）' })
           self.dispatch(Object.assign({ type: 'recognized' }, parsed))
           // ⚠️ Task 26(真机 21:12 用户问「单选题我说 AC 不会选择」)：单选听到**多个不同选项**是
           //    不能猜的(猜错就是改用户的答案),但必须**告诉他为什么** —— 否则用户只看到"没听清",

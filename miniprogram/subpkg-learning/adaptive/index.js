@@ -1,4 +1,5 @@
 const api = require('../../services/api')
+const { invalidateReview } = require('../../services/review-signal')
 const credentials = require('../../services/session-credentials')
 const store = require('../../stores/userStore')
 const care = require('../../utils/care-mode')
@@ -24,8 +25,7 @@ Page({
     draftWarning: false, detailsOpen: false, ratings, speakParts: [], speakIndex: -1
   },
 
-  onLoad(options) {
-    this._assignment = Number(options && options.assignment)
+  onLoad() {
     this._owner = store.generation
   },
 
@@ -89,7 +89,7 @@ Page({
   },
 
   showTopic(id) {
-    const view = pathView(this._path, id, this._assignment)
+    const view = pathView(this._path, id)
     this._focus = view.topic && view.topic.id
     this.render(view)
   },
@@ -126,6 +126,8 @@ Page({
     try {
       const session = id ? await api.getAdaptivePractice(id) : await api.startAdaptivePractice(params)
       if (this._request !== request || this._owner !== store.generation) return
+      // 交卷超时后，可能直到重读才知道服务端已完成结算。
+      if (session.completed && !(this._session && this._session.completed)) invalidateReview()
       this.showSession(session)
     } catch (e) {
       if (this._request !== request || this._owner !== store.generation) return

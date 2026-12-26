@@ -138,9 +138,13 @@ function layout(ctx, view, firstY) {
     .filter(v => v && v !== '暂无数据'))).slice(0,limit)
     .map(v => v.length > 120 ? v.slice(0,119)+'…' : v)
   const facts = ev.seconds == null ? compact(view.basis,4) : [
-    '有效学习 ' + duration(ev.seconds) + '　活跃 ' + ev.active + ' 天　完成 ' + ev.completed + ' 项内容',
-    '练习 ' + ev.practice_count + ' 次　正式考试 ' + ev.exam_count + ' 次' +
-      (ev.eligible_days == null ? '' : '　本期可评估 ' + ev.eligible_days + ' 天')]
+    ['有效学习 ' + duration(ev.seconds),
+      ev.active != null && '活跃 ' + ev.active + ' 天',
+      ev.completed != null && '完成 ' + ev.completed + ' 项内容'].filter(Boolean).join('　'),
+    [ev.practice_count != null && '练习 ' + ev.practice_count + ' 次',
+      ev.exam_count != null && '正式考试 ' + ev.exam_count + ' 次',
+      ev.eligible_days != null && '本期可评估 ' + ev.eligible_days + ' 天'].filter(Boolean).join('　')
+  ]
   if (ev.practice_average != null || ev.exam_average != null) facts.push([
     ev.practice_average != null ? '练习均分 ' + ev.practice_average : '',
     ev.exam_average != null ? '考试均分 ' + ev.exam_average : ''
@@ -148,7 +152,6 @@ function layout(ctx, view, firstY) {
   section('核心学习数据', facts)
   if (view.insight) add(view.insight)
   section('综合评语', compact(view.comments,3))
-  section('本期修订补学 · 迁移诊断', view.transferLines)
   const details = view.details || []
   const examples = summarizeSources(ev.sources || [])
   const weak = compact((view.weak || []).map(w => w.wrong_count ?
@@ -164,6 +167,7 @@ function layout(ctx, view, firstY) {
   }
   if (details.length) {
     add('评分明细',true)
+    add(view.sampleText)
     for (const d of scored) {
       add(d.name + '　' + d.score + ' 分　配置 ' + d.weight + '%　实际 ' + d.effective_weight +
         '%　贡献 ' + d.contribution + ' 分　' + d.status)

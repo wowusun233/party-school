@@ -74,7 +74,6 @@
 
 .nav-bar.care .nav-title {
   font-size: 40rpx;
-  color: #7A2320;
 }
 
 /* 放大的返回键:触摸区 128rpx(64px)× 44px;箭头 32rpx,旋转后约 22px 高,

@@ -66,6 +66,15 @@
         <view class="basis-text" wx:if="{{period}}">评估期 {{period}}</view>
         <view class="basis-text" wx:for="{{basis}}" wx:key="*this">{{item}}</view>
         <view class="basis-text" wx:if="{{evaluation.evidence && evaluation.evidence.mode === 'local'}}">本次按学习记录和评分规则计算</view>
+        <block wx:if="{{sampleRows.length}}">
+          <view class="report-link" role="button" aria-expanded="{{showCriteria}}" bindtap="toggleCriteria">{{showCriteria ? '收起评估依据 ▴' : '查看评估依据 ▾'}}</view>
+          <view class="sample-rows" wx:if="{{showCriteria}}">
+            <view class="sample-row" wx:for="{{sampleRows}}" wx:key="name">
+              <view class="basis-title">{{item.name}}</view>
+              <view>{{item.text}}</view>
+            </view>
+          </view>
+        </block>
       </view>
     </view>
 
@@ -131,12 +140,6 @@
         <view class="suggest-num">{{index + 1}}</view>
         <text class="suggest-text">{{item.title || item.content || item}}</text>
       </view>
-    </view>
-
-    <view class="card {{speakIndex === 3 ? 'speaking' : ''}}" wx:if="{{transferLines.length}}">
-      <view class="card-title">本期修订补学 · 迁移诊断</view>
-      <view class="basis-text" wx:for="{{transferLines}}" wx:key="*this">{{item}}</view>
-      <navigator class="report-link" url="/subpkg-learning/revisions/index">查看补学与复测安排 ›</navigator>
     </view>
 
     <view class="card report-actions">

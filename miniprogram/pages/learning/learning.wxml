@@ -5,7 +5,7 @@
   <!-- 关怀模式 -->
   <block wx:if="{{careMode}}">
     <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}">
-      <view class="big-label">今天要复习</view>
+      <view class="big-label">今日复习 · 错题和知识卡片</view>
       <view class="big-num">{{careReviewDue}}<text class="big-unit">项</text></view>
       <view class="big-btn" bindtap="onGoReview">去复习</view>
     </view>
@@ -23,7 +23,6 @@
     <view class="big-card" wx:else>
       <view class="big-label">当前没有学习任务</view>
     </view>
-    <revision-entry care="{{careMode}}" />
     <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   </block>
 
@@ -34,12 +33,11 @@
     <view class="review-entry-main">
       <text class="review-entry-title">今日复习</text>
       <text class="review-entry-sub" wx:if="{{reviewCount > 0}}">{{reviewCount}} 项待复习 · 错题回顾与知识卡片</text>
-      <text class="review-entry-sub" wx:else>查看错题回顾与复习安排</text>
+      <text class="review-entry-sub" wx:else>查看错题和知识卡片的复习安排</text>
     </view>
     <text class="review-entry-badge" wx:if="{{reviewCount > 0}}">{{reviewCount}}</text>
     <text class="review-entry-arrow">›</text>
   </view>
-  <revision-entry />
   <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   <!-- Search Bar -->
   <view class="search-bar">

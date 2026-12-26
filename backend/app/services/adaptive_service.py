@@ -15,6 +15,7 @@ from app.services.knowledge_graph import graph
 from app.services.policy_service import commit
 from app.services.question_versions import available_question
 from app.services.result_service import _compare_answer
+from app.services.review_service import record_adaptive_reviews
 
 
 def _options(q):
@@ -284,6 +285,7 @@ async def submit(db, user, rid, body):
     except StaleDataError as exc:
         await db.rollback()
         raise ConflictException("作答已更新，请刷新结果") from exc
+    await record_adaptive_reviews(db, user.id, run.feedback, run.submitted_at)
     p = await profile(db, user)
     touched = {key for row in run.items for key in row["topic_ids"]}
     run.updates = [{k: t[k] for k in ("id", "name", "mastery", "interval_days", "due_at")}

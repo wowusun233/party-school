@@ -2,169 +2,43 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 
-let definition, entry
+let definition
 const storage = { accessToken: 'session', careMode: true, careFontScale: 5 }
 global.Behavior = b => b
-global.Component = c => { entry = c }
 global.Page = p => { definition = p }
 global.wx = {
   getStorageSync: k => storage[k], showToast() {}, pageScrollTo() {}, stopPullDownRefresh() {}
 }
 const api = require('../services/api')
-const store = require('../stores/userStore')
 function page(path) {
   require('../' + path + '/index')
   const def = definition
   return () => ({ ...def, data: { ...def.data }, setData(patch) { Object.assign(this.data, patch) } })
 }
-const study = page('subpkg-learning/revisions')
-const report = page('subpkg-ai/evaluation')
 const practice = page('subpkg-exam/test-taking')
 const score = page('subpkg-exam/test-result')
 const review = page('subpkg-learning/review')
-require('../components/revision-entry/index')
 
-const card = {
-  id: 12, title: '规则调整', old_label: '第二条', new_label: '第三条', old_text: '旧版条款', new_text: '新版条款',
-  source: '修订通知', effective_date: '2026-12-01', status: 'pending', session: null, retest: null
-}
-const session = (id, total) => ({
-  id, total, completed: false, result: null, items: Array.from({ length: total }, (_, index) => ({
-    index, stem: '判断题' + index, answer: null, is_correct: null, correct_answer: null, analysis: null
+test('从学习路径返回时用新进度刷新今日复习，未交卷时保留暂停位置', async t => {
+  const p = review()
+  const get = t.mock.method(api, 'getReviewToday', async () => ({
+    completed_today: 0, overdue: 1,
+    items: [{ id: 7, step: 0, action: 'quiz', title: '错题', group: 'overdue' }]
   }))
-})
-const tap = answer => ({ currentTarget: { dataset: { answer } } })
-
-test('补学使用业务凭据，逐题确认后可恢复，整组完成前页面和朗读均不含反馈', async () => {
-  const current = { ...card }
-  const calls = []
-  wx.request = req => {
-    calls.push(req.url)
-    assert.equal(req.header.Authorization, 'Bearer session')
-    if (req.url.endsWith('/revision-study/me')) {
-      assert.equal(req.method, 'GET')
-      return req.success({ statusCode: 200, data: [current] })
-    }
-    assert.equal(req.method, 'POST')
-    if (req.url.endsWith('/revision-study/12/start')) {
-      assert.deepEqual(req.data, {})
-      if (current.status === 'due') current.retest = session(13, 1)
-      else current.session = session(10, 3)
-    } else {
-      assert.ok(req.url.endsWith('/revision-study/12/answers'))
-      const group = current.retest || current.session
-      const next = group.items.find(q => q.answer == null)
-      assert.deepEqual(req.data, { session_id: group.id, index: next.index, answer: '正确' })
-      // 即使收到了单题反馈，页面也只能披露整组结算后的结果。
-      Object.assign(next, { answer: '正确', correct_answer: '正确', is_correct: true, analysis: '解析示例' })
-      if (group.items.every(q => q.answer)) {
-        group.completed = true
-        group.items.forEach((q, i) => { q.role = current.retest ? 'retest' : ['condition', 'base', 'paraphrase'][i] })
-        group.result = { passed: true, paraphrase: !current.retest || null, condition: !current.retest || null, advice: '复习建议' }
-        current.status = current.retest ? 'completed' : 'waiting'
-        current.due_at = '2026-12-10T18:00:00Z'
-      }
-    }
-    req.success({ statusCode: 200, data: current })
-  }
-  const p = study()
-  p.onLoad({ id: '12' })
-  await p.onShow()
-  assert.equal(p.data.careRootClass, 'care care-fs-5')
-  assert.deepEqual(p.data.view.versions.map(v => v.prefix + v.change + v.suffix), ['旧版条款', '新版条款'])
-  await Promise.all([p.onConfirm(), p.onConfirm()])
-  assert.equal(calls.length, 2)
-  assert.equal(p.data.view.stem, '判断题0')
-  assert.doesNotMatch(JSON.stringify(p.data), /判断题1|新版条款|correct_answer/)
-  await p.onConfirm()
-  assert.equal(calls.length, 2)
-  p.onPick(tap('正确'))
-  await Promise.all([p.onConfirm(), p.onConfirm()])
-  assert.equal(calls.length, 3)
-  p.onUnload()
-
-  const resumed = study()
-  resumed.onLoad({ id: '12' })
-  await resumed.onShow()
-  for (const i of [1, 2]) {
-    assert.equal(resumed.data.view.stem, '判断题' + i)
-    assert.equal(resumed.data.selected, '')
-    assert.doesNotMatch(JSON.stringify(resumed.data), /解析示例|correct_answer|is_correct/)
-    resumed.onPick(tap('正确'))
-    await resumed.onConfirm()
-  }
-  assert.equal(resumed.data.view.mode, 'result')
-  assert.deepEqual(resumed.data.view.results[0].items.map(q => q.roleLabel), ['条件变化题','基题','改写题'])
-  assert.match(resumed.data.view.schedule, /2026-12-11 02:00/)
-  assert.match(JSON.stringify(resumed.data.speakParts), /解析示例/)
-  current.status = 'due'
-  await resumed.onShow()
-  assert.equal(resumed.data.view.mode, 'due')
-  assert.doesNotMatch(JSON.stringify(resumed.data), /解析示例|新版条款/)
-  await resumed.onConfirm()
-  assert.equal(resumed.data.view.total, 1)
-  resumed.onPick(tap('正确'))
-  await resumed.onConfirm()
-  assert.deepEqual(resumed.data.view.results.map(r => r.id), [13, 10])
-  assert.equal(resumed.data.view.schedule, '')
-})
-
-test('条款对照保留原文、换行与完整数字差异', async () => {
-  const p = study()
-  p.onLoad({ id: '12' })
-  const old_text = '满足条件时，\n应提前3天提出。', new_text = '满足条件时，\n应提前30天提出。'
-  api.getRevisionCards = async () => [{ ...card, old_text, new_text }]
-  await p.onShow()
-  const versions = p.data.view.versions
-  assert.deepEqual(versions.map(v => v.change), ['3', '30'])
-  assert.deepEqual(versions.map(v => v.prefix + v.change + v.suffix), [old_text, new_text])
-})
-
-test('请求结果不明时同步进度，切换账号后不显示上次请求的内容', async () => {
-  const p = study()
-  p.onLoad({ id: '12' })
-  const group = session(18, 3)
-  api.getRevisionCards = async () => [{ ...card, session: group }]
-  await p.onShow()
-  api.answerRevision = async () => { group.items[0].answer = '错误'; throw Error('断网') }
-  p.onPick(tap('错误'))
-  await p.onConfirm()
-  assert.match(p.data.error, /同步进度/)
-  await p.onPullDownRefresh()
-  assert.equal(p.data.view.index, 1)
-  assert.equal(p.data.selected, '')
-  api.getRevisionCards = async () => { store.generation++; return [card] }
   await p.load()
-  assert.equal(p.data.view, null)
-  assert.deepEqual(p.data.speakParts, [])
-})
-
-test('已开始的题组排在前面，入口区分未登录、待补学和复测状态', async () => {
-  const list = study()
-  api.getRevisionCards = async () => [card, { ...card, id: 3, status: 'due' }, { ...card, id: 4, session: session(4, 3) }]
-  await list.onShow()
-  assert.deepEqual(list.data.view.rows.map(r => r.id), [4,3,12])
-  const c = { ...entry.methods, data: {}, setData: list.setData }
-  await c.refresh()
-  assert.equal(c.data.hint, '继续作答 · 1 项可复测 · 2 项待补学')
-  storage.accessToken = ''
-  await c.refresh()
-  assert.equal(c.data.visible, false)
-  assert.equal(c.data.hint, '')
-  storage.accessToken = 'session'
-})
-
-test('补学诊断报告独立显示当期初测与复测，旧报告不补推指标', () => {
-  const p = report()
-  const show = value => p.renderEvaluation({ composite_score: 72, evidence: { transfer_diagnostic: value } })
-  show({ completed: 3, passed: 1, paraphrase: 2, condition: 1, retested: 0, retained: 0 })
-  assert.match(p.data.transferLines.join(''), /改写题均答对 2 组/)
-  assert.equal(p.data.totalScore, 72)
-  assert.equal(p.data.dimensions.length, 0)
-  show({ completed: 0, retested: 1, retained: 0 })
-  assert.match(p.data.speakParts[3].text, /复测 1 次，答对 0 次/)
-  show(undefined)
-  assert.deepEqual(p.data.transferLines, [])
+  assert.equal(p.data.available, 1)
+  p.setData({ reviewPaused: true, reviewIndex: 2 })
+  await p.onShow()
+  assert.equal(get.mock.callCount(), 1)
+  assert.equal(p.data.reviewIndex, 2)
+  get.mock.mockImplementation(async () => ({ completed_today: 1, items: [] }))
+  require('../services/review-signal').invalidateReview()
+  await p.onShow()
+  await p.onShow()
+  assert.equal(get.mock.callCount(), 2)
+  assert.equal(p.data.completed, 1)
+  assert.equal(p.data.available, 0)
+  assert.equal(p.data.reviewPaused, false)
 })
 
 test('练习题过期必须确认才会换题', async () => {
@@ -194,15 +68,19 @@ test('已停用的复习题自动同步，不计为答错', async () => {
   assert.equal(p.data.reviewStat.wrong, 0)
 })
 
-test('补学已注册，三个入口均可达，页面事件完整', () => {
-  const app = require('../app.json')
-  assert.ok(app.subPackages.find(p => p.root === 'subpkg-learning').pages.includes('revisions/index'))
+test('小程序移除条款补学后不再注册页面、入口和请求，保留今日复习与学习路径', () => {
+  const routes = require('../app.json').subPackages.find(p => p.root === 'subpkg-learning').pages
+  assert.ok(!routes.includes('revisions/index'))
+  assert.ok(routes.includes('review/index') && routes.includes('adaptive/index'))
   for (const host of ['pages/index/index', 'pages/learning/learning', 'subpkg-learning/review/index']) {
-    assert.equal(require('../' + host + '.json').usingComponents['revision-entry'], '/components/revision-entry/index')
-    assert.match(fs.readFileSync(require.resolve('../' + host + '.wxml'), 'utf8'), /<revision-entry/)
+    assert.ok(!require('../' + host + '.json').usingComponents['revision-entry'])
+    const read = ext => fs.readFileSync(require.resolve('../' + host + ext), 'utf8')
+    assert.doesNotMatch(read('.wxml'), /revision-entry|revisions\/index/)
+    assert.doesNotMatch(read('.js'), /修订补学|复测安排/)
   }
-  const xml = fs.readFileSync(require.resolve('../subpkg-learning/revisions/index.wxml'), 'utf8')
-  for (const [, handler] of xml.matchAll(/bindtap="(\w+)"/g)) assert.equal(typeof study()[handler], 'function')
+  for (const method of ['getRevisionCards', 'startRevision', 'answerRevision']) {
+    assert.ok(!(method in api))
+  }
 })
 
 test('练习题全部停用、网络错误及请求未完成时不能交空卷，重新加载后恢复', async () => {

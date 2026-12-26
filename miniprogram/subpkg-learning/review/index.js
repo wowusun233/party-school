@@ -1,5 +1,6 @@
 const { beijingTime, askTutor, related } = require('../../utils/study-links')
 const api = require('../../services/api')
+const { reviewVersion } = require('../../services/review-signal')
 const { questionOptions, answerKeys } = require('../../utils/question-options')
 const careModeUtil = require('../../utils/care-mode')
 const tts = require('../../utils/tts')
@@ -29,6 +30,9 @@ Page({
 
   onShow() {
     careModeUtil.applyCare(this)
+    const { saving, quiz, reviewVoiceMode, batch } = this.data
+    if (this._reviewVersion !== undefined && this._reviewVersion !== reviewVersion() &&
+        !saving && !quiz && !reviewVoiceMode && !batch) return this.load()
   },
 
   // 离开就收尾(切页 / 跳文章 / 切后台)：停播放 + 丢录音 + 关屏幕常亮。
@@ -84,6 +88,7 @@ Page({
   },
 
   async load(done) {
+    this._reviewVersion = reviewVersion()
     const seq = this._loadSeq = (this._loadSeq || 0) + 1
     this.setData({ loading: true, error: '' })
     try {
@@ -135,7 +140,7 @@ Page({
       groups.push({ key: 'overdue', label: '待补复习', items: due.filter(i => i.group === 'overdue') })
       groups.push({ key: 'today', label: '今天到期', items: due.filter(i => i.group === 'today') })
     }
-    const parts = [{ text: '修订补学，可单独查看新旧条款和复测安排。我的学习路径，可以查看个性化复习安排。今天已复习' + completed + '项，还有' + (todayTotal - completed) + '项到期。' }]
+    const parts = [{ text: '今天已复习' + completed + '项，还有' + (todayTotal - completed) + '项到期。想针对薄弱知识点练习，可以打开我的学习路径。' }]
     groups.forEach(g => g.items.forEach(it => {
       it._si = parts.length
       parts.push({ text: it.title + '。' + it.stepText })

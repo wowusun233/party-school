@@ -55,7 +55,6 @@
     </view>
 
     <block wx:if="{{isLoggedIn}}">
-      <revision-entry care="{{careMode}}" />
       <include src="../../components/recommendation-list.wxml" />
     </block>
 
@@ -170,7 +169,6 @@
     </view>
   </view>
 
-  <revision-entry wx:if="{{isLoggedIn}}" />
   <!-- 学习排行榜（总榜前三 + 我的排名）-->
   <view class="rank-card" wx:if="{{isLoggedIn}}" bindtap="onOpenLeaderboard">
     <view class="rank-head">
