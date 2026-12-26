@@ -1,4 +1,5 @@
-import { App, Button } from 'antd'
+import { runtimeURL, type Report, type VoiceProgress } from './voiceRuntime'
+import { Button } from 'antd'
 import { AudioOutlined, StopOutlined } from '@ant-design/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
@@ -12,6 +13,7 @@ type Decoder = {
 }
 type Model = EventTarget & {
   ready: boolean
+  worker?: Worker
   terminate(): void
   KaldiRecognizer: new (rate: number) => Decoder
 }
@@ -25,60 +27,69 @@ function voiceAsset(name: VoiceAsset) {
   const resolve = embeddedAssets()
   return resolve ? resolve(name) : new URL(root + name, document.baseURI).href
 }
-const missingFiles = '站点缺少语音文件，请联系管理员重新部署，或改用文字输入'
-const loadFailure = '中文语音模型加载失败，请检查语音文件后重试'
+const loadFailure = '中文语音模型加载失败，请检查网络或浏览器存储空间后重试'
 const micUnavailable = '请使用支持麦克风的浏览器，通过 HTTPS 或 localhost 打开'
 const maxSeconds = 60
 let cached: Promise<Model> | undefined
 let ready = false
+let temporary = false
+let controller: AbortController | undefined
+const listeners = new Set<Report>()
+let progress: VoiceProgress = { label: '正在检查本机缓存' }
 
-async function installed() {
-  // The single-file preview decodes large assets on demand. Only the Vosk
-  // worker's load event can confirm that the embedded model actually works.
-  if (embeddedAssets()) return true
-  const controller = new AbortController()
-  const timer = window.setTimeout(() => controller.abort(), 8000)
-  try {
-    const files = await Promise.all(['vosk.js', 'cn.tar.gz'].map(async name => {
-      const res = await fetch(root + name, { method: 'HEAD', signal: controller.signal, cache: 'no-store' })
-      // Some static hosts only support GET. Let the loader check the actual files.
-      if (res.status === 405 || res.status === 501) return true
-      if (res.status === 404 || res.headers.get('content-type')?.includes('text/html')) return false
-      if (!res.ok) throw new Error()
-      return res.headers.get('content-length') !== '0'
-    }))
-    return files.every(Boolean)
-  } catch {
-    throw new Error('无法访问语音文件，请检查网络后重试')
-  } finally {
-    window.clearTimeout(timer)
-  }
+function report(value: VoiceProgress) {
+  progress = value
+  listeners.forEach(listener => listener(value))
 }
 
-async function loadModel() {
-  if (!await installed()) throw new Error(missingFiles)
+function loadModel(signal: AbortSignal) {
   return new Promise<Model>((resolve, reject) => {
     const script = document.createElement('script')
     let pack: Model | undefined
-    const timer = window.setTimeout(() => fail('语音加载超时，请重试或改用文字输入'), 90000)
-
-    function cleanup() {
+    let objectURL: string | undefined
+    let done = false
+    let timer = 0
+    function resetTimer() {
       window.clearTimeout(timer)
+      timer = window.setTimeout(() => fail('语音加载超时，请检查网络后重试'), 120000)
+    }
+    function update(value: VoiceProgress) {
+      if (done) return
+      resetTimer()
+      report(value)
+    }
+    function onProgress(event: Event) {
+      const { label, received, total, temporary: limited } = (event as CustomEvent).detail
+      if (limited) { temporary = true; return }
+      update(label ? { label } : { label: '下载中文模型', received, total })
+    }
+    function cleanup() {
+      done = true
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
       script.onload = script.onerror = null
       script.remove()
+      if (objectURL) URL.revokeObjectURL(objectURL)
       pack?.removeEventListener('load', loaded)
       pack?.removeEventListener('error', failed)
+      pack?.removeEventListener('voiceprogress', onProgress)
     }
     function fail(reason: string) {
+      if (done) return
       cleanup()
+      if (controller?.signal === signal) controller.abort()
       reject(new Error(reason))
-      pack?.terminate()
+      // Vosk's terminate message can queue behind a download or extraction.
+      if (pack?.worker) pack.worker.terminate()
+      else pack?.terminate()
     }
+    function abort() { fail('已取消语音加载') }
     function failed() { fail(loadFailure) }
     function loaded() {
       if (!pack?.ready) return failed()
       cleanup()
       ready = true
+      progress = { label: '模型已加载' }
       window.dispatchEvent(new Event('school-voice-loaded'))
       resolve(pack)
     }
@@ -87,25 +98,70 @@ async function loadModel() {
       const api = runtime()
       if (!api?.Model) return failed()
       try {
+        update({ label: '正在读取本机模型，首次使用约需下载 44 MB' })
+        // Vosk keys its extracted IndexedDB files by this stable URL.
+        // Change the URL when replacing the cn-0.22 model, never per build.
         pack = new api.Model(voiceAsset('cn.tar.gz'))
         pack.addEventListener('load', loaded)
         pack.addEventListener('error', failed)
+        pack.addEventListener('voiceprogress', onProgress)
       } catch { failed() }
     }
-    if (runtime()?.Model) return init()
-    try { script.src = voiceAsset('vosk.js') }
-    catch { return failed() }
-    script.onerror = failed
-    script.onload = init
-    document.head.append(script)
+    signal.addEventListener('abort', abort)
+    update({ label: '正在检查本机缓存' })
+    async function start() {
+      if (runtime()?.Model) return init()
+      if (embeddedAssets()) script.src = voiceAsset('vosk.js')
+      else {
+        objectURL = await runtimeURL(voiceAsset('vosk.js'), signal, update)
+        if (done) return URL.revokeObjectURL(objectURL)
+        script.src = objectURL
+      }
+      script.onerror = failed
+      script.onload = init
+      document.head.append(script)
+    }
+    start().catch(error => fail(error instanceof Error ? error.message : loadFailure))
   })
 }
 
-function model() {
-  return cached ??= loadModel().catch(error => {
+function model(listener: Report) {
+  listeners.add(listener)
+  if (!cached) {
+    progress = { label: '正在等待本机语音资源' }
+    temporary = false
+    controller = new AbortController()
+    const signal = controller.signal
+    // Serialize cold starts across tabs so the next tab can reuse IndexedDB.
+    const request = navigator.locks && !embeddedAssets()
+      ? navigator.locks.request('school-voice-load', { signal }, () => loadModel(signal))
+      : loadModel(signal)
+    cached = request.catch(error => {
+      if (controller?.signal === signal) cached = undefined
+      throw error
+    })
+  }
+  listener(progress)
+  return cached
+}
+
+function release(listener: Report) {
+  listeners.delete(listener)
+  if (!ready && !listeners.size) {
+    controller?.abort()
     cached = undefined
-    throw error
-  })
+    progress = { label: '正在检查本机缓存' }
+  }
+}
+
+function LoadingProgress({ value }: { value: VoiceProgress }) {
+  const { label, received, total } = value
+  const percent = total && received !== undefined ? Math.min(100, Math.floor(100 * received / total)) : undefined
+  return <div className="voice-progress">
+    <span role="status">{label}</span>
+    {percent !== undefined && <span>{percent}% · {(received! / 1e6).toFixed(1)} / {(total! / 1e6).toFixed(1)} MB</span>}
+    <progress aria-label={label} value={percent} max={100} />
+  </div>
 }
 
 function micError(error: unknown) {
@@ -123,21 +179,18 @@ function stopTracks(stream?: MediaStream) {
 }
 
 export function VoiceCheck() {
-  const [status, setStatus] = useState(ready ? '模型已加载' : '正在检查语音文件')
+  const [loading, setLoading] = useState(progress)
+  const [status, setStatus] = useState(ready ? '模型已加载' : '点击检测加载模型')
   const [mic, setMic] = useState('麦克风未测试')
   const [checking, setChecking] = useState(false)
   const [testing, setTesting] = useState(false)
   useEffect(() => {
-    let live = true
-    if (!cached) installed().then(ok => {
-      if (live && !cached) setStatus(embeddedAssets() ? '内嵌语音待加载' : ok ? '语音文件已找到' : missingFiles)
-    }).catch(error => { if (live && !cached) setStatus(error.message) })
     const loaded = () => setStatus('模型已加载')
     const allowed = () => setMic('麦克风可用')
     window.addEventListener('school-voice-loaded', loaded)
     window.addEventListener('school-mic-open', allowed)
     return () => {
-      live = false
+      release(setLoading)
       window.removeEventListener('school-voice-loaded', loaded)
       window.removeEventListener('school-mic-open', allowed)
     }
@@ -147,11 +200,11 @@ export function VoiceCheck() {
     setChecking(true)
     setStatus('正在加载中文模型')
     try {
-      await model()
+      await model(setLoading)
       setStatus('模型已加载')
     } catch (error) {
       setStatus(error instanceof Error ? error.message : loadFailure)
-    } finally { setChecking(false) }
+    } finally { release(setLoading); setChecking(false) }
   }
 
   async function testMic() {
@@ -166,6 +219,7 @@ export function VoiceCheck() {
   }
 
   return <div className="voice-check">
+    {checking && <LoadingProgress value={loading} />}
     <span role="status">{status} · {mic}</span>
     <Button size="small" onClick={check} loading={checking}>检测模型</Button>
     <Button size="small" onClick={testMic} loading={testing}>测试麦克风</Button>
@@ -195,10 +249,12 @@ const labels: Record<Phase, string> = {
 }
 
 export default function Voice({ onText, onBusy }: { onText: (value: string) => void; onBusy: (busy: boolean) => void }) {
-  const { message } = App.useApp()
   const location = useLocation()
+  const [loading, setLoading] = useState(progress)
   const [phase, setPhase] = useState<Phase>('idle')
   const [preview, setPreview] = useState('')
+  const [notice, setNotice] = useState('')
+  const [level, setLevel] = useState(0)
   const [seconds, setSeconds] = useState(maxSeconds)
   const active = useRef<{ cancel: () => void; flush: () => void } | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -227,8 +283,10 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
 
   async function start() {
     if (active.current) return
-    if (!navigator.mediaDevices?.getUserMedia) return message.warning(micUnavailable)
-    if (!window.AudioContext) return message.warning('当前浏览器不支持本地语音输入，请改用文字')
+    if (!navigator.mediaDevices?.getUserMedia) return setNotice(micUnavailable)
+    if (!window.AudioContext) return setNotice('当前浏览器不支持本地语音输入，请改用文字')
+    setNotice('')
+    setLevel(0)
     let stream: MediaStream | undefined
     let decoder: Decoder | undefined
     let audio: AudioContext | undefined
@@ -236,11 +294,26 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
     let node: AudioWorkletNode | ScriptProcessorNode | undefined
     let ended = false, finishing = false, final = '', partial = ''
     let timer = 0, clock = 0
+    let lastUpdate = 0, peak = 0, heard = false
+
+    function accept(samples: Float32Array, rate: number) {
+      if (ended) return
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+      if (peak > 0.003) heard = true
+      const now = performance.now()
+      if (now - lastUpdate > 120) {
+        setLevel(Math.min(100, Math.round(peak * 400)))
+        peak = 0
+        lastUpdate = now
+      }
+      decoder?.acceptWaveformFloat(samples, rate)
+    }
 
     function cancel() {
       if (ended) return
       ended = true
       active.current = null
+      release(setLoading)
       window.clearTimeout(timer)
       window.clearInterval(clock)
       stopTracks(stream)
@@ -258,7 +331,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
     function fail(reason: string) {
       if (ended) return
       cancel()
-      message.error(reason)
+      setNotice(reason)
     }
 
     function finish() {
@@ -266,7 +339,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       cancel()
       const text = transcript(final + partial)
       if (text) onText(text)
-      else message.info('没有听清，请靠近麦克风重试或输入文字')
+      else setNotice(heard ? '收到声音，但没有识别出文字。请靠近麦克风重试。' : '未检测到明显声音，请检查麦克风静音键和电脑的默认输入设备。')
     }
 
     function flush() {
@@ -295,13 +368,14 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
     try {
       // Unlock the context in the click handler. Do not start the microphone
       // until the model is ready and this request is still active.
-      audio = new AudioContext({ sampleRate: 16000 })
+      try { audio = new AudioContext({ sampleRate: 16000 }) }
+      catch { audio = new AudioContext() }
       await audio.resume()
       if (ended) return
       window.clearTimeout(timer)
       stage = 'model'
       setPhase('loading')
-      const pack = await model()
+      const pack = await model(setLoading)
       if (ended) return
       stage = 'audio'
       startAudioTimer()
@@ -313,7 +387,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
           worklet.port.onmessage = ({ data }) => {
             if (ended) return
             if (data === null) decoder?.retrieveFinalResult()
-            else decoder?.acceptWaveformFloat(data, audio!.sampleRate)
+            else accept(data, audio!.sampleRate)
           }
           worklet.onprocessorerror = () => fail('录音中断，请重新开始')
           node = worklet
@@ -325,7 +399,7 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       if (!node) {
         const processor = audio.createScriptProcessor(2048, 1, 1)
         processor.onaudioprocess = ({ inputBuffer }) => {
-          if (!ended && !finishing) decoder?.acceptWaveformFloat(inputBuffer.getChannelData(0), inputBuffer.sampleRate)
+          if (!ended && !finishing) accept(inputBuffer.getChannelData(0), inputBuffer.sampleRate)
         }
         node = processor
       }
@@ -361,6 +435,8 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       source = audio.createMediaStreamSource(stream)
       source.connect(node)
       node.connect(audio.destination)
+      // Release the initialization deadline before reusing timer for recording.
+      window.clearTimeout(timer)
       setPhase('recording')
       setSeconds(maxSeconds)
       const deadline = Date.now() + maxSeconds * 1000
@@ -380,12 +456,18 @@ export default function Voice({ onText, onBusy }: { onText: (value: string) => v
       onClick={() => recording ? active.current?.flush() : start()}>
       {labels[phase]}
     </Button>
+    {notice && <div role="alert" className="voice-feedback">{notice}</div>}
     {phase !== 'idle' && <>
       <Button size="large" onClick={() => active.current?.cancel()}>取消语音</Button>
       <div className="voice-feedback">
         {recording && <span className="voice-countdown" role="timer">剩余 {seconds} 秒</span>}
-        <span role="status">{recording ? preview || '正在听，请说话…' : labels[phase]}</span>
-        <span className="voice-note">录音只在本机识别，文字可修改后再发送。</span>
+        {phase === 'loading' ? <LoadingProgress value={loading} /> :
+          <span role="status">{recording ? preview || '正在听，请说话…' : labels[phase]}</span>}
+        {recording && temporary && <span>浏览器未能保存模型，下次打开可能需要重新下载。</span>}
+        {recording && <label>麦克风音量 <meter value={level} max={100} /></label>}
+        <span className="voice-note">{phase === 'loading'
+          ? '首次使用建议连接 Wi-Fi。看到「正在听」再说话。'
+          : recording ? '说完点「停止并填入」，核对文字后点「发送」。' : '录音只在本机识别。'}</span>
       </div>
     </>}
   </>

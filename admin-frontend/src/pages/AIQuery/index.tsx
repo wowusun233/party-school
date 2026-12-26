@@ -103,6 +103,7 @@ const renderFormattedText = (text: string) => {
 
 export default function AIQuery() {
   const [queryText, setQueryText] = useState('')
+  const [queryError, setQueryError] = useState('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<QueryResult | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
@@ -141,6 +142,7 @@ export default function AIQuery() {
   const [historySearch, setHistorySearch] = useState('')
 
   const reset = (keepInput = false) => {
+    setQueryError('')
     setIndices(undefined)
     setUseFiltered(true)
     setParent(undefined)
@@ -178,6 +180,7 @@ export default function AIQuery() {
   // 只有主动发送才能打开管理界面。历史、图表和查询选项直接调用 runQuery。
   function sendInput() {
     if (busy.current || listening) return
+    setQueryError('')
     const text = queryText.trim()
     if (!text) return message.warning('请输入您的问题')
     if (queryLength > 500) return message.warning('问题最多 500 字，请精简后再发送')
@@ -197,6 +200,7 @@ export default function AIQuery() {
     const scope = !replay && !snapshot && useFiltered ? indices : undefined
     if (scope && !scope.length) return message.warning('筛选结果为空，请调整筛选或选择全部结果')
     busy.current = true
+    setQueryError('')
     setLoading(true)
     try {
       const data = snapshot ? await aiAPI.snapshot(snapshot) : await aiAPI.nlQuery({
@@ -219,7 +223,8 @@ export default function AIQuery() {
         if (el && !document.fullscreenElement) el.scrollIntoView({ block: 'nearest' })
       })
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '查询失败，请稍后重试')
+      const detail = err instanceof Error ? err.message : '请稍后重试'
+      setQueryError(detail)
     } finally {
       busy.current = false
       setLoading(false)
@@ -231,6 +236,7 @@ export default function AIQuery() {
   // 首页示例和结果区的管理建议都先填入，允许编辑后再发送。
   const handleExampleClick = (example: string) => {
     if (locked) return
+    setQueryError('')
     setQueryText(example)
     requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
   }
@@ -371,7 +377,7 @@ export default function AIQuery() {
             ref={inputRef}
             className="ai-ask-input"
             value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
+            onChange={(e) => { setQueryError(''); setQueryText(e.target.value) }}
             onKeyDown={handleKeyDown}
             aria-label="输入问题或管理需求"
             placeholder={parent ? '继续提问，或点击「新查询」重新开始' : privileged
@@ -389,8 +395,8 @@ export default function AIQuery() {
           }}/>}
           <div className="ai-ask-foot">
             {!loading && <Voice onBusy={setListening} onText={value => {
+              setQueryError('')
               setQueryText(prev => prev + value)
-              requestAnimationFrame(() => inputRef.current?.focus({cursor: 'end'}))
             }} />}
             <span className="hint" title={parent ? question : undefined}>
               {parent ? '基于「' + question + '」' : 'Enter 发送 · Shift+Enter 换行'}
@@ -406,6 +412,9 @@ export default function AIQuery() {
               {loading ? '分析中…' : parent ? '继续追问' : '发送'}
             </Button>
           </div>
+          {queryError && <div className="voice-feedback" role="alert">
+            本次查询未完成。{queryError}
+          </div>}
           {parent && <div className="ai-context">
             {indices && <Segmented value={useFiltered ? 'filtered' : 'all'} disabled={locked}
               onChange={v => setUseFiltered(v === 'filtered')} options={[
