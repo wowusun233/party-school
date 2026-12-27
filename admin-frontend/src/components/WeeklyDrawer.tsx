@@ -32,35 +32,56 @@ function CompletionLine({label, done, total}: {label:string; done:number; total:
     <span>{label}</span>
     <span aria-hidden><i style={{ width:total ? rate(done,total) : 0 }} /></span>
     <strong>{rate(done,total)}</strong>
-    <span>{total ? done + ' / ' + total + ' 人次' : '无应学任务'}</span>
+    <span>{total ? done + ' / ' + total + ' 人次' : '无必修任务'}</span>
   </div>
 }
 
 function Facts({data}: {data:WeekReport}) {
   const {tasks, practice, inactivity} = data
   const supported = practice.topics.filter(t => !t.limited && t.id !== 'category:0')
-  const topic = supported.find(t => t.id === data.priority.topic_id) ?? supported[0]
+  const topic = practice.limited ? undefined : supported.find(t => t.id === data.priority.topic_id) ?? supported[0]
   return <section className="week-facts" aria-label="本周教学指标">
     <h3>必修任务完成率</h3>
     <CompletionLine label="本周" done={tasks.done} total={tasks.total} />
     <CompletionLine label="上周同期" done={tasks.previous_done} total={tasks.previous_total} />
-    {tasks.changed && <p className="week-note">任务设置、材料或应学范围可能有变化，两期均按当前配置回算。</p>}
     <div className="week-pair">
       <div>
-        <h3>近 7 天无有效学习记录</h3>
+        <h3>近 7 天无学习记录</h3>
         <p>{inactivity.eligible ? <>
-          <strong>{inactivity.count}</strong> 人，已核对 {inactivity.eligible} 名学员
-        </> : '暂无可连续观察 7 天的在学学员'}</p>
+          <strong>{inactivity.count}</strong> / {inactivity.eligible} 人
+        </> : '暂无符合统计条件的学员'}</p>
       </div>
       <div>
-        <h3>普通练习首答</h3>
-        <p>{!practice.limited && topic ? <>
+        <h3>{topic ? '普通练习首答正确率' : '普通练习参与人数'}</h3>
+        <p>{topic ? <>
           <strong>{rate(topic.correct,topic.attempts)}</strong> · {topic.name}
           <small>{topic.participants} 人参与，答对 {topic.correct}/{topic.attempts} 题次</small>
-        </> : <>{data.members} 人中有 {practice.participants} 人作答<br />暂只展示练习参与情况</>}</p>
+        </> : data.members ? <><strong>{practice.participants}</strong> / {data.members} 人</> : '暂无学员'}</p>
       </div>
     </div>
   </section>
+}
+
+export function WeekNotes({data, showEvidence}: {data:WeekReport; showEvidence:boolean}) {
+  const {priority, tasks, practice} = data
+  if (!data.members) return null
+  return <footer className="week-notes">
+    {priority.focus !== 'empty' && <p className="week-advice">
+      <b>{priority.source === 'ai' ? 'AI 建议' : '教学建议'}</b>　{priority.advice}
+    </p>}
+    <h3>统计说明</h3>
+    <p>近 7 天只统计仍有任务未完成、且能连续观察满 7 天的学员。</p>
+    <p>阅读时长、学完资料、复习、有效交卷和提交智能练习都计入学习记录。仅登录不计入。</p>
+    {showEvidence ? <>
+      <p>必修任务按人次统计。学完一项任务中所有已发布的资料，计为完成 1 人次。两周均按当前名单和任务设置计算。</p>
+      <p>普通练习只统计当前可用的题目，排除考试保留题。每人每个题目版本取本周首次有效作答，关联多个知识点的题目在总数中只算一次。</p>
+      <p>每个知识点至少有 5 人参与且覆盖所选范围内 30% 的学员，才显示正确率。原题和相同误选项分别满 3 人才展示。</p>
+    </> : <>
+      {priority.focus === 'empty' && <p>{priority.advice}</p>}
+      {practice.limited && practice.participants > 0 && <p>普通练习参与人数或覆盖率不足，本周只显示参与人数。</p>}
+      {tasks.changed && <p>任务、材料或学员名单有变动时，本周和上周的完成率都按当前设置计算。</p>}
+    </>}
+  </footer>
 }
 
 function Proposal({data, onChoose}: {data:WeekReport; onChoose:(value:Plan)=>void}) {
@@ -182,7 +203,6 @@ function Report({owner,orgId,setOrgId,onBusy}: {
       <section className="week-lead">
         <div className="week-kicker">{data.scope_name}　·　{data.week_key.slice(5)} 至 {data.end.slice(5,10)}</div>
         <h2>{priority.headline}</h2>
-        <p><b>{priority.source === 'ai' ? 'AI 建议' : '核对建议'}</b>　{priority.advice}</p>
       </section>
       <Facts data={data} />
       {(canInterpret || aiUnavailable) && <div className="week-assist">
@@ -211,6 +231,7 @@ function Report({owner,orgId,setOrgId,onBusy}: {
         {section === 'proposal' && <Proposal data={data} onChoose={setPlan} />}
       </div>
       {!reviews?.due_count && review}
+      <WeekNotes data={data} showEvidence={section === 'evidence'} />
     </div>}
   </div>
 }

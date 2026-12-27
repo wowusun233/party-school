@@ -63,9 +63,8 @@ function Topic({topic}: {topic:WeekTopic}) {
 export function PracticeEvidence({members, practice}: Pick<WeekReport,'members'|'practice'>) {
   const topics = practice.limited ? [] : practice.topics.filter(t => !t.limited)
   return <>
-    <p>{members} 人中有 {practice.participants} 人参与普通练习。只统计当前可用的普通练习题，每人每题版取本周首次有效作答，剔除考试保留题。</p>
+    <p>{members} 人中有 {practice.participants} 人参与普通练习。</p>
     {topics.length > 0 && <Page rows={topics} render={topic => <Topic key={topic.id} topic={topic} />} />}
-    <p className="week-note">同一题可关联多个知识点，总数去重。每个知识点至少有 5 人参与且覆盖本范围 30% 的学员才展示正确率。原题和相同误选均需达到 3 人才展示。</p>
   </>
 }
 
@@ -76,13 +75,14 @@ export default function WeeklyEvidence({data}: {data: WeekReport}) {
   return <section className="week-evidence" aria-label="分析依据">
     <h3>必修任务完成情况</h3>
     <p>本周从 {beijingTime(data.start)} 至 {beijingTime(data.end)}。上周同期从 {beijingTime(data.previous_start)} 至 {beijingTime(data.previous_end)}。</p>
-    <p>每人每项任务计 1 人次，学完任务中全部已发布材料才计为完成。两期按当前名单和任务设置回算，无法还原过去的调动或延期。</p>
     {tasks.items.length ? <Page rows={tasks.items} render={item => <div key={item.id}>
       <span><b>{item.title}</b><small>{item.org_name} · {item.due_date ? item.due_date + ' 截止' : '无截止日期'}</small></span>
       <button className="week-link" onClick={() => setTask(item)}>已完成 {item.done}/{item.total} 人 · 查记录</button>
     </div>} /> : <p>本周暂无应完成的必修任务。</p>}
     <h3>近 7 天的学习记录</h3>
-    <p>从 {beijingTime(inactivity.since)} 起，检查仍有未完成任务且可完整观察 7 天的 {inactivity.eligible} 名学员。学习时长、学完材料、复习、有效交卷和智能练习均计入，单独登录不计入。</p>
+    <p>自 {beijingTime(inactivity.since)} 起，{inactivity.eligible
+      ? `共统计 ${inactivity.eligible} 人，其中 ${inactivity.count} 人无学习记录。`
+      : '暂无符合统计条件的学员。'}</p>
     {inactivity.count > 0 && <Page rows={inactivity.items} render={item => <div key={item.id}>
       <span>{item.name} · {item.org_name}</span>
       <Button type="link" onClick={() => setStudent(item)}>查看学习记录</Button>

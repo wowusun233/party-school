@@ -73,6 +73,20 @@ test('少数人参与只列出覆盖人数，不显示题目、百分比或建�
   assert.doesNotMatch(html, /20%|不应显示的题目|发布/)
 })
 
+test('周报末尾用统计说明解释学习记录，有研判时保留建议来源', () => {
+  const { WeekNotes } = readComponent('WeeklyDrawer.tsx')
+  const data = {members:7, tasks:{changed:false}, practice:{participants:0, limited:true},
+    priority:{focus:'empty', source:'local', advice:'正式考试另计。'}}
+  const notes = (overrides, showEvidence=false) => render(WeekNotes, {data:{...data,...overrides},showEvidence})
+  const empty = notes({})
+  assert.match(empty, /<footer.*统计说明.*仅登录不计入.*正式考试另计/)
+  assert.doesNotMatch(empty, /教学建议|AI 建议|核对建议|参与人数或覆盖率不足/)
+  assert.equal(notes({members:0}), '')
+  const ai = notes({priority:{focus:'tasks',source:'ai',advice:'核对任务名单。'},tasks:{changed:true}}, true)
+  assert.match(ai, /AI 建议.*核对任务名单.*统计说明.*当前名单.*知识点至少有 5 人/)
+  assert.equal(ai.match(/当前名单/g).length, 1)
+})
+
 test('接口误回首页或周报对象时，阻止误读为组织列表或空周报', async () => {
   const api = readComponent('../services/teachingWeek.ts')
   const request = readComponent('../services/request.ts').default

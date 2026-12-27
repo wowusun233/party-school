@@ -22,7 +22,7 @@ _CHECKS = {
     "coverage": {
         "participation": "先了解练习是否已开放、学员是否有时间参与。现有记录仅反映参与情况。",
     },
-    "empty": {"wait": "当前没有可供分析的任务或练习记录。可切换组织，或稍后再看。"},
+    "empty": {"wait": "普通练习按每人每题本周的首次有效作答统计，正式考试另计。"},
 }
 
 
@@ -56,7 +56,8 @@ def _candidates(data: dict) -> dict:
         result["coverage"] = (f"本周 {data['members']} 人中有 {practice['participants']} 人参加了普通练习。",
                               None, "participation")
     if not result:
-        result["empty"] = ("本周暂无可分析的学习记录。", None, "wait")
+        headline = "本周没有必修任务，普通练习暂无有效作答。" if data["members"] else "当前范围内暂无学员。"
+        result["empty"] = (headline, None, "wait")
     # A decline takes precedence. Do not let a stable completion rate hide an actionable issue.
     if "tasks" in result and (delta is None or delta >= 0):
         result["tasks"] = result.pop("tasks")

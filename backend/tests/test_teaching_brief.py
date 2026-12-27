@@ -71,7 +71,10 @@ def test_small_group_only_shows_participation_and_empty_week_no_false_decline():
     assert "未公开话题" not in str(overview)
     assert "%" not in overview["headline"]
     data["practice"].update(participants=0, topics=[], attempts=0)
-    assert brief(data)["focus"] == "empty"
+    empty = brief(data)
+    assert empty["focus"] == "empty"
+    assert empty["headline"] == "本周没有必修任务，普通练习暂无有效作答。"
+    assert brief({**data, "members": 0})["headline"] == "当前范围内暂无学员。"
 
 
 def test_supported_topic_is_traceable():

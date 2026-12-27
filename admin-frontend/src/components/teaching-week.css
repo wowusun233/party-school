@@ -52,10 +52,10 @@
 .week-lead h2 {
   color: var(--c-text-heading);
   font: 650 1.42em/1.55 var(--font-serif);
-  margin: 5px 0 8px;
+  margin: 5px 0 0;
   text-wrap: pretty;
 }
-.week-lead b, .week-facts strong { color: var(--c-primary-dark) }
+.week-advice b, .week-facts strong { color: var(--c-primary-dark) }
 .week-report h3, .week-report h5 { color: var(--c-text-heading); font-size: 1.04em; font-weight: 600 }
 .week-facts { padding-top: 22px }
 .week-completion {
@@ -109,6 +109,15 @@
   padding-block: 5px;
 }
 .week-report .week-reviews { margin-block-start: 20px; padding-top: 14px; border-top: 1px solid var(--c-border) }
+.week-notes {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--c-border);
+  color: #52677d;
+  font-size: var(--care-size, 13px);
+}
+.week-notes p { margin: 4px 0 0 }
+.week-notes .week-advice { margin: 0 0 14px; color: var(--c-text); font-size: var(--care-size, 14px) }
 .week-row .todo-item-body > span { text-wrap: pretty }
 .week-evidence h3 { margin: 18px 0 6px }
 .week-evidence p, .week-proposal p { margin-top: 6px }
