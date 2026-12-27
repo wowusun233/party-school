@@ -124,6 +124,72 @@ async def test_mandatory_person_task_pairs_and_same_weekday_cutoff(db):
     assert {i["id"]: i["done"] for i in facts["items"]} == {1: 1, 2: 0}
 
 
+async def test_self_study_without_tasks_uses_beijing_week_not_accumulated_record_time(db):
+    before = START - timedelta(seconds=1)
+    after = NOW + timedelta(seconds=1)
+    article = complete(3, None, NOW)
+    article.started_at = EARLY
+    article.duration_seconds = 5000  # 跨周累计时长不能归到完成当周。
+    (await db.get(m.LearningContent, 2)).content_type = "video"
+    db.add_all([
+        article, complete(4, None, START, 2), complete(5, None, before), complete(5, None, after, 2),
+        m.StudyLog(user_id=3, content_id=1, seconds=14, created_at=before),
+        m.StudyLog(user_id=3, content_id=1, seconds=8, created_at=START),
+        m.StudyLog(user_id=3, content_id=1, seconds=4, created_at=NOW),
+        m.StudyLog(user_id=5, content_id=1, seconds=8, created_at=after),
+        m.StudyLog(user_id=5, content_id=2, seconds=0, created_at=NOW),
+        person(7, created=START),
+        m.StudyLog(user_id=7, content_id=2, seconds=6, created_at=NOW),
+    ])
+    await db.commit()
+    data = await report(db)
+    assert data["tasks"]["total"] == 0 and data["members"] == 4
+    expected = dict(participants=3, duration_seconds=18, completed=2)
+    assert data["learning"] == {**expected, "self_study": expected}
+    # 上周末学过的学员仍在近 7 天活跃范围内，新学员只计本周参与。
+    assert data["inactivity"]["eligible"] == 3 and not data["inactivity"]["items"]
+
+
+async def test_task_and_self_study_deduplicate_per_member_content_without_cross_credit(db):
+    db.add_all([
+        person(7), person(8), task(1), task(2),
+        complete(3, 1, NOW), complete(3, 2, NOW), complete(3, None, NOW),
+        complete(7, None, NOW), complete(7, None, NOW, 2), complete(8, 1, NOW),
+        m.StudyLog(user_id=3, content_id=1, task_id=1, seconds=11, created_at=NOW),
+        m.StudyLog(user_id=3, content_id=1, seconds=4, created_at=NOW),
+        m.StudyLog(user_id=8, content_id=1, task_id=1, seconds=7, created_at=NOW),
+    ])
+    await db.commit()
+    data = await report(db, org_id=1)
+    assert data["learning"] == dict(participants=3, duration_seconds=22, completed=4,
+                                    self_study=dict(participants=2, duration_seconds=4, completed=3))
+    assert (data["tasks"]["done"], data["tasks"]["total"]) == (3, 6)
+
+
+async def test_learning_and_inactivity_respect_admin_and_secretary_scopes_without_tasks(db):
+    db.add_all([person(7, None), person(8, 3), person(9, 2), person(10, None), person(11, role="super_admin")])
+    for uid in (1, 2, 3, 4, 5, 6, 7, 11):
+        db.add_all([complete(uid, None, NOW),
+                    m.StudyLog(user_id=uid, content_id=1, seconds=uid, created_at=NOW)])
+    await db.commit()
+    for uid, org, learners, idle in (
+        (1, None, {3, 4, 5, 7}, {8, 9, 10}),
+        (11, None, {3, 4, 5, 7}, {8, 9, 10}),
+        (1, 3, {5}, {8}),
+        (2, None, {3, 4}, {9}),
+        (2, 1, {3}, set()),
+        (2, 2, {4}, {9}),
+    ):
+        data = await report(db, uid, org)
+        expected = dict(participants=len(learners), duration_seconds=sum(learners), completed=len(learners))
+        assert data["learning"] == {**expected, "self_study": expected}
+        assert {i["id"] for i in data["inactivity"]["items"]} == idle
+        assert data["inactivity"]["eligible"] == data["members"] == len(learners | idle)
+    with pytest.raises(HTTPException) as error:
+        await report(db, 2, 3)
+    assert error.value.status_code == 403
+
+
 @pytest.mark.parametrize("content_ids", [[1, 999], [1, 1]], ids=["deleted", "duplicate"])
 async def test_invalid_materials_leave_no_draft_or_links(db, content_ids):
     draft = TaskCreate(title="阅读任务", org_id=1, content_ids=content_ids,
@@ -248,7 +314,7 @@ async def test_material_edit_batches_removals_and_keeps_selected_link(db):
 
 
 @pytest.mark.parametrize("operation", ["append", "replace", "remove", "clear"])
-async def test_changing_old_material_assignments_restarts_observation(db, operation):
+async def test_changing_material_assignments_does_not_interrupt_learning_observation(db, operation):
     # 文章本身早已发布，今天才挂到任务上。首篇上期已完成。
     for cid in (1, 2):
         (await db.get(m.LearningContent, cid)).published_at = EARLY
@@ -267,7 +333,7 @@ async def test_changing_old_material_assignments_restarts_observation(db, operat
     # 与数据库 onupdate 使用同一时钟，回算时不捏造旧的材料清单。
     now = await db.scalar(select(func.now()))
     data = await report(db, org_id=1, at=now)
-    assert data["inactivity"]["eligible"] == 0
+    assert data["inactivity"]["eligible"] == data["inactivity"]["count"] == 1
     assert data["tasks"]["changed"]
     assert data["tasks"]["total"] == data["tasks"]["previous_total"] == (0 if operation == "clear" else 1)
     assert data["tasks"]["done"] == data["tasks"]["previous_done"] == 0
@@ -296,10 +362,11 @@ async def test_editing_closed_task_materials_does_not_reopen_its_assignment_peri
     assert not data["tasks"]["changed"]
 
 
-async def test_inactivity_requires_full_observation_and_open_unfinished_task(db):
+async def test_inactivity_requires_seven_days_since_registration_regardless_of_task(db):
     db.add_all([person(i) for i in range(7, 14)])
     db.add_all([
         person(14, created=NOW - WEEK + timedelta(seconds=1)),
+        person(15, created=NOW - WEEK),
         task(1), task(2, 2, created=NOW - WEEK + timedelta(seconds=1)),
         task(3, 3, end_date=date(2025, 1, 7)),
         m.StudyLog(user_id=3, content_id=1, seconds=0, created_at=NOW),
@@ -313,10 +380,12 @@ async def test_inactivity_requires_full_observation_and_open_unfinished_task(db)
     ])
     (await db.get(m.User, 3)).last_login_at = NOW  # 登录本身不算学习
     await db.commit()
-    idle = (await report(db))["inactivity"]
+    data = await report(db)
+    idle = data["inactivity"]
     assert idle["since"] == "2025-01-01T13:00:00+08:00"
-    assert (idle["eligible"], idle["count"]) == (7, 2)
-    assert {i["id"] for i in idle["items"]} == {3, 13}
+    assert (idle["eligible"], idle["count"]) == (11, 6)
+    assert {i["id"] for i in idle["items"]} == {3, 4, 5, 9, 13, 15}
+    assert data["learning"]["participants"] == 1  # 单独作答或复习不算阅读、观看。
 
 
 async def test_practice_first_valid_answers_topic_evidence_and_coverage(db):
@@ -384,10 +453,12 @@ async def test_deleted_content_no_org_and_empty_authorized_branch(db):
     await db.commit()
     data = await report(db)
     assert data["tasks"]["total"] == 1 and data["tasks"]["items"][0]["id"] == 4
-    assert data["inactivity"]["eligible"] == 1  # 仅仍在学的选修任务 5
+    assert data["inactivity"]["eligible"] == 4  # 全校含未分组普通学员。
     assert not data["practice"]["topics"]
     empty = await report(db, 1, 9)
     assert empty["members"] == 0 and empty["tasks"]["total"] == 0
+    zero = dict(participants=0, duration_seconds=0, completed=0)
+    assert empty["learning"] == {**zero, "self_study": zero}
     assert not empty["inactivity"]["items"] and not empty["practice"]["participants"]
     for uid in (8, 9, 10):
         with pytest.raises(HTTPException) as error:
@@ -437,3 +508,54 @@ async def test_coverage_threshold_rare_questions_and_invalid_submitted_values(db
     assert topic["id"] == "category:1" and topic["attempts"] == 6 and topic["participants"] == 5
     q, = topic["questions"]
     assert q["id"] == 1 and q["wrong_option"] is None and "不应显示的输入" not in str(practice)
+
+
+async def test_weekly_summary_detail_and_interpret_share_role_scope(db, monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from unittest.mock import AsyncMock
+    from app.api.v1 import teaching_week
+    from app.dependencies import get_current_user, get_db
+    from app.services import teaching_brief
+
+    db.add_all([complete(4, None, NOW), complete(5, None, NOW), person(9, None, role="branch_secretary")])
+    await db.commit()
+    app = FastAPI()
+    app.include_router(teaching_week.router)
+    app.dependency_overrides[get_db] = lambda: db
+    user = await db.get(m.User, 2)
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    async def at_fixed_time(session, viewer, org_id):
+        return await build_report(session, viewer, org_id, as_of=NOW)
+
+    select_issue = AsyncMock(return_value={"focus": "learning", "check": "review"})
+    monkeypatch.setattr(teaching_week.teaching_week, "build_report", at_fixed_time)
+    monkeypatch.setattr(teaching_brief, "_select", select_issue)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        url = "/admin/teaching-week"
+        routes = (("GET", ""), ("GET", "/detail"), ("POST", "/interpret"))
+        for method, path in routes:
+            denied = await client.request(method, url + path, params={"org_id": 3})
+            assert denied.status_code == 403
+        select_issue.assert_not_awaited()
+        for method, path in routes:
+            res = await client.request(method, url + path)
+            assert res.status_code == 200 and "支部3" not in res.text and "学员5" not in res.text
+            data = res.json()
+            if path:
+                assert data["members"] == 2
+                assert data["learning"]["self_study"]["participants"] == 1
+                assert {o["id"] for o in data["organizations"]} == {1, 2}
+            else:
+                assert "1 名学员自主学习" in data["headline"] and "organizations" not in data
+        select_issue.assert_awaited_once()
+        assert select_issue.await_args.args[0]["learning"]["participants"] == 1
+        user = await db.get(m.User, 9)
+        for method, path in routes:
+            assert (await client.request(method, url + path)).status_code == 403
+        user = await db.get(m.User, 1)
+        school = (await client.get(url + "/detail")).json()
+        assert school["members"] == 3 and school["learning"]["participants"] == 2
+        other = (await client.get(url + "/detail", params={"org_id": 3})).json()
+        assert other["members"] == other["learning"]["participants"] == 1

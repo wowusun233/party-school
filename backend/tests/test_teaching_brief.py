@@ -14,6 +14,8 @@ def report():
     return dict(
         week_key="2026-12-21", org_id=None, scope_name="测试校", members=11,
         as_of="2026-12-25T13:15:00+08:00", organizations=[dict(id=2, name="组织原名")],
+        learning=dict(participants=0, duration_seconds=0, completed=0,
+                      self_study=dict(participants=0, duration_seconds=0, completed=0)),
         tasks=dict(done=31, total=50, previous_done=40, previous_total=50, changed=True,
                    items=[dict(title="内部材料")]),
         inactivity=dict(eligible=8, count=2, items=[dict(id=3, name="人员原名")]),
@@ -52,7 +54,7 @@ def test_bell_only_returns_the_key_change_and_never_calls_a_model():
                 assert "no-store" in res.headers["cache-control"]
                 summary = res.json()
                 assert "下降 18 个百分点" in summary["headline"]
-                assert not {"tasks", "inactivity", "practice", "organizations"}.intersection(summary)
+                assert not {"tasks", "learning", "inactivity", "practice", "organizations"}.intersection(summary)
                 assert "人员原名" not in res.text
                 res = await client.get("/api/v1/admin/teaching-week/detail?org_id=2")
                 assert res.json()["tasks"]["done"] == 31
@@ -73,8 +75,26 @@ def test_small_group_only_shows_participation_and_empty_week_no_false_decline():
     data["practice"].update(participants=0, topics=[], attempts=0)
     empty = brief(data)
     assert empty["focus"] == "empty"
-    assert empty["headline"] == "本周没有必修任务，普通练习暂无有效作答。"
+    assert empty["headline"] == "本周暂无资料学习或普通练习记录。"
     assert brief({**data, "members": 0})["headline"] == "当前范围内暂无学员。"
+
+
+def test_study_without_assignments_leads_even_with_inactive_members():
+    from app.services.teaching_brief import brief, interpret
+    data = report()
+    data["tasks"].update(total=0, done=0)
+    data["practice"].update(participants=0, topics=[], attempts=0)
+    assert "近 7 天有 2 名学员没有学习记录" in brief(data)["headline"]
+    data["learning"]["self_study"].update(participants=3, completed=2, duration_seconds=121)
+    data["learning"].update(data["learning"]["self_study"])
+    assert brief(data)["focus"] == "learning"
+    assert "3 名学员自主学习" in brief(data)["headline"]
+    data["learning"].update(participants=4, duration_seconds=150)
+    assert "4 名学员参与学习，其中 3 人自主学习" in brief(data)["headline"]
+    data["inactivity"]["count"] = 0
+    with patch("app.services.teaching_brief._select", new=AsyncMock()) as select:
+        assert asyncio.run(interpret(data)) == brief(data)
+        select.assert_not_called()
 
 
 def test_supported_topic_is_traceable():

@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Drawer, Select, Skeleton } from 'antd'
-import { BulbOutlined, FundProjectionScreenOutlined, ReloadOutlined } from '@ant-design/icons'
+import { BulbOutlined, ClockCircleOutlined, FundProjectionScreenOutlined, ReadOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons'
 import { isAxiosError, isCancel } from 'axios'
 import { useAuthStore } from '../stores/authStore'
-import { beijingTime } from '../pages/Statistics/chartData'
+import { beijingTime, duration } from '../pages/Statistics/chartData'
 import { getWeekDetail, type WeekReport, type WeekTopic } from '../services/teachingWeek'
 import { readStatus, saveStatus } from './weeklyState'
 import WeeklyEvidence, { rate } from './WeeklyEvidence'
@@ -36,20 +36,51 @@ function CompletionLine({label, done, total}: {label:string; done:number; total:
   </div>
 }
 
-function Facts({data}: {data:WeekReport}) {
+export function StudyOverview({data}: {data:WeekReport}) {
+  const {learning, members, priority} = data
+  const self = learning.self_study
+  const studyOnly = self.participants > 0 && self.participants === learning.participants
+    && self.duration_seconds === learning.duration_seconds && self.completed === learning.completed
+  return <section className="week-lead" aria-label="本周学习概况">
+    <div className="week-kicker">{data.scope_name}　·　{data.week_key.slice(5)} 至 {data.end.slice(5,10)}</div>
+    <h2>{priority.headline}</h2>
+    {members > 0 && <>
+      <dl className="week-learning">
+        <div>
+          <dt><TeamOutlined />学习参与人数</dt>
+          <dd><strong>{learning.participants}</strong> / {members} 人</dd>
+        </div>
+        <div>
+          <dt><ClockCircleOutlined />累计学习时长</dt>
+          <dd><strong>{duration(learning.duration_seconds)}</strong></dd>
+        </div>
+        <div>
+          <dt><ReadOutlined />学完资料</dt>
+          <dd><strong>{learning.completed}</strong> 份</dd>
+        </div>
+      </dl>
+      {learning.participants > 0 && !(studyOnly && priority.focus === 'learning') &&
+        <p className="week-self">其中自主学习　{self.participants} 人 · {duration(self.duration_seconds)} · 学完 {self.completed} 份资料</p>}
+    </>}
+  </section>
+}
+
+export function Facts({data}: {data:WeekReport}) {
   const {tasks, practice, inactivity} = data
   const supported = practice.topics.filter(t => !t.limited && t.id !== 'category:0')
   const topic = practice.limited ? undefined : supported.find(t => t.id === data.priority.topic_id) ?? supported[0]
   return <section className="week-facts" aria-label="本周教学指标">
-    <h3>必修任务完成率</h3>
-    <CompletionLine label="本周" done={tasks.done} total={tasks.total} />
-    <CompletionLine label="上周同期" done={tasks.previous_done} total={tasks.previous_total} />
+    {tasks.total || tasks.previous_total ? <>
+      <h3>必修任务完成率</h3>
+      <CompletionLine label="本周" done={tasks.done} total={tasks.total} />
+      <CompletionLine label="上周同期" done={tasks.previous_done} total={tasks.previous_total} />
+    </> : <div className="week-no-tasks"><h3>必修任务</h3><span>本周和上周同期均无必修任务</span></div>}
     <div className="week-pair">
       <div>
         <h3>近 7 天无学习记录</h3>
         <p>{inactivity.eligible ? <>
           <strong>{inactivity.count}</strong> / {inactivity.eligible} 人
-        </> : '暂无符合统计条件的学员'}</p>
+        </> : '暂无注册满 7 天的学员'}</p>
       </div>
       <div>
         <h3>{topic ? '普通练习首答正确率' : '普通练习参与人数'}</h3>
@@ -70,9 +101,10 @@ export function WeekNotes({data, showEvidence}: {data:WeekReport; showEvidence:b
       <b>{priority.source === 'ai' ? 'AI 建议' : '教学建议'}</b>　{priority.advice}
     </p>}
     <h3>统计说明</h3>
-    <p>近 7 天只统计仍有任务未完成、且能连续观察满 7 天的学员。</p>
-    <p>阅读时长、学完资料、复习、有效交卷和提交智能练习都计入学习记录。仅登录不计入。</p>
+    <p>本周从周一零点起，统计普通学员的自主学习和任务学习。每人学完同一份资料只计一次。</p>
+    <p>近 7 天统计注册满 7 天的学员。阅读、观看视频、复习、有效交卷和提交智能练习都算学习，单独登录不计入。</p>
     {showEvidence ? <>
+      <p>学习参与人数按本周有有效学习时长或学完资料的学员去重。跨周学习只累计本周的时长，完成量按学完日期统计。</p>
       <p>必修任务按人次统计。学完一项任务中所有已发布的资料，计为完成 1 人次。两周均按当前名单和任务设置计算。</p>
       <p>普通练习只统计当前可用的题目，排除考试保留题。每人每个题目版本取本周首次有效作答，关联多个知识点的题目在总数中只算一次。</p>
       <p>每个知识点至少有 5 人参与且覆盖所选范围内 30% 的学员，才显示正确率。原题和相同误选项分别满 3 人才展示。</p>
@@ -103,21 +135,24 @@ function Proposal({data, onChoose}: {data:WeekReport; onChoose:(value:Plan)=>voi
 
 type Props = {owner:string; onClose:()=>void}
 export default function WeeklyDrawer({owner,onClose}:Props) {
+  const role = useAuthStore(s => s.user?.role)
   const [orgId, setOrgId] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [visible, setVisible] = useState(true)
+  if (role !== 'admin' && role !== 'super_admin' && role !== 'branch_secretary') return null
   return <Drawer width="min(760px, 100vw)" rootClassName="week-drawer" open={visible}
     title={<span className="week-title"><FundProjectionScreenOutlined /> 本周教学管理分析</span>}
     closable={!busy} keyboard={!busy} maskClosable={!busy} onClose={() => !busy && setVisible(false)}
     afterOpenChange={open => { if (!open) onClose() }}>
-    <Report key={owner + '/' + (orgId ?? 'all')} owner={owner} orgId={orgId} setOrgId={setOrgId} onBusy={setBusy} />
+    <Report key={owner + '/' + (orgId ?? 'all')} role={role} owner={owner} orgId={orgId} setOrgId={setOrgId} onBusy={setBusy} />
   </Drawer>
 }
 
-function Report({owner,orgId,setOrgId,onBusy}: {
+function Report({role,owner,orgId,setOrgId,onBusy}: {
+  role:'admin'|'super_admin'|'branch_secretary'
   owner:string; orgId?:number; setOrgId:(id?:number)=>void; onBusy:(value:boolean)=>void
 }) {
-  const secretary = useAuthStore(s => s.user?.role === 'branch_secretary')
+  const secretary = role === 'branch_secretary'
   const [data,setData] = useState<WeekReport>()
   const [failed,setFailed] = useState(false)
   const [loading,setLoading] = useState(true)
@@ -183,6 +218,7 @@ function Report({owner,orgId,setOrgId,onBusy}: {
   </div>
   const {priority} = data
   const canInterpret = !dismissed && !['empty','coverage'].includes(priority.focus)
+    && (priority.focus !== 'learning' || data.inactivity.count > 0)
   const aiUnavailable = ai && !loading && priority.source !== 'ai'
   return <div ref={panel}>
     {plan ? <Suspense fallback={<Skeleton active />}>
@@ -190,20 +226,18 @@ function Report({owner,orgId,setOrgId,onBusy}: {
         trackingEnabled={reviews?.enabled === true} onBusyChange={onBusy} onPublished={() => reloadReviews(n => n+1)} />
     </Suspense> : <div className="week-report">
       <div className="week-scope">
+        <span className="week-role">{secretary ? '支部书记' : role === 'super_admin' ? '超级管理员' : '管理员'}</span>
         <Select aria-label="周报组织范围" value={orgId ?? 0} disabled={loading} showSearch optionFilterProp="label"
           onChange={v => setOrgId(v || undefined)} options={[
             {value:0,label:secretary ? '本组织及下级组织' : '全校'},
             ...data.organizations.map(o => ({value:o.id, label:o.name + '（直属）'})),
           ]} />
-        <span>{data.members} 名学员 · {beijingTime(data.as_of)} 更新（北京时间）</span>
+        <span>{beijingTime(data.as_of)} 更新（北京时间）</span>
         <Button type="text" loading={loading && !ai} disabled={loading} icon={<ReloadOutlined />}
           aria-label="刷新周报" onClick={() => reload(false)} />
       </div>
       {!!reviews?.due_count && review}
-      <section className="week-lead">
-        <div className="week-kicker">{data.scope_name}　·　{data.week_key.slice(5)} 至 {data.end.slice(5,10)}</div>
-        <h2>{priority.headline}</h2>
-      </section>
+      <StudyOverview data={data} />
       <Facts data={data} />
       {(canInterpret || aiUnavailable) && <div className="week-assist">
         {canInterpret && <Button type="link" loading={loading && ai} disabled={loading || priority.source === 'ai'}

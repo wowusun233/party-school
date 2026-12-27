@@ -79,7 +79,7 @@ test('周报末尾用统计说明解释学习记录，有研判时保留建议�
     priority:{focus:'empty', source:'local', advice:'正式考试另计。'}}
   const notes = (overrides, showEvidence=false) => render(WeekNotes, {data:{...data,...overrides},showEvidence})
   const empty = notes({})
-  assert.match(empty, /<footer.*统计说明.*仅登录不计入.*正式考试另计/)
+  assert.match(empty, /<footer.*统计说明.*注册满 7 天.*单独登录不计入.*正式考试另计/)
   assert.doesNotMatch(empty, /教学建议|AI 建议|核对建议|参与人数或覆盖率不足/)
   assert.equal(notes({members:0}), '')
   const ai = notes({priority:{focus:'tasks',source:'ai',advice:'核对任务名单。'},tasks:{changed:true}}, true)
@@ -106,8 +106,35 @@ test('接口误回首页或周报对象时，阻止误读为组织列表或空�
 
 const detail = {
   ...summary, org_id:7, end:'2026-12-24T15:00:00+08:00', priority:{source:'local', headline:'重新核对后的事实'},
+  learning:{participants:4,duration_seconds:4800,completed:11,self_study:{participants:4,duration_seconds:4800,completed:11}},
   organizations:[{id:7,name:'第一支部'}], tasks:{items:[]}, inactivity:{items:[]}, practice:{topics:[]},
 }
+
+test('无任务的周报展示自主学习人数、时长和完成量，混合学习单列自学部分', () => {
+  const { StudyOverview, Facts } = readComponent('WeeklyDrawer.tsx')
+  const data = {...detail, members:7, priority:{focus:'learning',headline:'本周有 4 名学员自主学习。'},
+    tasks:{total:0,previous_total:0}, inactivity:{eligible:6,count:2},practice:{participants:0,limited:true,topics:[]}}
+  const overview = render(StudyOverview, {data})
+  assert.match(overview, /本周有 4 名学员自主学习.*学习参与人数.*<strong>4<\/strong> \/ 7 人.*累计学习时长.*1小时20分.*学完资料.*<strong>11<\/strong> 份/)
+  assert.doesNotMatch(overview, /其中自主学习/)
+  const facts = render(Facts, {data})
+  assert.match(facts, /均无必修任务.*近 7 天无学习记录.*<strong>2<\/strong> \/ 6 人.*普通练习参与人数/)
+  const mixed = render(StudyOverview, {data:{...data, learning:{...data.learning, duration_seconds:5100, participants:5}}})
+  assert.match(mixed, /1小时25分.*其中自主学习.*4 人.*1小时20分.*11 份资料/)
+  assert.doesNotMatch(render(StudyOverview, {data:{...data,members:0}}), /学习参与人数|累计学习时长/)
+})
+
+test('旧周报未提供本周学习数据时，不把缺失值误报成零', async () => {
+  const api = readComponent('../services/teachingWeek.ts')
+  const request = readComponent('../services/request.ts').default
+  const previous = request.defaults.adapter
+  try {
+    request.defaults.adapter = async config => ({config,data:{...detail,learning:undefined},status:200,headers:{}})
+    await assert.rejects(api.getWeekDetail(7, false, new AbortController().signal), /核对周报范围/)
+  } finally {
+    request.defaults.adapter = previous
+  }
+})
 
 test('AI 请求失败只回查一次同一组织的详情，并采用服务端重新核对的事实', async () => {
   const { loadWeeklyReport } = readComponent('WeeklyDrawer.tsx')

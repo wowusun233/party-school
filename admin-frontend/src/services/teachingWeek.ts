@@ -3,7 +3,7 @@ import request from './request'
 type Scope = {org_id?: number}
 type Issue = { week_key:string; org_id:number | null; scope_name:string; as_of:string }
 export type Priority = {
-  focus:'tasks' | 'inactivity' | 'practice' | 'coverage' | 'empty'
+  focus:'learning' | 'tasks' | 'inactivity' | 'practice' | 'coverage' | 'empty'
   topic_id:string | null
   headline:string
   advice:string
@@ -11,6 +11,7 @@ export type Priority = {
 }
 export type WeekSummary = Issue & Priority
 type Counts = {done:number;total:number}
+type StudyCounts = {participants:number;duration_seconds:number;completed:number}
 type PracticeCounts = {participants:number;correct:number | null;attempts:number;limited:boolean}
 type Named = {id:number; name:string}
 export type WeekQuestion = {
@@ -23,6 +24,7 @@ export type WeekTopic = PracticeCounts & {
 export type WeekReport = Issue & {
   priority:Priority; start:string; end:string; previous_start:string; previous_end:string
   members:number; organizations:Named[]
+  learning:StudyCounts & {self_study:StudyCounts}
   tasks:Counts & {
     previous_done:number; previous_total:number; changed:boolean
     items:(Counts & {id:number;title:string;org_id:number|null;org_name:string;due_date:string|null})[]
@@ -55,7 +57,7 @@ export async function getWeekDetail(org_id:number | undefined, interpret:boolean
     ? request.post(url + '/interpret', null, config)
     : request.get(url + '/detail', config))
   if (!data?.week_key || !data.end || (data.org_id ?? undefined) !== org_id || !data.priority?.headline
-      || !Array.isArray(data.organizations) || !Array.isArray(data.tasks?.items)
+      || !data.learning?.self_study || !Array.isArray(data.organizations) || !Array.isArray(data.tasks?.items)
       || !Array.isArray(data.inactivity?.items) || !Array.isArray(data.practice?.topics))
     throw Error('暂时无法核对周报范围或数据')
   return data

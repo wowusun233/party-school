@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, union
+from sqlalchemy import case, func, or_, select, union
 
 from app.models import (
     AdaptiveRun, LearningContent as Content, LearningRecord as Record, LearningTask as Task,
@@ -63,7 +63,7 @@ async def _tasks(db, scope, names, people, start, end):
         by_org[p.org_id].append(p)
     since = end - WEEK
     filters = (
-        org_match(Task.org_id, scope), Task.org_id.is_not(None), Task.status != "draft",
+        org_match(Task.org_id, scope), Task.org_id.is_not(None), Task.is_mandatory.is_(True), Task.status != "draft",
         Task.created_at <= end, or_(Task.start_date.is_(None), Task.start_date <= local_day(end)),
         or_(Task.end_date.is_(None), Task.end_date >= local_day(start - WEEK)),
         or_(Task.status == "active", Task.updated_at >= start - WEEK),
@@ -90,27 +90,16 @@ async def _tasks(db, scope, names, people, start, end):
 
     done = total = previous_done = previous_total = 0
     changed = False
-    items, eligible = [], set()
+    items = []
     for tid, task in tasks.items():
         members = by_org[task.org_id]
         # 清空材料后两期都不能计人次。保留近期编辑提示，不推测原有的材料和完成情况。
         if not required[tid]:
-            if (task.is_mandatory and since < task.updated_at <= end
-                    and _task_members(task, members, start - WEEK, since)):
+            if since < task.updated_at <= end and _task_members(task, members, start - WEEK, since):
                 changed = True
             continue
         current = _task_members(task, members, start, end)
         completed = {uid for uid in current if required[tid].keys() <= finished.get((tid, uid), {}).keys()}
-        # 新建或刚编辑过的任务可能刚刚开放，无法确认具备完整观察期时先排除。
-        if (task.status == "active" and task.created_at <= since and task.updated_at <= since
-                and (not task.start_date or task.start_date <= local_day(since))
-                and (not task.end_date or task.end_date >= local_day(end))
-                and all(not ts or ts <= since for ts in required[tid].values())):
-            eligible.update(p.id for p in members if p.created_at <= since
-                            and p.id in current and p.id not in completed)
-
-        if not task.is_mandatory:
-            continue
         earlier = {cid for cid, ts in required[tid].items() if not ts or ts <= since}
         previous = _task_members(task, members, start - WEEK, since) if earlier else set()
         previous_total += len(previous)
@@ -128,25 +117,60 @@ async def _tasks(db, scope, names, people, start, end):
 
     items.sort(key=lambda i: (i["done"] - i["total"], i["due_date"] or "9999", i["id"]))
     return dict(done=done, total=total, previous_done=previous_done, previous_total=previous_total,
-                changed=changed, items=items), eligible
+                changed=changed, items=items)
 
 
-async def _inactive(db, population, people, names, eligible, since, end):
-    """先在数据库内按人去重，避免把每次学习心跳传回应用。登录时间不作为学习依据。"""
+async def _learning(db, population, start, end):
+    """按人分别汇总计时和完成，避免一篇材料的多次心跳和多项任务相互放大。"""
+    # 近七天覆盖本周，保留上周末的活跃学员，但只把周一以来的数值计入本周。
+    since = end - WEEK
+    timed = StudyLog.created_at >= start
+    durations = (select(StudyLog.user_id,
+                        func.sum(case((timed, StudyLog.seconds), else_=0)),
+                        func.sum(case((timed & StudyLog.task_id.is_(None), StudyLog.seconds), else_=0)))
+                 .where(StudyLog.user_id.in_(population), StudyLog.seconds > 0,
+                        StudyLog.created_at.between(since, end))
+                 .group_by(StudyLog.user_id))
+    finished = Record.completed_at >= start
+    completions = (select(Record.user_id,
+                          func.count(case((finished, Record.content_id)).distinct()),
+                          func.count(case((finished & Record.task_id.is_(None), Record.content_id)).distinct()))
+                   .where(Record.user_id.in_(population), Record.status == "completed",
+                          Record.completed_at.between(since, end))
+                   .group_by(Record.user_id))
+
+    recent, participants, independent = set(), set(), set()
+    totals = dict(duration_seconds=0, completed=0)
+    self_study = totals.copy()
+    for metric, query in (("duration_seconds", durations), ("completed", completions)):
+        for uid, value, self_value in await db.execute(query):
+            recent.add(uid)
+            if value:
+                participants.add(uid)
+                totals[metric] += int(value)
+            if self_value:
+                independent.add(uid)
+                self_study[metric] += int(self_value)
+    return dict(**totals, participants=len(participants),
+                self_study=dict(**self_study, participants=len(independent))), recent
+
+
+async def _inactive(db, population, people, names, recent, since, end):
+    """账号满七天即可观察，复习及有效作答也算活跃，单独登录不计入。"""
+    members = population.cte("week_members")
+
     def activity(model, ts, *conditions):
-        return select(model.user_id).where(model.user_id.in_(population), ts >= since,
+        return select(model.user_id).where(model.user_id.in_(select(members.c.id)), ts >= since,
                                            ts <= end, *conditions)
 
-    active = set()
-    if eligible:
-        active.update(await db.scalars(union(
-            activity(StudyLog, StudyLog.created_at, StudyLog.seconds > 0),
-            activity(Record, Record.completed_at, Record.status == "completed"),
+    eligible = {p.id for p in people if p.created_at <= since}
+    idle = eligible - recent
+    if idle:
+        idle.difference_update(await db.scalars(union(
             activity(ReviewEvent, ReviewEvent.reviewed_at),
             activity(Result, Result.submit_time, *scored_result()),
             activity(AdaptiveRun, AdaptiveRun.submitted_at, AdaptiveRun.mode != "paper"),
         )))
-    idle = eligible - active
     items = [dict(id=p.id, name=p.real_name, org_id=p.org_id, org_name=names.get(p.org_id, "未分组"))
              for p in people if p.id in idle]
     return dict(since=_iso(since), eligible=len(eligible), count=len(items), items=items)
@@ -266,10 +290,11 @@ async def build_report(db, user, org_id=None, *, as_of=None) -> dict:
         User.status == "active", User.role == "member", User.created_at <= end, org_match(User.org_id, scope))
     people = (await db.execute(population.add_columns(User.org_id, User.real_name, User.created_at)
                                .order_by(User.org_id, User.id))).all()
-    tasks, eligible = await _tasks(db, scope, names, people, start, end)
-    inactivity = await _inactive(db, population, people, names, eligible, end - WEEK, end)
+    tasks = await _tasks(db, scope, names, people, start, end)
+    learning, recent = await _learning(db, population, start, end)
+    inactivity = await _inactive(db, population, people, names, recent, end - WEEK, end)
     practice = await _practice(db, user, population, len(people), start, end)
     return dict(week_key=monday.isoformat(), start=_iso(start), end=_iso(end),
                 previous_start=_iso(start - WEEK), previous_end=_iso(end - WEEK), as_of=_iso(end),
                 org_id=org_id, scope_name=label, organizations=[dict(id=i, name=n) for i, n in names.items()],
-                members=len(people), tasks=tasks, inactivity=inactivity, practice=practice)
+                members=len(people), learning=learning, tasks=tasks, inactivity=inactivity, practice=practice)

@@ -4,7 +4,7 @@ import type { WeekReport, WeekTopic } from '../services/teachingWeek'
 import { taskAPI } from '../services/task'
 import StudentHistory from '../pages/Statistics/StudentHistory'
 import '../pages/Statistics/student-learning.css'
-import { beijingTime } from '../pages/Statistics/chartData'
+import { beijingTime, duration } from '../pages/Statistics/chartData'
 import { MetricFailure } from './MetricFeedback'
 
 export const rate = (count:number | null, total:number) =>
@@ -69,12 +69,18 @@ export function PracticeEvidence({members, practice}: Pick<WeekReport,'members'|
 }
 
 export default function WeeklyEvidence({data}: {data: WeekReport}) {
-  const { tasks, inactivity } = data
+  const { tasks, inactivity, learning } = data
+  const self = learning.self_study
   const [task, setTask] = useState<Task>()
   const [student, setStudent] = useState<Student>()
   return <section className="week-evidence" aria-label="分析依据">
+    <h3>自主学习</h3>
+    <p>{beijingTime(data.start)} 至 {beijingTime(data.end)}</p>
+    <p>{self.participants
+      ? `${self.participants} 名学员自主学习，累计 ${duration(self.duration_seconds)}，学完 ${self.completed} 份资料。`
+      : '本周暂无自主学习记录。'}</p>
     <h3>必修任务完成情况</h3>
-    <p>本周从 {beijingTime(data.start)} 至 {beijingTime(data.end)}。上周同期从 {beijingTime(data.previous_start)} 至 {beijingTime(data.previous_end)}。</p>
+    {tasks.previous_total > 0 && <p>上周同期从 {beijingTime(data.previous_start)} 至 {beijingTime(data.previous_end)}。</p>}
     {tasks.items.length ? <Page rows={tasks.items} render={item => <div key={item.id}>
       <span><b>{item.title}</b><small>{item.org_name} · {item.due_date ? item.due_date + ' 截止' : '无截止日期'}</small></span>
       <button className="week-link" onClick={() => setTask(item)}>已完成 {item.done}/{item.total} 人 · 查记录</button>

@@ -40,6 +40,13 @@
   flex-wrap: wrap;
 }
 .week-scope { color: #52677d; font-size: var(--care-size, 13px) }
+.week-role {
+  color: var(--c-primary-dark);
+  background: var(--c-primary-soft);
+  padding: 3px 10px;
+  border-radius: var(--r-ctrl);
+  font-weight: 600;
+}
 .week-scope .ant-select { width: min(100%, 15em); margin-right: auto }
 .week-lead {
   margin-top: 16px;
@@ -56,6 +63,20 @@
   text-wrap: pretty;
 }
 .week-advice b, .week-facts strong { color: var(--c-primary-dark) }
+.week-learning {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 0.85fr;
+  margin: 15px 0 0;
+  padding-top: 15px;
+  border-top: 1px solid var(--c-border);
+}
+.week-learning > div + div { padding-inline-start: 20px; border-inline-start: 1px solid var(--c-border) }
+.week-learning dt, .week-self { font-size: var(--care-size, 13px); color: #435d78 }
+.week-learning dt .anticon { color: var(--c-primary); margin-inline-end: 6px }
+.week-learning dd { margin: 3px 0 0; color: #435d78; line-height: 1.45 }
+.week-learning strong { font-size: 1.65em; font-weight: 650; color: var(--c-primary-dark) }
+.week-self { margin: 12px 0 0 }
+.week-no-tasks { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; color: #52677d }
 .week-report h3, .week-report h5 { color: var(--c-text-heading); font-size: 1.04em; font-weight: 600 }
 .week-facts { padding-top: 22px }
 .week-completion {
@@ -143,4 +164,11 @@ body[data-care^="large"] .week-completion > span:nth-child(2) { grid-area: 2 / 1
   .week-completion { grid-template-columns: 1fr auto; gap: 4px 10px }
   .week-completion > span:nth-child(2) { grid-area: 2 / 1 }
   .week-row { gap: 8px }
+  .week-learning { grid-template-columns: 1fr; gap: 9px; margin-top: 10px; padding-top: 10px }
+  .week-learning > div { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap }
+  .week-learning > div + div { padding-inline-start: 0; border-inline-start: 0 }
+  .week-learning dd { margin: 0 }
+  .week-learning strong { font-size: 1.28em }
+  .week-scope .ant-select { flex: 1 1 10em; min-width: 0 }
+  .week-scope .ant-btn { margin-inline-start: auto }
 }

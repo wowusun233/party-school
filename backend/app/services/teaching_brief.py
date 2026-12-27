@@ -12,9 +12,10 @@ _CHECKS = {
         "roster": "先核对两期任务和应学名单的变化，再判断是否需要提醒。",
     },
     "inactivity": {
-        "sync": "先核对学习记录是否同步，再确认学员能否看到任务。",
-        "access": "抽查任务的可见范围和截止时间，确认学员可以打开材料后再考虑提醒。",
+        "sync": "可在「查看分析依据」中核对名单，确认学习记录是否已同步。",
+        "access": "了解学员能否正常打开学习资料，再决定是否提醒。",
     },
+    "learning": {"review": "可在「数据统计」的「学员明细」中查看个人学习记录。"},
     "practice": {
         "option": "对照高频误选项、解析和关联教材，核实是否需要补充讲解。",
         "question": "核对题目版本与解析，排除题意不清的情况，再用同知识点的新题巩固。",
@@ -44,8 +45,19 @@ def _candidates(data: dict) -> dict:
         else:
             text = f"必修任务完成率较上周同期{'下降' if delta < 0 else '提高'} {abs(delta):g} 个百分点。"
         result["tasks"] = (text, None, "roster" if tasks["changed"] else "schedule")
+    learning = data["learning"]
+    if learning["participants"] and not total and not practice["participants"]:
+        self_count = learning["self_study"]["participants"]
+        participants = learning["participants"]
+        if self_count == participants:
+            text = f"本周有 {participants} 名学员自主学习。"
+        elif self_count:
+            text = f"本周有 {participants} 名学员参与学习，其中 {self_count} 人自主学习。"
+        else:
+            text = f"本周有 {participants} 名学员参与学习。"
+        result["learning"] = (text, None, "review")
     if idle["count"]:
-        result["inactivity"] = (f"有 {idle['count']} 名学员仍有在学任务，近 7 天没有有效学习记录。", None, "sync")
+        result["inactivity"] = (f"近 7 天有 {idle['count']} 名学员没有学习记录。", None, "sync")
     topics = [t for t in practice["topics"] if t["attempts"] and not t["limited"]
               and not practice["limited"] and t["id"] != "category:0"]
     if topics:
@@ -56,7 +68,7 @@ def _candidates(data: dict) -> dict:
         result["coverage"] = (f"本周 {data['members']} 人中有 {practice['participants']} 人参加了普通练习。",
                               None, "participation")
     if not result:
-        headline = "本周没有必修任务，普通练习暂无有效作答。" if data["members"] else "当前范围内暂无学员。"
+        headline = "本周暂无资料学习或普通练习记录。" if data["members"] else "当前范围内暂无学员。"
         result["empty"] = (headline, None, "wait")
     # A decline takes precedence. Do not let a stable completion rate hide an actionable issue.
     if "tasks" in result and (delta is None or delta >= 0):
@@ -84,7 +96,7 @@ async def _select(payload: dict) -> dict | None:
         model=get_model(), temperature=0, max_tokens=120,
         messages=[
             {"role": "system", "content": (
-                "你协助管理员安排教学核查。综合比较必修完成率、未学习人数和练习覆盖，"
+                "你协助管理员安排教学核查。综合比较学习参与、必修完成率、未学习人数和练习覆盖，"
                 "优先核查能够解释多处变化的问题。名单或任务有变时先核对口径。"
                 "只输出JSON对象，focus选择checks中的一项，check选择其下的一个键。"
                 "不要推断个人情况，不得归因。")},
@@ -97,11 +109,12 @@ async def _select(payload: dict) -> dict | None:
 async def interpret(data: dict) -> dict:
     """Explicit opt-in. Never transmit names, user text, questions, identifiers or raw events."""
     candidates = _candidates(data)
-    if set(candidates) <= {"empty", "coverage"}:
+    if set(candidates) <= {"empty", "coverage", "learning"}:
         return brief(data)
     tasks, idle, practice = data["tasks"], data["inactivity"], data["practice"]
     payload = {
         "checks": {k: _CHECKS[k] for k in candidates},
+        "learning": {k: data["learning"][k] for k in ("participants", "duration_seconds", "completed")},
         "completion": {k: tasks[k] for k in ("done", "total", "previous_done", "previous_total", "changed")},
         "inactivity": {k: idle[k] for k in ("count", "eligible")},
         "participation": [practice["participants"], data["members"]],
