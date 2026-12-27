@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Segmented, Table, Tag, type TableColumnsType } from 'antd'
 import { RightOutlined } from '@ant-design/icons'
-import ReactECharts from 'echarts-for-react'
+import ReactECharts from '../../components/ReactECharts'
 import { MetricFailure, MetricPanel } from '../../components/MetricFeedback'
 import { useMetricResource } from '../../hooks/useMetricResource'
 import { statisticsAPI, type ExamStats, type OverviewStats } from '../../services/statistics'

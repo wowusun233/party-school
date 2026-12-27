@@ -11,7 +11,7 @@ export const orgAPI = {
 
   getList: (params?: any) => request.get('/orgs', { params }),
 
-  getTree: () => request.get('/orgs/tree'),
+  getTree: (signal?: AbortSignal) => request.get('/orgs/tree', { signal }),
 
   getById: (id: number) => request.get(`/orgs/${id}`),
 

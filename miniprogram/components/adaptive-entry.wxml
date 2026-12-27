@@ -1,14 +1,15 @@
 <template name="adaptiveEntry">
-  <navigator url="/subpkg-learning/adaptive/index" class="{{compact ? 'review-entry path-link' : careMode ? 'big-card' : practice ? 'practice-entry' : 'review-entry'}}">
+  <navigator url="/subpkg-learning/adaptive/index" class="{{compact ? 'review-entry path-link' : careMode ? 'big-card' : practice ? 'practice-entry' : 'review-entry'}} {{speaking ? 'speaking' : ''}}"
+             hover-class="{{grouped ? 'plan-pressed' : 'navigator-hover'}}">
     <block wx:if="{{careMode && !compact}}">
-      <view class="big-label">查看掌握情况，针对薄弱知识点练习</view>
-      <view class="{{practice ? 'big-btn ghost' : 'big-btn'}}">我的学习路径</view>
+      <view class="big-label">{{grouped ? '查看掌握情况，巩固弱项' : '查看掌握情况，针对薄弱知识点练习'}}</view>
+      <view class="{{practice || grouped ? 'big-btn ghost' : 'big-btn'}}">我的学习路径</view>
     </block>
     <block wx:else>
-      <image wx:if="{{practice}}" class="practice-icon" src="/images/icons/ic_learning.png" mode="aspectFit" />
+      <image wx:if="{{practice || grouped}}" class="{{practice ? 'practice-icon' : 'plan-icon'}}" src="/images/icons/learning-route.svg" mode="aspectFit" aria-hidden="true" />
       <view class="{{practice ? 'practice-info' : 'review-entry-main'}}">
         <text class="{{practice ? 'practice-title' : 'review-entry-title'}}">我的学习路径</text>
-        <text class="{{practice ? 'practice-desc' : 'review-entry-sub'}}">针对薄弱知识点练习，查看掌握情况</text>
+        <text class="{{practice ? 'practice-desc' : 'review-entry-sub'}}">{{grouped ? '查看掌握情况，练习薄弱知识点' : '针对薄弱知识点练习，查看掌握情况'}}</text>
       </view>
       <text class="{{practice ? 'practice-arrow' : 'review-entry-arrow'}}" aria-hidden="true">{{practice ? '>' : '›'}}</text>
     </block>

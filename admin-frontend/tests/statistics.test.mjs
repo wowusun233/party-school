@@ -2,8 +2,35 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import dayjs from 'dayjs'
 import { branchOptions } from '../src/pages/Statistics/branchOptions.ts'
-import { previewStatistics } from '../assistant-statistics.ts'
+import { previewExamRow, previewStatistics } from '../assistant-statistics.ts'
 import { activitySeries, beijingTime, scoreBands } from '../src/pages/Statistics/chartData.ts'
+
+test('预览按可见学员去重统计共考人数，缩小范围后只读，返回汇总保留原分配', () => {
+  const users = [1, 2, 3].map(id => ({ id, org_id: id, status: 'active' }))
+  const exam = { created_by: 7, test_type: 'formal_exam', assignments: [
+    { assignee_type: 'org', assignee_id: 1 }, { assignee_type: 'org', assignee_id: 2 },
+    { assignee_type: 'user', assignee_id: 2 },
+  ] }
+  const single = previewExamRow(exam, users, [1], 7)
+  assert.equal(single.assignment_count, 1)
+  assert.equal(single.read_only, true)
+  assert.equal(single.assignments.length, 1)
+  const total = previewExamRow(exam, users, [1, 2, 3], 7)
+  assert.equal(total.assignment_count, 2)
+  assert.equal(total.read_only, false)
+  assert.equal(total.assignments.length, 3)
+  assert.equal(previewExamRow(exam, users).assignment_count, 2)
+})
+
+test('预览仅在练习本身没有分配时统计范围内全部在用学员', () => {
+  const users = [{ id: 1, org_id: 1, status: 'active' }, { id: 2, org_id: 1, status: 'inactive' }]
+  const practice = { test_type: 'practice', created_by: 7 }
+  const open = previewExamRow(practice, users, [1], 8)
+  assert.equal(open.assignment_count, 1)
+  assert.equal(open.read_only, true)
+  const assigned = { ...practice, assignments: [{ assignee_type: 'org', assignee_id: 2 }] }
+  assert.equal(previewExamRow(assigned, users, [1], 7).assignment_count, 0)
+})
 
 test('按北京时间跨年补齐近 7 天，缺失日期不沿用前一天人数', () => {
   const now = Date.parse('2026-12-31T16:01:00Z')

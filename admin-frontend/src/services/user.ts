@@ -1,7 +1,7 @@
 import request from './request'
 
 export const userAPI = {
-  getList: (params?: any) => request.get('/users', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/users', { params, signal }),
 
   getById: (id: number) => request.get(`/users/${id}`),
 

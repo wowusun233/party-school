@@ -28,7 +28,10 @@ function suggestionsFor(route) {
 const { isAllowed, goto } = require('../../utils/ai-pages')
 
 Component({
-  properties: { inlineEntry: { type: Boolean, value: false } },
+  properties: {
+    inlineEntry: { type: Boolean, value: false },
+    startAtBottom: { type: Boolean, value: false }
+  },
   // 语音输入的编排(onMicTap / beginRecord / abortRecording / handleRecorded)来自
   // behaviors/voice-input.js;录音、授权、上传、按 maxLen 截断在 utils/asr.js(有护栏测试)。
   // 回填字段用默认的 draft —— 本组件的输入字段就叫 draft,无需覆写 applyVoiceText。
@@ -128,8 +131,11 @@ Component({
         delete st.restoredDraft
       }
       // 位置做边界夹紧:位置是持久的,换机型后旧坐标可能落到屏幕外
-      const pos = ai.clampPos(st.pos, this.geo())
-      if (!st.pos || st.pos.x !== pos.x || st.pos.y !== pos.y) {
+      const geo = this.geo()
+      // 学习页让出顶部的复习入口。这里只调整初始显示，拖动后的落点仍由各页共享。
+      const useBottom = this.data.startAtBottom && !st.ballMoved
+      const pos = ai.clampPos(useBottom ? { x: geo.areaW, y: geo.areaH } : st.pos, geo)
+      if (!useBottom && (!st.pos || st.pos.x !== pos.x || st.pos.y !== pos.y)) {
         app.globalData.aiFloat = Object.assign({}, st, { pos })
       }
       const last = (st.messages || []).slice(-1)[0]
@@ -186,17 +192,19 @@ Component({
      *   这里只把坐标记在实例字段上,松手时一次性落位。
      */
     onBallMove(e) {
-      this._dragPos = { x: e.detail.x, y: e.detail.y }
+      const { source, x, y } = e.detail
+      if (source === 'touch' || source === 'touch-out-of-bounds') this._dragPos = { x, y }
     },
 
     /** 松手:吸附到最近的一侧(左/右),高度保留用户拖到的位置 */
     onBallEnd() {
+      if (!this._dragPos) return
       const app = getApp()
       const st = app.globalData.aiFloat || ai.defaultState()
-      const raw = this._dragPos || { x: this.data.ballX, y: this.data.ballY }
+      const raw = this._dragPos
       this._dragPos = null
       const pos = ai.snapPos(raw, this.geo())
-      app.globalData.aiFloat = Object.assign({}, st, { pos })
+      app.globalData.aiFloat = Object.assign({}, st, { pos, ballMoved: true })
       this.setData({ ballX: pos.x, ballY: pos.y })
     },
 

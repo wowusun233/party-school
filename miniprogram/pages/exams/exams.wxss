@@ -138,8 +138,10 @@
   margin-bottom: 20rpx;
 }
 .practice-icon {
-  width: 48rpx; height: 48rpx; margin-right: 16rpx; flex-shrink: 0;
-  filter: brightness(0.35);
+  width: 80rpx;
+  height: 80rpx;
+  margin-right: 20rpx;
+  flex-shrink: 0;
 }
 .practice-info { flex: 1; display: flex; flex-direction: column; }
 .practice-title { font-size: 32rpx; font-weight: 600; color: #1677FF; }

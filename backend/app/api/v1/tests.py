@@ -1,11 +1,14 @@
 """Test/exam management router — schedule and manage tests."""
 
-from typing import Optional
+from datetime import date
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BeforeValidator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.sql_compat import id_batches
 from app.dependencies import get_current_admin, get_current_user, get_db
 from app.schemas.common import MessageResponse, PaginatedResponse, PaginationParams
 from app.schemas.test import (
@@ -23,6 +26,17 @@ from app.services.org_scope import resolve_org_filter, scope_ids
 router = APIRouter(prefix="/tests", tags=["考试管理"])
 
 
+def _calendar_date(value: str) -> date:
+    """查询只接受 YYYY-MM-DD，避免把数字时间戳或午夜时间当作日期。"""
+    parsed = date.fromisoformat(value)
+    if parsed.isoformat() != value:
+        raise ValueError("日期请使用 YYYY-MM-DD 格式")
+    return parsed
+
+
+CalendarDate = Annotated[date, BeforeValidator(_calendar_date)]
+
+
 async def _validate_assignees(db: AsyncSession, scope: set[int], assignee_type: str, assignee_ids: list[int]) -> None:
     if assignee_type not in ("org", "user"):
         raise HTTPException(status_code=400, detail="发放类型只能是组织或人员")
@@ -35,9 +49,11 @@ async def _validate_assignees(db: AsyncSession, scope: set[int], assignee_type: 
         return
     from app.models.user import User  # noqa: PLC0415
 
-    allowed = await db.scalars(select(User.id).where(User.id.in_(assignee_ids), User.org_id.in_(scope)))
-    if set(allowed) != set(assignee_ids):
-        raise HTTPException(status_code=403, detail="只能发给本组织及下级组织的人员")
+    # 组织范围已加载，直接核对每人的组织，避免人员和组织两组 IN 参数叠加。
+    for batch in id_batches(dict.fromkeys(assignee_ids)):
+        org_ids = (await db.scalars(select(User.org_id).where(User.id.in_(batch)))).all()
+        if len(org_ids) != len(batch) or any(org_id not in scope for org_id in org_ids):
+            raise HTTPException(status_code=403, detail="只能发给本组织及下级组织的人员")
 
 
 @router.get("/", response_model=PaginatedResponse[TestResponse])
@@ -45,6 +61,9 @@ async def list_tests(
     params: PaginationParams = Depends(),
     org_id: int | None = None,
     status: Optional[TestStatus] = Query(None, description="按考试状态筛选"),
+    keyword: str | None = None,
+    start_date: CalendarDate | None = None,
+    end_date: CalendarDate | None = None,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
@@ -52,6 +71,7 @@ async def list_tests(
     scope = scope_ids(await resolve_org_filter(db, current_user, org_id))
     return await test_service.get_tests(
         db, params, status=status, scope_org_ids=scope,
+        keyword=keyword, start_date=start_date, end_date=end_date,
         creator_id=current_user.id if scope is not None and org_id is None else None,
         secretary_id=current_user.id if current_user.role == "branch_secretary" else None,
     )

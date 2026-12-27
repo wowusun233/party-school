@@ -1,14 +1,15 @@
 """Test/exam service — CRUD, assignments, user-facing test lists."""
 
+from datetime import date, datetime, time
 from typing import Any, Optional
 
-from sqlalchemy import and_, delete, func, or_, select, union_all
+from sqlalchemy import and_, delete, func, insert, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException, ConflictException, ForbiddenException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
-from app.core.sql_compat import sql_if
+from app.core.sql_compat import id_batches, sql_if
 from app.models.exam_paper import ExamPaper, PaperGroup, PaperStatusEnum
 from app.models.organization import Organization
 from app.models.test import (
@@ -159,6 +160,27 @@ async def exam_view(db: AsyncSession, exam: Test, scope: set[int] | None,
     return (await _exam_views(db, [exam], scope, secretary_id))[0]
 
 
+def _exam_title_matches(term: str, dialect: str):
+    """用子查询匹配单卷、试卷组和直接指定的平行卷，避免多卷命中时重复计数。"""
+    paper_title = ExamPaper.title.contains(term, autoescape=True)
+    paper_ids = select(ExamPaper.id).where(paper_title)
+    if dialect == "sqlite":
+        entries = func.json_each(Test.paper_ids).table_valued("value")
+        parallel = select(1).select_from(entries).where(entries.c.value.in_(paper_ids)).exists()
+    else:  # MySQL
+        parallel = and_(
+            func.json_type(Test.paper_ids) == "ARRAY",
+            paper_ids.where(func.json_contains(Test.paper_ids, func.json_array(ExamPaper.id))).exists(),
+        )
+    return or_(
+        Test.title.contains(term, autoescape=True),
+        Test.paper_id.in_(paper_ids),
+        Test.paper_group_id.in_(select(PaperGroup.id).where(PaperGroup.title.contains(term, autoescape=True))),
+        Test.paper_group_id.in_(select(ExamPaper.paper_group_id).where(paper_title)),
+        parallel,
+    )
+
+
 async def get_tests(
     db: AsyncSession,
     params: PaginationParams,
@@ -166,6 +188,9 @@ async def get_tests(
     scope_org_ids: Optional[set[int]] = None,
     creator_id: Optional[int] = None,
     secretary_id: int | None = None,
+    keyword: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> dict[str, Any]:
     """分页和总数均只统计当前范围内的考试。"""
     query = select(Test).options(
@@ -177,6 +202,17 @@ async def get_tests(
         query = query.where(Test.status == status)
     if scope_org_ids is not None:
         query = query.where(_visible_exam(scope_org_ids, creator_id))
+    if term := (keyword or "").strip():
+        query = query.where(_exam_title_matches(term, db.get_bind().dialect.name))
+    if start_date and end_date and start_date > end_date:
+        raise BadRequestException("开始日期不能晚于结束日期")
+    # 日程保存北京时间墙钟值。仅有一端时另一端不限，未排期的考试不匹配日期。
+    if start_date or end_date:
+        query = query.where(or_(Test.start_time.is_not(None), Test.end_time.is_not(None)))
+    if start_date:
+        query = query.where(or_(Test.end_time.is_(None), Test.end_time >= datetime.combine(start_date, time.min)))
+    if end_date:
+        query = query.where(or_(Test.start_time.is_(None), Test.start_time <= datetime.combine(end_date, time.max)))
     query = query.order_by(
         sql_if(Test.test_type == TestTypeEnum.practice, 0, 1),
         Test.created_at.desc(), Test.id.desc(),
@@ -212,6 +248,30 @@ async def test_in_scope(
 ) -> bool:
     """判断是否可以查看考试，写操作还需要检查全部分配和既有答卷。"""
     return await db.scalar(select(Test.id).where(Test.id == test_id, _visible_exam(scope_org_ids, user_id))) is not None
+
+
+async def _insert_assignments(
+    db: AsyncSession, test_id: int, assignee_type: AssigneeTypeEnum, assignee_ids: list[int],
+) -> None:
+    """按请求顺序检查首个不存在的接收人，全数通过后批量写入。"""
+    if not assignee_ids:
+        return
+    if assignee_type == AssigneeTypeEnum.user:
+        column, label = User.id, "用户"
+    else:
+        column, label = Organization.id, "组织"
+
+    # 仅校验时去重，分批限制 IN 参数数量；创建与追加沿用各自的重复项规则。
+    for batch in id_batches(dict.fromkeys(assignee_ids)):
+        found = set(await db.scalars(select(column).where(column.in_(batch))))
+        for aid in batch:
+            if aid not in found:
+                raise BadRequestException(f"{label} ID {aid} 不存在")
+
+    await db.execute(insert(TestAssignment), [
+        {"test_id": test_id, "assignee_type": assignee_type, "assignee_id": aid}
+        for aid in assignee_ids
+    ])
 
 
 async def create_test(
@@ -281,25 +341,8 @@ async def create_test(
     db.add(test)
     await db.flush()
 
-    # Create assignments
     if data.assignee_ids:
-        assignee_type = AssigneeTypeEnum(data.assignee_type)
-        for assignee_id in data.assignee_ids:
-            if assignee_type == AssigneeTypeEnum.user:
-                u = await BaseRepository.get_by_id(db, User, assignee_id)
-                if u is None:
-                    raise BadRequestException(f"用户 ID {assignee_id} 不存在")
-            else:
-                org = await BaseRepository.get_by_id(db, Organization, assignee_id)
-                if org is None:
-                    raise BadRequestException(f"组织 ID {assignee_id} 不存在")
-
-            assignment = TestAssignment(
-                test_id=test.id,
-                assignee_type=assignee_type,
-                assignee_id=assignee_id,
-            )
-            db.add(assignment)
+        await _insert_assignments(db, test.id, AssigneeTypeEnum(data.assignee_type), data.assignee_ids)
 
     await db.commit()
 
@@ -438,28 +481,9 @@ async def assign(
 
     assignee_type = AssigneeTypeEnum(data.assignee_type)
 
-    existing_keys = {(a.assignee_type, a.assignee_id) for a in test.assignments}
-
-    for assignee_id in data.assignee_ids:
-        if (assignee_type, assignee_id) in existing_keys:
-            continue
-
-        if assignee_type == AssigneeTypeEnum.user:
-            u = await BaseRepository.get_by_id(db, User, assignee_id)
-            if u is None:
-                raise BadRequestException(f"用户 ID {assignee_id} 不存在")
-        else:
-            org = await BaseRepository.get_by_id(db, Organization, assignee_id)
-            if org is None:
-                raise BadRequestException(f"组织 ID {assignee_id} 不存在")
-
-        assignment = TestAssignment(
-            test_id=test_id,
-            assignee_type=assignee_type,
-            assignee_id=assignee_id,
-        )
-        db.add(assignment)
-        existing_keys.add((assignee_type, assignee_id))
+    existing = {a.assignee_id for a in test.assignments if a.assignee_type == assignee_type}
+    new_ids = [aid for aid in dict.fromkeys(data.assignee_ids) if aid not in existing]
+    await _insert_assignments(db, test_id, assignee_type, new_ids)
 
     await db.commit()
     return await get_test(db, test_id)

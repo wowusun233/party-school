@@ -33,6 +33,8 @@ Component({
   properties: {
     // 模块列表 [{ text }],按朗读顺序
     parts: { type: Array, value: [] },
+    // 学习页的多个请求独立返回，空模块补齐后可以接着读。
+    fillPendingParts: { type: Boolean, value: false },
     // 兜底:不传 parts 时整段朗读
     text: { type: String, value: '' },
     // 只占右半边(关怀版首页底部要和「AI助手」并排)。
@@ -56,6 +58,13 @@ Component({
       wx.nextTick(() => {
         this._refreshPending = false
         if (this._detached) return
+        if (this.data.fillPendingParts && (this._playing || this._paused)) {
+          const next = this.texts()
+          if (this._list.length === next.length && this._list.every((text, i) => !text || text === next[i])) {
+            this._list = next
+            return
+          }
+        }
         if (this._playing || this._paused) this.resetPlayback()
         if (this.data.index !== -1) this.setActive(-1)
         this.refreshVisible()

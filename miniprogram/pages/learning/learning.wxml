@@ -2,15 +2,32 @@
 <view class="container tab-content-safe {{careMode ? '' : 'standard-tab'}} {{careRootClass}} has-speak-bar">
   <nav-bar title="学习中心" show-back="{{careMode}}" />
 
+  <!-- 同一张卡片内保留两个直达入口，关怀版按行朗读。 -->
+  <view class="study-plan {{careMode ? 'big-card' : 'card'}}">
+    <view class="{{careMode ? 'big-card' : 'review-entry'}} {{speakIndex === 0 ? 'speaking' : ''}}"
+          bindtap="onGoReview" hover-class="plan-pressed" aria-role="button">
+      <block wx:if="{{careMode}}">
+        <view class="big-label">今日复习 · 错题和知识卡片</view>
+        <view class="plan-due" wx:if="{{reviewLoaded}}">{{reviewCount > 0 ? reviewCount + ' 项待复习' : '今天没有到期的复习'}}</view>
+        <view class="big-btn">{{reviewLoaded && !reviewCount ? '查看复习安排' : '去复习'}}</view>
+      </block>
+      <block wx:else>
+        <image class="plan-icon" src="/images/icons/review-calendar.svg" aria-hidden="true" />
+        <view class="review-entry-main">
+          <text class="review-entry-title">今日复习</text>
+          <text class="review-entry-sub">{{reviewLoaded && !reviewCount ? '今天没有到期内容，可查看复习安排' : '回顾错题和知识卡片'}}</text>
+        </view>
+        <text class="plan-due" wx:if="{{reviewCount > 0}}">{{reviewCount}} 项待复习</text>
+        <text class="review-entry-arrow" aria-hidden="true">›</text>
+      </block>
+    </view>
+    <view class="plan-divider"></view>
+    <template is="adaptiveEntry" data="{{careMode: careMode, grouped: true, speaking: speakIndex === 1}}" />
+  </view>
+
   <!-- 关怀模式 -->
   <block wx:if="{{careMode}}">
-    <view class="big-card {{speakIndex === 0 ? 'speaking' : ''}}">
-      <view class="big-label">今日复习 · 错题和知识卡片</view>
-      <view class="big-num">{{careReviewDue}}<text class="big-unit">项</text></view>
-      <view class="big-btn" bindtap="onGoReview">去复习</view>
-    </view>
-
-    <view class="big-card {{speakIndex === 1 ? 'speaking' : ''}}" wx:if="{{careTask}}">
+    <view class="big-card {{speakIndex === 2 ? 'speaking' : ''}}" wx:if="{{careTask}}">
       <view class="item-name">{{careTask.title}}<text class="tag tag-stamp tag-red" wx:if="{{careTask.is_mandatory}}">必修</text></view>
       <view class="big-num">{{careTask.my_progress_percent || 0}}<text class="big-unit">%</text></view>
       <view class="care-bar">
@@ -20,25 +37,13 @@
       <view class="big-btn" bindtap="onTaskTap" data-id="{{careTask.id}}">{{careTask.action}}</view>
     </view>
 
-    <view class="big-card" wx:else>
-      <view class="big-label">当前没有学习任务</view>
+    <view class="big-card {{speakIndex === 2 ? 'speaking' : ''}}" wx:else>
+      <view class="big-label">{{loading ? '加载中…' : '当前没有学习任务'}}</view>
     </view>
-    <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   </block>
 
   <!-- 标准模式 -->
   <block wx:else>
-  <!-- 今日复习入口（艾宾浩斯间隔复习） -->
-  <view class="review-entry" bindtap="onGoReview">
-    <view class="review-entry-main">
-      <text class="review-entry-title">今日复习</text>
-      <text class="review-entry-sub" wx:if="{{reviewCount > 0}}">{{reviewCount}} 项待复习 · 错题回顾与知识卡片</text>
-      <text class="review-entry-sub" wx:else>查看错题和知识卡片的复习安排</text>
-    </view>
-    <text class="review-entry-badge" wx:if="{{reviewCount > 0}}">{{reviewCount}}</text>
-    <text class="review-entry-arrow">›</text>
-  </view>
-  <template is="adaptiveEntry" data="{{careMode: careMode, practice: false}}" />
   <!-- Search Bar -->
   <view class="search-bar">
     <view class="search-input-wrap">
@@ -105,7 +110,7 @@
         </view>
       </view>
     </block>
-    <view class="card empty-state" wx:else>
+    <view class="card empty-state" wx:elif="{{!loading}}">
       <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
       <text class="empty-title">暂无学习任务</text>
       <text class="empty-sub">组织分配的任务会显示在这里</text>
@@ -134,7 +139,7 @@
         </view>
       </view>
     </block>
-    <view class="card empty-state" wx:else>
+    <view class="card empty-state" wx:elif="{{!loading}}">
       <image class="empty-icon" src="/images/icons/ic_empty.png" mode="aspectFit" />
       <text class="empty-title">暂无公开内容</text>
     </view>
@@ -146,6 +151,6 @@
   </view>
   </block>
 
-  <care-speak-bar parts="{{speakParts}}" />
-  <ai-float />
+  <care-speak-bar parts="{{speakParts}}" fill-pending-parts="{{true}}" />
+  <ai-float start-at-bottom="{{true}}" />
 </view>

@@ -13,7 +13,7 @@ import School from './src/App'
 import { VoiceCheck } from './src/pages/AIQuery/Voice'
 import './assistant-preview.css'
 import dayjs from 'dayjs'
-import { previewStatistics } from './assistant-statistics'
+import { previewExamRow, previewStatistics } from './assistant-statistics'
 import { branchOptions } from './src/pages/Statistics/branchOptions'
 
 document.documentElement.dataset.preview = 'true'
@@ -59,7 +59,12 @@ const db:any={
     {...demoExam,id:15,title:'党员权利义务测验',created_at:stamp(-36),start_time:stamp(-33),end_time:stamp(-32,18)},
     {...demoExam,id:16,title:'党章基础知识摸底',created_at:stamp(-69),start_time:stamp(-65),end_time:stamp(-64,18)}
   ],
-  papers:[sheet]
+  papers:[sheet,...[
+    ['党章基础知识进阶卷','published'],['党员权利和义务','published'],['党章学习综合卷','draft'],
+    ['支部工作基础知识','draft'],['党的组织原则','published'],['志愿服务案例分析','archived'],
+    ['党章学习入门卷','archived'],['党员教育专题','published'],['党史知识竞赛','draft'],
+    ['组织生活会实务','published'],['党章基础知识巩固卷','published']
+  ].map(([title,status],i)=>({...sheet,id:11+i,title,status,created_at:stamp(-76-i)}))]
 }
 let seq=200
 const history:any[]=[]
@@ -258,20 +263,31 @@ function mock(config:any) {
   else if(path==='/tags')data=[]
   else if(path==='/papers/groups')data=page([],p)
   else if(key==='tests'&&sub==='results')data=[]
-  else if (method==='get' && !id && current?.role==='branch_secretary' && ['users','tasks','tests'].includes(key)) {
+  else if (method==='get' && !id && (key==='tests' || key==='papers')) {
+    const secretary = key==='tests' && current?.role==='branch_secretary'
+    const allowed = secretary ? previewScope(p.org_id).allowed : undefined
+    const scope = secretary && p.org_id!=null ? [p.org_id] : allowed
+    const keyword = p.keyword?.trim().toLowerCase()
+    const items = rows(key).flatMap(row => {
+      if (p.status && row.status !== p.status) return []
+      if (key==='papers') return !keyword || row.title.toLowerCase().includes(keyword) ? [row] : []
+      if (p.test_type && row.test_type !== p.test_type) return []
+      if ((p.start_date || p.end_date) && !row.start_time && !row.end_time) return []
+      if (p.start_date && row.end_time && row.end_time.slice(0,10)<p.start_date) return []
+      if (p.end_date && row.start_time && row.start_time.slice(0,10)>p.end_date) return []
+      const paper_title = rows('papers').find(paper=>paper.id===row.paper_id)?.title ?? row.paper_title
+      if (keyword && ![row.title,paper_title,row.paper_group_title].some(t=>t?.toLowerCase().includes(keyword))) return []
+      const view = previewExamRow({...row,paper_title}, rows('users'), scope, secretary ? current.id : undefined)
+      return !secretary || view.assignments.length || (p.org_id==null && row.created_by===current.id) ? [view] : []
+    })
+    data = page(items,p)
+  }
+  else if (method==='get' && !id && current?.role==='branch_secretary' && ['users','tasks'].includes(key)) {
     const { allowed } = previewScope(p.org_id)
     const scope = p.org_id == null ? allowed : [p.org_id]
     const matches = (row:any) => (!p.status || row.status===p.status) && (!p.role || row.role===p.role) &&
       (!p.keyword || [row.title,row.real_name,row.username].some(v=>v?.includes(p.keyword)))
-    if (key==='tests') {
-      const members = new Set(rows('users').filter(u=>scope.includes(u.org_id)).map(u=>u.id))
-      data=page(rows(key).filter(matches).flatMap(row=>{
-        const assignments = (row.assignments || []).filter((a:any)=>a.assignee_type==='org'
-          ? scope.includes(a.assignee_id) : members.has(a.assignee_id))
-        return assignments.length || (p.org_id==null && row.created_by===current.id)
-          ? [{ ...row, assignments }] : []
-      }),p)
-    } else data=page(rows(key).filter(row=>scope.includes(row.org_id) && matches(row)),p)
+    data=page(rows(key).filter(row=>scope.includes(row.org_id) && matches(row)),p)
   }
   else if(key==='records'&&id==='task')data={items:[],total:0,completed:0}
   else if(path==='/collect/sources')data=[{key:'12371',name:'共产党员网'},{key:'qstheory',name:'求是网'},{key:'people_dangjian',name:'人民网党建'}]

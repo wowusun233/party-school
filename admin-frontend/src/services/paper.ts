@@ -1,7 +1,7 @@
 import request from './request'
 
 export const paperAPI = {
-  getList: (params?: any) => request.get('/papers', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/papers', { params, signal }),
 
   getById: (id: number) => request.get(`/papers/${id}`),
 
@@ -33,7 +33,7 @@ export const paperAPI = {
 
 // 试卷组(平行试卷,超星式一次生成多套)
 export const paperGroupAPI = {
-  getList: (params?: any) => request.get('/papers/groups', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/papers/groups', { params, signal }),
 
   getById: (id: number) => request.get(`/papers/groups/${id}`),
 

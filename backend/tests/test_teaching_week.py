@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import event, func, select, text
+from sqlalchemy import event, func, insert, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -164,6 +164,87 @@ async def test_failed_link_insert_rolls_back_the_entire_draft(db):
     await db.rollback()
     assert await db.scalar(select(func.count()).select_from(m.LearningTask)) == 0
     assert await db.scalar(select(func.count()).select_from(m.TaskContentItem)) == 0
+
+
+@pytest.mark.parametrize("ids,error,message", [
+    ([2, 999, 888], BadRequestException, "学习内容 ID 999 不存在"),
+    ([1, 2, 2], BadRequestException, "学习内容不能重复"),
+    ([2], IntegrityError, "link failure"),
+])
+async def test_failed_material_edit_keeps_original_task_and_links(db, ids, error, message):
+    db.add(task(1))
+    await db.commit()
+    if error is IntegrityError:
+        await db.execute(text("""
+            CREATE TRIGGER reject_edit BEFORE INSERT ON task_content_items
+            BEGIN SELECT RAISE(ABORT, 'link failure'); END
+        """))
+    edit = TaskUpdate(title="改名", org_id=2, status="closed", content_ids=ids)
+    with pytest.raises(error, match=message):
+        await task_service.update_task(db, 1, edit)
+    await db.rollback()
+    original = await task_service.get_task(db, 1)
+    assert (original.title, original.org_id, original.status, original.updated_at) == ("任务1", 1, "active", EARLY)
+    assert [item.content_id for item in original.content_items] == [1]
+
+
+async def test_edit_commits_task_and_materials_together_in_existing_order(db):
+    db.add(task(1))
+    await db.commit()
+    # 路由在权限检查时已经加载了组织和旧材料。
+    original = await task_service.get_task(db, 1)
+    assert original.org_name == "支部1"
+    commits = []
+
+    @event.listens_for(db.sync_session, "after_commit")
+    def count_commit(session):
+        commits.append(True)
+
+    result = await task_service.update_task(db, 1, TaskUpdate(title="改名", org_id=2, content_ids=[3, 1, 2]))
+    assert len(commits) == 1
+    assert (result.title, result.org_id, result.org_name) == ("改名", 2, "支部2")
+    assert sorted((item.sort_order, item.content_id) for item in result.content_items) == [(0, 1), (1, 3), (2, 2)]
+
+
+async def test_material_edit_batches_validation_and_inserts(db):
+    db.add_all([task(1), task(2)])
+    db.add_all(m.LearningContent(id=i, title=f"教材{i}", content_type="article", status="published")
+               for i in range(4, 102))
+    await db.commit()
+    calls = []
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def count_calls(conn, cursor, statement, *args):
+        calls.append(statement.split()[0])
+
+    async def edit(task_id, ids):
+        calls.clear()
+        result = await task_service.update_task(db, task_id, TaskUpdate(title="改名", content_ids=ids))
+        assert sorted(item.content_id for item in result.content_items) == ids
+        return calls.count("SELECT"), calls.count("INSERT")
+
+    single = await edit(1, [1, 2])
+    hundred = await edit(2, list(range(1, 102)))
+    assert hundred == single
+
+
+async def test_material_edit_batches_removals_and_keeps_selected_link(db):
+    db.add(task(1))
+    await db.flush()
+    ids = range(4, 1005)
+    await db.execute(insert(m.LearningContent), [
+        dict(id=i, title=f"教材{i}", content_type="article", status="published") for i in ids
+    ])
+    await db.execute(insert(m.TaskContentItem), [dict(task_id=1, content_id=i) for i in ids])
+    await db.commit()
+
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def limit_parameters(conn, cursor, statement, parameters, *args):
+        if statement.startswith("DELETE"):
+            assert len(parameters) <= 501  # 任务 ID 和最多 500 个材料 ID
+
+    edited = await task_service.update_task(db, 1, TaskUpdate(content_ids=[1]))
+    assert [item.content_id for item in edited.content_items] == [1]
 
 
 @pytest.mark.parametrize("operation", ["append", "replace", "remove", "clear"])

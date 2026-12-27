@@ -30,20 +30,25 @@ import {
   BarChartOutlined,
   ExportOutlined,
 } from '@ant-design/icons'
-import type { ColumnsType } from 'antd/es/table'
+import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import dayjs from 'dayjs'
 import utc from 'dayjs/plugin/utc'
 import timezone from 'dayjs/plugin/timezone'
 dayjs.extend(utc)
 dayjs.extend(timezone)
-import ReactECharts from 'echarts-for-react'
+import ReactECharts from '../../components/ReactECharts'
 import { testAPI } from '../../services/test'
 import { useOpenCreate } from '../../hooks/useOpenCreate'
+import { useScheduleList, useScheduleOptions } from '../../hooks/useScheduleList'
+import { MetricFailure } from '../../components/MetricFeedback'
+import SchedulePeriod from '../../components/SchedulePeriod'
+import ManagementFilters, { type ManagementFilterValues } from '../../components/ManagementFilters'
 import { paperAPI, paperGroupAPI } from '../../services/paper'
 import { orgAPI } from '../../services/organization'
 import { userAPI } from '../../services/user'
 import PageHeader from '../../components/PageHeader'
 import StatusPill from '../../components/StatusPill'
+import { examMaximum, paperOptions, parallelLabel, scoreDistribution } from './examData'
 
 const { RangePicker } = DatePicker
 const { TextArea } = Input
@@ -76,6 +81,13 @@ interface PaperOption {
   title: string
   total_score: number
   status: string
+}
+
+function ExamPaperName({ exam }: { exam: TestItem }) {
+  const label = parallelLabel(exam)
+  return label
+    ? <>{exam.paper_group_title} <Tag color="gold">{label}</Tag></>
+    : <>{exam.paper_title || '—'}</>
 }
 
 interface OrgNode {
@@ -124,7 +136,7 @@ interface TestResult {
   org_name: string
   attempt_number: number
   score: number
-  max_score: number
+  max_score: number | null
   is_passed: boolean
   submit_time: string
 }
@@ -141,19 +153,40 @@ const TEST_TYPE_LABEL: Record<string, string> = {
 
 const { useToken } = theme
 
-export default function Tests() {
-  const scope = useBranchScope()
-  if (!scope.ready) return <BranchScopeSelect scope={scope} />
-  // 切换组织时清空列表和详情，旧请求只会回到已卸载的组件。
-  return <TestsView key={scope.viewKey} scope={scope} />
+async function loadPapers(signal: AbortSignal) {
+  const rows = await paperOptions<PaperOption>(paperAPI.getList, signal, 'published')
+  return rows.filter(p => p.status === 'published')
 }
 
-function TestsView({ scope }: { scope: BranchScope }) {
+async function loadPaperGroups(signal: AbortSignal) {
+  const rows = await paperOptions<{ id: number; title: string; paper_count: number }>(paperGroupAPI.getList, signal)
+  return rows.filter(group => group.paper_count > 0)
+}
+
+async function loadOrgTree(signal: AbortSignal) {
+  return orgOptions(await orgAPI.getTree(signal))
+}
+
+async function loadUsers(signal: AbortSignal): Promise<UserOption[]> {
+  const page = await userAPI.getList({ page: 1, page_size: 200 }, signal)
+  return page.items ?? page
+}
+
+export default function Tests() {
+  const scope = useBranchScope()
+  const [filters, setFilters] = useState<ManagementFilterValues>({})
+  if (!scope.ready) return <BranchScopeSelect scope={scope} />
+  // 切换组织时清空列表和详情，旧请求只会回到已卸载的组件。
+  return <TestsView key={scope.viewKey} scope={scope} filters={filters} setFilters={setFilters} />
+}
+
+function TestsView({ scope, filters, setFilters }: {
+  scope: BranchScope
+  filters: ManagementFilterValues
+  setFilters: (next: ManagementFilterValues) => void
+}) {
   const { message } = App.useApp()
   const { token } = useToken()
-  const [loading, setLoading] = useState(false)
-  const [data, setData] = useState<TestItem[]>([])
-  const [total, setTotal] = useState(0)
   const [pagination, setPagination] = useState({ page: 1, page_size: 10 })
 
   // Create modal
@@ -177,99 +210,39 @@ function TestsView({ scope }: { scope: BranchScope }) {
   const resultRequest = useRef(0)
   useEffect(() => () => { resultRequest.current++ }, [])
   const [exporting, setExporting] = useState(false)
-  const [resultsPaper, setResultsPaper] = useState<PaperOption | null>(null)
+  const [scoreMaximum, setScoreMaximum] = useState(100)
 
-  // Reference data
-  const [papers, setPapers] = useState<PaperOption[]>([])
-  // 平行卷组(开考时按人随机分发,防作弊)
-  const [paperGroups, setPaperGroups] = useState<any[]>([])
+  // 表单选项与页码无关，首次使用时读取。账号或组织范围变化会重新挂载 TestsView。
   const [paperMode, setPaperMode] = useState<'single' | 'parallel'>('single')
-  const [orgTree, setOrgTree] = useState<OrgOption[]>([])
-  const orgPicker = <TreeSelect
-    treeData={orgTree} treeCheckable treeCheckStrictly showCheckedStrategy={TreeSelect.SHOW_ALL}
-    showSearch treeNodeFilterProp="title" placeholder="选择组织（可多选）" style={{ width: '100%' }}
-  />
-  const [users, setUsers] = useState<UserOption[]>([])
   const [assigneeType, setAssigneeType] = useState<string>('org')
+  const [editAssigneeType, setEditAssigneeType] = useState<string>('org')
+  const targetType = createModalOpen ? assigneeType : editModalOpen ? editAssigneeType : null
+  const papers = useScheduleOptions(loadPapers, createModalOpen && paperMode === 'single')
+  const paperGroups = useScheduleOptions(loadPaperGroups, createModalOpen && paperMode === 'parallel')
+  const orgTree = useScheduleOptions(loadOrgTree, targetType === 'org')
+  const users = useScheduleOptions(loadUsers, targetType === 'user')
+  const orgPicker = <TreeSelect
+    treeData={orgTree.items} loading={orgTree.loading} treeCheckable treeCheckStrictly showCheckedStrategy={TreeSelect.SHOW_ALL}
+    showSearch treeNodeFilterProp="title" placeholder="选择组织（可多选）" style={{ width: '100%' }}
+    notFoundContent={orgTree.failed ? '组织加载失败，请重新打开表单' : undefined}
+  />
 
-  // ==================== Data Loading ====================
-
-  const loadData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const responseData = await testAPI.getList({ ...pagination, org_id: scope.orgId })
-      if (responseData) {
-        setData(responseData?.items || responseData || [])
-        setTotal(responseData.total || 0)
-      }
-    } catch (err: any) {
-      message.error('加载考试列表失败: ' + (err?.message || '未知错误'))
-    } finally {
-      setLoading(false)
-    }
-  }, [pagination, scope.orgId, message])
-
-  const loadPapers = async () => {
-    try {
-      const responseData = await paperAPI.getList({ page: 1, page_size: 100 })
-      if (responseData) {
-        const list = responseData?.items || responseData || []
-        // 只列出「已发布」的试卷：草稿尚未定稿，选进考试会让考生拿到未完成的卷子。        // （原实现只排除 archived，草稿可选，是个坑）
-        setPapers(list.filter((p: any) => p.status === 'published'))
-      }
-    } catch {
-      // Silently fail
-    }
-  }
-
-  const loadPaperGroups = async () => {
-    try {
-      const responseData = await paperGroupAPI.getList({ page: 1, page_size: 100 })
-      if (responseData) {
-        const list = (responseData as any)?.items || responseData || []
-        // 只列出组内确实有卷的组(空组选了也发不出卷)
-        setPaperGroups(list.filter((g: any) => (g.paper_count || 0) > 0))
-      }
-    } catch {
-      // Silently fail
-    }
-  }
-
-  const loadOrgTree = async () => {
-    try {
-      const tree = await orgAPI.getTree()
-      if (tree) {
-        setOrgTree(orgOptions(tree))
-      }
-    } catch {
-      // Silently fail
-    }
-  }
-
-  const loadUsers = async () => {
-    try {
-      // 后端 PaginationParams 上限 le=200，超过会 422（原为 500）
-      const responseData = await userAPI.getList({ page: 1, page_size: 200 })
-      if (responseData) {
-        setUsers(responseData?.items || responseData || [])
-      }
-    } catch {
-      // Silently fail
-    }
-  }
-
-  useEffect(() => {
-    loadData()
-    loadPapers()
-    loadPaperGroups()
-    loadOrgTree()
-    loadUsers()
-  }, [loadData])
+  const loadExams = useCallback((signal: AbortSignal) =>
+    testAPI.getList({ ...pagination, ...filters, org_id: scope.orgId }, signal), [pagination, filters, scope.orgId])
+  const { data, total, loading, error, reload: loadData } = useScheduleList<TestItem>(
+    loadExams, '加载考试列表失败', { pagination, setPagination },
+  )
+  const filtered = Object.values(filters).some(Boolean) || scope.orgId != null
 
   // ==================== Handlers ====================
 
-  const handleTableChange = (pag: any) => {
-    setPagination({ page: pag.current || 1, page_size: pag.pageSize || 10 })
+  const handleFiltersChange = useCallback((next: ManagementFilterValues) => {
+    setFilters(next)
+    setPagination(prev => ({ ...prev, page: 1 }))
+  }, [setFilters])
+
+  const handleTableChange = ({ current = 1, pageSize = pagination.page_size }: TablePaginationConfig) => {
+    setPagination({ page: pageSize === pagination.page_size ? current : 1, page_size: pageSize })
   }
 
   // ===== Create =====
@@ -320,7 +293,6 @@ function TestsView({ scope }: { scope: BranchScope }) {
 
   // ===== Edit =====
 
-  const [editAssigneeType, setEditAssigneeType] = useState<string>('org')
   const [existingAssignments, setExistingAssignments] = useState<Assignment[]>([])
 
   const handleOpenEdit = async (record: TestItem) => {
@@ -436,7 +408,6 @@ function TestsView({ scope }: { scope: BranchScope }) {
     setResultsModalOpen(false)
     setResults([])
     setResultsTestId(null)
-    setResultsPaper(null)
   }
 
   const handleViewResults = async (record: TestItem) => {
@@ -445,7 +416,6 @@ function TestsView({ scope }: { scope: BranchScope }) {
     setResultsTestId(record.id)
     setResultsModalOpen(true)
     setResultsLoading(true)
-    setResultsPaper(papers.find(p => p.id === record.paper_id) ?? null)
     try {
       const rows: TestResult[] = []
       // 成绩图表和最佳成绩去重需要全部页，服务端已先按所选组织过滤。
@@ -456,6 +426,9 @@ function TestsView({ scope }: { scope: BranchScope }) {
         rows.push(...current)
         if (!current.length || !batch.total || rows.length >= batch.total) break
       }
+      const maximum = await examMaximum(rows, record.paper_id, paperAPI.getById)
+      if (id !== resultRequest.current) return
+      setScoreMaximum(maximum)
       setResults(rows)
     } catch (err: any) {
       if (id === resultRequest.current) message.error(err?.message || '加载考试结果失败')
@@ -488,95 +461,51 @@ function TestsView({ scope }: { scope: BranchScope }) {
 
   const columns: ColumnsType<TestItem> = [
     {
-      title: 'ID',
-      dataIndex: 'id',
-      key: 'id',
-      width: 60,
-    },
-    {
-      title: '考试标题',
-      dataIndex: 'title',
+      title: '考试与试卷',
       key: 'title',
-      width: 180,
-      ellipsis: true,
+      width: '30%',
+      render: (_, exam) => <>
+        <div className="schedule-name">
+          <strong>{exam.title}</strong>
+          {exam.status === 'published' ? <StatusPill tone="green">已发布</StatusPill>
+            : exam.status === 'ended' ? <StatusPill tone="gray">已结束</StatusPill>
+            : <StatusPill tone="gold">草稿</StatusPill>}
+        </div>
+        <div className="schedule-detail">试卷 <ExamPaperName exam={exam} /></div>
+      </>,
     },
     {
-      title: '试卷',
-      dataIndex: 'paper_title',
-      key: 'paper_title',
-      width: 200,
-      ellipsis: true,
-      render: (_: any, r: TestItem) => {
-        // 平行卷考试:显示组名 + 套数徽标
-        if (r.paper_group_id) {
-          return (
-            <span>
-              {r.paper_group_title || '平行卷'}
-              <Tag color="gold" style={{ marginLeft: 6 }}>
-                平行 {r.paper_group_count || 0} 套
-              </Tag>
-            </span>
-          )
-        }
-        return r.paper_title || '—'
-      },
+      title: '考试时间',
+      key: 'period',
+      width: '24%',
+      render: (_, exam) => <SchedulePeriod start={exam.start_time} end={exam.end_time} withTime />,
     },
     {
-      title: '考试类型',
-      dataIndex: 'test_type',
-      key: 'test_type',
-      width: 100,
-      render: (t: string) => (
-        <StatusPill tone={t === 'practice' ? 'blue' : 'gold'} noDot>
-          {TEST_TYPE_LABEL[t] || t}
+      title: '考试安排',
+      key: 'arrangement',
+      width: '22%',
+      render: (_, exam) => <div className="schedule-facts">
+        <StatusPill tone={exam.test_type === 'practice' ? 'blue' : 'gold'} noDot>
+          {TEST_TYPE_LABEL[exam.test_type] || exam.test_type}
         </StatusPill>
-      ),
-    },
-    {
-      title: '开始时间',
-      dataIndex: 'start_time',
-      key: 'start_time',
-      width: 160,
-      // 考试时间按北京时间存(见 result_service.LOCAL_TZ),直接按本地读,
-      // 不要走 dayjs.utc()：那会把 14:00 显示成 22:00,与编辑弹窗里看到的对不上
-      render: (v: string | null) => v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-',
-    },
-    {
-      title: '结束时间',
-      dataIndex: 'end_time',
-      key: 'end_time',
-      width: 160,
-      render: (v: string | null) => v ? dayjs(v).format('YYYY-MM-DD HH:mm:ss') : '-',
-    },
-    {
-      title: '最大次数',
-      dataIndex: 'max_attempts',
-      key: 'max_attempts',
-      width: 80,
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      width: 80,
-      render: (s: string) => {
-        if (s === 'published') return <StatusPill tone="green">进行中</StatusPill>
-        if (s === 'ended') return <StatusPill tone="gray">已结束</StatusPill>
-        return <StatusPill tone="gold">草稿</StatusPill>
-      },
-    },
-    {
-      title: '分配人数',
-      dataIndex: 'assignment_count',
-      key: 'assignment_count',
-      width: 80,
+        <span>ID {exam.id}</span>
+        <span>最大次数 {exam.max_attempts}</span>
+        <span>分配人数 {exam.assignment_count ?? '—'}</span>
+      </div>,
     },
     {
       title: '操作',
       key: 'actions',
-      width: 280,
-      render: (_: any, record: TestItem) => (
-        <Space size="small" wrap>
+      render: (_, record) => (
+        <div className="schedule-actions">
+          <Button
+            type="link"
+            size="small"
+            icon={<BarChartOutlined />}
+            onClick={() => handleViewResults(record)}
+          >
+            查看结果
+          </Button>
           {record.read_only && <Tag title="这场考试还涉及当前范围外的分配或历史答卷。可返回汇总查看，或联系管理员处理。">只读</Tag>}
           {!record.read_only && record.test_type === 'practice' && !!record.paper_id && !!record.assignments?.length && (
             <>
@@ -645,15 +574,7 @@ function TestsView({ scope }: { scope: BranchScope }) {
               </Popconfirm>
             </>
           )}
-          <Button
-            type="link"
-            size="small"
-            icon={<BarChartOutlined />}
-            onClick={() => handleViewResults(record)}
-          >
-            查看结果
-          </Button>
-        </Space>
+        </div>
       ),
     },
   ]
@@ -709,39 +630,16 @@ function TestsView({ scope }: { scope: BranchScope }) {
   const buildScoreChartOption = () => {
     if (!uniqueResults || uniqueResults.length === 0) return null
 
-    // Build score ranges
-    // Use max_score if available, otherwise assume 100
-    const maxScore = resultsPaper?.total_score || uniqueResults[0]?.max_score || 100
-    const step = maxScore / 5
-    const buckets: Record<string, number> = {}
-    for (let i = 0; i < 5; i++) {
-      const low = Math.round(i * step)
-      const high = Math.round((i + 1) * step)
-      const key = `${low}-${high}`
-      buckets[key] = 0
-    }
-
-    // Use unique per-user best scores for the chart
-    uniqueResults.forEach((r) => {
-      const normalizedScore = maxScore > 0 ? (r.score / maxScore) * 100 : r.score
-      if (normalizedScore <= 20) buckets[Object.keys(buckets)[0]]++
-      else if (normalizedScore <= 40) buckets[Object.keys(buckets)[1]]++
-      else if (normalizedScore <= 60) buckets[Object.keys(buckets)[2]]++
-      else if (normalizedScore <= 80) buckets[Object.keys(buckets)[3]]++
-      else buckets[Object.keys(buckets)[4]]++
-    })
-
-    const categories = Object.keys(buckets)
-    const values = Object.values(buckets)
+    const { categories, values, axisName } = scoreDistribution(uniqueResults, scoreMaximum)
 
     return {
       title: { text: '成绩分布', left: 'center' },
       tooltip: { trigger: 'axis' },
-      grid: { left: 40, right: 20, top: 40, bottom: 30 },
+      grid: { left: 40, right: 76, top: 40, bottom: 30 },
       xAxis: {
         type: 'category',
         data: categories,
-        name: '分数段',
+        name: axisName,
       },
       yAxis: {
         type: 'value',
@@ -797,11 +695,10 @@ function TestsView({ scope }: { scope: BranchScope }) {
   // ==================== Render ====================
 
   return (
-    <div className="page-enter">
+    <div className="page-enter schedule-page">
       <PageHeader
-        eyebrow="Tests / 考试管理"
-        title="考试"
-        subtitle={`安排考试时间、分配参考人员并查看结果，共 ${total} 场。`}
+        title="考试管理"
+        subtitle={!error && `共 ${total} 场`}
         actions={
           <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenCreate}>
             创建考试
@@ -809,14 +706,20 @@ function TestsView({ scope }: { scope: BranchScope }) {
         }
       />
 
-      {scope.isSecretary && <div className="filter-bar"><BranchScopeSelect scope={scope} /></div>}
-      <div className="table-card">
+      <ManagementFilters kind="exam" value={filters} onChange={handleFiltersChange}
+        resetScope={scope.orgId == null ? undefined : () => scope.select()}>
+        <BranchScopeSelect scope={scope} />
+      </ManagementFilters>
+      <div className="table-card schedule-list">
         <Table
           rowKey="id"
           columns={columns}
           dataSource={data}
           loading={loading}
-          scroll={{ x: 1300 }}
+          tableLayout="fixed"
+          locale={error
+            ? { emptyText: <MetricFailure title={error} retry={loadData} /> }
+            : filtered && !loading ? { emptyText: '没有匹配的考试' } : undefined}
           onChange={handleTableChange}
           pagination={{
             current: pagination.page,
@@ -871,15 +774,16 @@ function TestsView({ scope }: { scope: BranchScope }) {
               extra="组内多份等值试卷，开考时按人随机分发，相邻考生拿到的题目不同，可有效防作弊。需新建？请前往「试卷管理 → 创建平行试卷」。"
             >
               <Select
-                placeholder={paperGroups.length > 0 ? '请选择平行卷组' : '暂无平行卷组'}
+                loading={paperGroups.loading}
+                placeholder="请选择平行卷组"
                 showSearch
                 optionFilterProp="label"
-                notFoundContent={
+                notFoundContent={paperGroups.loading ? '正在加载…' : paperGroups.failed ? '加载失败，请切换试卷模式重试' :
                   <div style={{ padding: '12px 4px', fontSize: 12.5, color: 'var(--c-text-faint)' }}>
                     没有可用的平行卷组。请先到「试卷管理」创建平行试卷（一次生成多套）。
                   </div>
                 }
-                options={paperGroups.map((g) => ({
+                options={paperGroups.items.map((g) => ({
                   label: `${g.title}（${g.paper_count} 套）`,
                   value: g.id,
                 }))}
@@ -893,15 +797,16 @@ function TestsView({ scope }: { scope: BranchScope }) {
               extra="所有考生考同一份试卷。需要新建试卷？请前往「试卷管理」。"
             >
               <Select
-                placeholder={papers.length > 0 ? '请选择一份已发布的试卷' : '暂无已发布的试卷'}
+                loading={papers.loading}
+                placeholder="请选择一份已发布的试卷"
                 showSearch
                 optionFilterProp="label"
-                notFoundContent={
+                notFoundContent={papers.loading ? '正在加载…' : papers.failed ? '加载失败，请切换试卷模式重试' :
                   <div style={{ padding: '12px 4px', fontSize: 12.5, color: 'var(--c-text-faint)' }}>
                     没有已发布的试卷。请先到「试卷管理」创建并发布试卷。
                   </div>
                 }
-                options={papers.map((p) => ({
+                options={papers.items.map((p) => ({
                   label: `${p.title}（总分 ${p.total_score}）`,
                   value: p.id,
                 }))}
@@ -974,7 +879,9 @@ function TestsView({ scope }: { scope: BranchScope }) {
                 mode="multiple"
                 placeholder="请选择人员"
                 optionFilterProp="label"
-                options={users.map((u) => ({
+                loading={users.loading}
+                notFoundContent={users.failed ? '人员加载失败，请切换分配方式重试' : undefined}
+                options={users.items.map((u) => ({
                   label: `${u.real_name} (${u.org_name || ''})`,
                   value: u.id,
                 }))}
@@ -1011,7 +918,7 @@ function TestsView({ scope }: { scope: BranchScope }) {
             label="试卷"
             extra="试卷在考试创建后不可更换；如需换卷请新建考试。"
           >
-            <Input disabled value={editingRecord?.paper_title || '—'} />
+            {editingRecord && <ExamPaperName exam={editingRecord} />}
           </Form.Item>
 
           <Form.Item
@@ -1043,7 +950,7 @@ function TestsView({ scope }: { scope: BranchScope }) {
             <InputNumber min={1} max={999} style={{ width: '100%' }} />
           </Form.Item>
 
-          <Form.Item name="assignee_type" label="追加分配" extra="原名单会保留。取消勾选不会撤回已发出的考试。">
+          <Form.Item name="assignee_type" label="追加分配" extra="仅追加新分配，取消勾选不影响原名单。">
             <Radio.Group
               options={[
                 { label: '按组织分配', value: 'org' },
@@ -1066,7 +973,9 @@ function TestsView({ scope }: { scope: BranchScope }) {
                 mode="multiple"
                 placeholder="选择人员"
                 optionFilterProp="label"
-                options={users.map((u) => ({
+                loading={users.loading}
+                notFoundContent={users.failed ? '人员加载失败，请切换分配方式重试' : undefined}
+                options={users.items.map((u) => ({
                   label: `${u.real_name} (${u.org_name || ''})`,
                   value: u.id,
                 }))}

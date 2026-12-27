@@ -20,7 +20,7 @@
 import { useEffect, useState } from 'react'
 import { Card, Col, Empty, Row, Select, Skeleton, Table, theme } from 'antd'
 import { CheckCircleOutlined, ClockCircleOutlined, RobotOutlined, TeamOutlined } from '@ant-design/icons'
-import ReactECharts from 'echarts-for-react'
+import ReactECharts from '../../components/ReactECharts'
 import { statisticsAPI } from '../../services/statistics'
 import { useAuthStore } from '../../stores/authStore'
 import { MetricFailure } from '../../components/MetricFeedback'

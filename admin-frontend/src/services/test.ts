@@ -2,7 +2,7 @@ import request from './request'
 
 export const testAPI = {
   // Test CRUD
-  getList: (params?: any) => request.get('/tests', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/tests', { params, signal }),
 
   getById: (id: number) => request.get(`/tests/${id}`),
 

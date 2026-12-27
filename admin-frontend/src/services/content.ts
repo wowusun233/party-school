@@ -2,7 +2,7 @@ import request from './request'
 
 export const contentAPI = {
   // Content
-  getList: (params?: any) => request.get('/contents', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/contents', { params, signal }),
 
   getById: (id: number) => request.get(`/contents/${id}`),
 

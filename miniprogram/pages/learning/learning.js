@@ -2,9 +2,13 @@ const credentials = require('../../services/session-credentials')
 const { taskView, durationText } = require('../../services/study')
 const api = require('../../services/api')
 const careModeUtil = require('../../utils/care-mode')
-const speak = require('../../utils/speak-text')
-const { debounce } = require('../../utils/util')
+const userStore = require('../../stores/userStore')
 const config = require('../../config/index')
+
+// 关怀版只显示任务卡，标准版的标签选择留到切回时恢复。
+function visibleTab(data) {
+  return data.careMode ? 0 : data.activeTab
+}
 
 // Resolve relative upload path to full network URL
 function resolveUrl(path) {
@@ -26,16 +30,14 @@ Page({
     publicContents: [],
     loading: false,
     searchKeyword: '',
-    taskPage: 1,
-    contentPage: 1,
+    taskPage: 0,
+    contentPage: 0,
     hasMoreTasks: true,
     hasMoreContents: true,
     reviewCount: 0,
     // ── 关怀模式 ──
-    careReviewDue: 0,
     careTask: null,
     speakParts: [],
-    speakText: '',
     speakIndex: -1,
     reviewLoaded: false,
     tasksLoaded: false
@@ -43,77 +45,63 @@ Page({
 
 
   onShow() {
-    const owner = require('../../stores/userStore').generation
+    const owner = userStore.generation
     if (owner !== this._owner) {
       this._owner = owner
-      this.setData({ tasks: [], publicContents: [], careTask: null, reviewCount: 0, speakParts: [], speakText: '', tasksLoaded: false, reviewLoaded: false })
+      this._pending = {}
+      this.setData({
+        tasks: [], publicContents: [], taskPage: 0, contentPage: 0,
+        loading: false, hasMoreTasks: true, hasMoreContents: true,
+        careTask: null, reviewCount: 0,
+        speakParts: [], tasksLoaded: false, reviewLoaded: false
+      })
     }
-    this.setData({ taskPage: 1, contentPage: 1 })
     careModeUtil.applyCare(this)
     // 自定义 tabBar 组件内取不到当前页,必须由页面显式告知自己是谁
     careModeUtil.syncTabBar(this, 'learning')
-    this.loadCurrentTab()
+    if (this.data.careMode && this.data.reviewLoaded) this.setData({ reviewLoaded: false })
+    this.loadCurrentTab({ refresh: true })
     this.loadReviewCount()
   },
 
-  // 今日复习角标（艾宾浩斯间隔复习）
+  // 待复习数包含已过期和今天到期的内容。
   loadReviewCount() {
     if (!credentials.getAccess()) return
+    const owner = userStore.generation
+    const request = this._reviewRequest = {}
     api
       .getReviewSummary()
       .then((r) => {
-        this.setData({ reviewCount: (r.overdue || 0) + (r.due_today || 0) })
-        this.setData({ reviewLoaded: true })
+        if (owner !== userStore.generation || this._reviewRequest !== request) return
+        this.setData({ reviewCount: (r.overdue || 0) + (r.due_today || 0), reviewLoaded: true })
         this.refreshCareView()
       })
       .catch(() => {})
   },
 
-  /**
-   * 关怀模式:待复习数 + 首张任务卡 + 播报文案。
-   * 未加载成功的部分传 null,纯函数据此返回空串 —— 避免"接口挂了却念成 0 项"。
-   */
   refreshCareView() {
-    const tasks = this.data.tasks || []
+    const { tasks, reviewCount, reviewLoaded, tasksLoaded } = this.data
     // 优先展示"还没做完的第一个任务",全做完就展示第一个
-    const pending = tasks.filter(t => t.state && t.state.can_study)
-    const careTask = pending.length ? pending[0] : (tasks.length ? tasks[0] : null)
+    const careTask = tasks.find(t => t.state && t.state.can_study) || tasks[0] || null
+    // 朗读条会跳过空文本，保留占位可让先返回的模块始终高亮正确的位置。
+    const review = reviewCount > 0
+      ? '今天有' + reviewCount + '项内容到了复习时间。点去复习开始。'
+      : '今天没有到期的复习。'
+    const task = careTask
+      ? '学习任务' + careTask.title + '，' + careTask.state.label + '，已完成' + (careTask.my_progress_percent || 0) + '%。'
+      : '当前没有学习任务。'
     this.setData({
-      careReviewDue: this.data.reviewCount || 0,
-      careTask
+      careTask,
+      speakParts: [
+        { text: reviewLoaded ? review : '' },
+        { text: credentials.getAccess() ? '我的学习路径，可以查看掌握情况，针对薄弱知识点练习。' : '' },
+        { text: tasksLoaded ? task : '' }
+      ]
     })
-    if (!this.data.reviewLoaded && !this.data.tasksLoaded) return
-    // 按模块朗读:0 复习卡 → 1 任务卡(与页面从上到下一致)
-    const texts = []
-    if (this.data.reviewLoaded) {
-      texts.push(
-        this.data.reviewCount > 0
-          ? '今天有' + this.data.reviewCount + '项内容到了复习时间。点下面的去复习开始。'
-          : '今天没有到期的复习。'
-      )
-    }
-    if (this.data.tasksLoaded) {
-      texts.push(
-        careTask
-          ? '学习任务' + careTask.title + '，' + careTask.state.label + '，已完成' + (careTask.my_progress_percent || 0) + '%。'
-          : '当前没有学习任务。'
-      )
-    }
-    if (credentials.getAccess()) texts.push('我的学习路径，可以查看掌握情况，针对薄弱知识点练习。')
-    this.setData({ speakParts: texts.filter(Boolean).map((t) => ({ text: t })) })
   },
 
   onGoReview() {
     wx.navigateTo({ url: '/subpkg-learning/review/index' })
-  },
-
-  loadCurrentTab() {
-    if (this.data.activeTab === 0) {
-      const token = credentials.getAccess()
-      if (token) this.loadTasks()
-    } else {
-      this.loadPublicContents()
-    }
   },
 
   onSearchInput(e) {
@@ -128,78 +116,79 @@ Page({
   },
 
   onTabTap(e) {
-    const index = parseInt(e.currentTarget.dataset.index)
-    this.setData({ activeTab: index })
-    if (index === 0 && this.data.tasks.length === 0) {
-      const token = credentials.getAccess()
-      if (token) this.loadTasks()
-    } else if (index === 1 && this.data.publicContents.length === 0) {
-      this.loadPublicContents()
-    }
+    const index = Number(e.currentTarget.dataset.index)
+    this.setData({ activeTab: index, loading: !!(this._pending && this._pending[index]) })
+    const list = index === 0 ? this.data.tasks : this.data.publicContents
+    if (!list.length) this.loadCurrentTab()
   },
 
-  async loadTasks() {
-    this.setData({ loading: true })
-    try {
-      const res = await api.getMyTasks({ page: this.data.taskPage, page_size: 20 })
-      let items = res.items || res.data || res || []
-      // Resolve relative image URLs + pre-compute duration display (WXML can't call .toFixed)
-      items = items.map(item => {
-        return {
-          ...taskView(item),
-          cover_image_url: resolveUrl(item.cover_image_url || item.cover_url || item.thumbnail),
-          cover_url: resolveUrl(item.cover_url || item.cover_image_url || item.thumbnail),
-          thumbnail: resolveUrl(item.thumbnail || item.cover_image_url || item.cover_url),
-        }
-      })
-      this.setData({
-        tasks: this.data.taskPage === 1 ? items : [...this.data.tasks, ...items],
-        hasMoreTasks: items.length >= 20,
-        loading: false
-      })
-      this.setData({ tasksLoaded: true })
+  // 两个列表独立翻页。只在成功时推进页码，刷新或换账号后丢弃旧响应。
+  async loadCurrentTab({ append = false, refresh = false } = {}) {
+    const tab = visibleTab(this.data)
+    const isTask = tab === 0
+    const loggedIn = !!credentials.getAccess()
+    if (isTask && !loggedIn) {
+      if (this.data.loading) this.setData({ loading: false })
+      return
+    }
+    if (!this._pending) this._pending = {}
+    if (this._pending[tab] && !refresh) return
+    const owner = userStore.generation
+    const request = this._pending[tab] = {}
+    const current = () => this._pending[tab] === request && owner === userStore.generation
+    const previous = isTask ? this.data.taskPage : this.data.contentPage
+    const page = append ? previous + 1 : 1
+    const params = { page, page_size: 20 }
+    // 刷新时保留任务卡，朗读只使用本次已经返回的数据。
+    if (refresh && this.data.careMode) {
+      this.setData({ loading: true, tasksLoaded: false })
       this.refreshCareView()
-    } catch (e) {
-      this.setData({ loading: false })
+    } else {
+      this.setData({ loading: true })
     }
-  },
-
-  async loadPublicContents() {
-    this.setData({ loading: true })
     try {
-      const params = { page: this.data.contentPage, page_size: 20 }
-      const res = credentials.getAccess() ? await api.getPublicStudy(params).catch(() => api.getPublicContents(params)) : await api.getPublicContents(params)
-      let items = res.items || res.data || res || []
-      // Resolve relative image URLs + pre-compute duration display (WXML can't call .toFixed)
-      items = items.map(item => {
-        return {
-          ...item,
-          _durationText: item.study ? durationText(item.study) : '暂无时长信息',
-          cover_image_url: resolveUrl(item.cover_image_url || item.cover_url || item.thumbnail),
-          cover_url: resolveUrl(item.cover_url || item.cover_image_url || item.thumbnail),
-          thumbnail: resolveUrl(item.thumbnail || item.cover_image_url || item.cover_url),
-        }
-      })
-      this.setData({
-        publicContents: this.data.contentPage === 1 ? items : [...this.data.publicContents, ...items],
-        hasMoreContents: items.length >= 20,
-        loading: false
-      })
+      let res
+      if (isTask) res = await api.getMyTasks(params)
+      else if (loggedIn) res = await api.getPublicStudy(params).catch(() => current() && api.getPublicContents(params))
+      else res = await api.getPublicContents(params)
+      if (!current()) return
+      // 翻页期间总页数可能减少，服务端会把越界的请求返回为已加载的末页。
+      if (append && res.page <= previous) {
+        this.setData(isTask ? { hasMoreTasks: false } : { hasMoreContents: false })
+        return
+      }
+      const items = (res.items || res.data || res || []).map(item => ({
+        ...(isTask ? taskView(item) : { ...item, _durationText: item.study ? durationText(item.study) : '暂无时长信息' }),
+        cover_image_url: resolveUrl(item.cover_image_url || item.cover_url || item.thumbnail),
+        cover_url: resolveUrl(item.cover_url || item.cover_image_url || item.thumbnail),
+        thumbnail: resolveUrl(item.thumbnail || item.cover_image_url || item.cover_url)
+      }))
+      const hasMore = res.total_pages == null ? items.length >= params.page_size : page < res.total_pages
+      if (isTask) {
+        this.setData({
+          tasks: page === 1 ? items : this.data.tasks.concat(items),
+          taskPage: page, hasMoreTasks: hasMore, tasksLoaded: true
+        })
+        this.refreshCareView()
+      } else {
+        this.setData({
+          publicContents: page === 1 ? items : this.data.publicContents.concat(items),
+          contentPage: page, hasMoreContents: hasMore
+        })
+      }
     } catch (e) {
-      this.setData({ loading: false })
+      // 保留已成功加载的列表和页码，下次触底重试。
+    } finally {
+      if (current()) {
+        delete this._pending[tab]
+        if (tab === visibleTab(this.data)) this.setData({ loading: false })
+      }
     }
   },
 
   onReachBottom() {
-    if (this.data.activeTab === 0 && this.data.hasMoreTasks) {
-      const page = this.data.taskPage + 1
-      this.setData({ taskPage: page })
-      this.loadTasks()
-    } else if (this.data.activeTab === 1 && this.data.hasMoreContents) {
-      const page = this.data.contentPage + 1
-      this.setData({ contentPage: page })
-      this.loadPublicContents()
-    }
+    const hasMore = visibleTab(this.data) === 0 ? this.data.hasMoreTasks : this.data.hasMoreContents
+    if (hasMore) this.loadCurrentTab({ append: true })
   },
 
   // 封面图 404 时降级为占位块，避免出现空白方块
@@ -222,11 +211,6 @@ Page({
   },
 
   onPullDownRefresh() {
-    this.setData({ taskPage: 1, contentPage: 1 })
-    if (this.data.activeTab === 0) {
-      this.loadTasks().finally(() => wx.stopPullDownRefresh())
-    } else {
-      this.loadPublicContents().finally(() => wx.stopPullDownRefresh())
-    }
+    this.loadCurrentTab({ refresh: true }).finally(() => wx.stopPullDownRefresh())
   }
 })

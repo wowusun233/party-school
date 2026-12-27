@@ -11,7 +11,6 @@ import {
   Switch,
   Transfer,
   Popconfirm,
-  Space,
   App,
   Spin,
   Drawer,
@@ -26,7 +25,7 @@ import {
   PauseCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons'
-import type { ColumnsType } from 'antd/es/table'
+import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { taskAPI } from '../../services/task'
 import { orgAPI } from '../../services/organization'
@@ -34,6 +33,9 @@ import { contentAPI } from '../../services/content'
 import { useAuthStore } from '../../stores/authStore'
 import PageHeader from '../../components/PageHeader'
 import { useOpenCreate } from '../../hooks/useOpenCreate'
+import { useScheduleList, useScheduleOptions } from '../../hooks/useScheduleList'
+import { MetricFailure } from '../../components/MetricFeedback'
+import SchedulePeriod from '../../components/SchedulePeriod'
 import StatusPill from '../../components/StatusPill'
 import type { PillTone } from '../../components/StatusPill'
 
@@ -83,6 +85,12 @@ const statusLabelMap: Record<string, string> = {
   closed: '已关闭',
 }
 
+async function loadContentOptions(signal: AbortSignal) {
+  const res = await contentAPI.getList({ page_size: 200, status: 'published' }, signal)
+  const list: { id: number; title: string }[] = res?.items ?? res ?? []
+  return list.map(c => ({ key: String(c.id), title: c.title }))
+}
+
 export default function Tasks() {
   const scope = useBranchScope()
   if (!scope.ready) return <BranchScopeSelect scope={scope} />
@@ -97,10 +105,7 @@ function TasksView({ scope }: { scope: BranchScope }) {
   const isAdmin = user?.role === 'super_admin' || user?.role === 'admin'
 
   // ---- Data ----
-  const [data, setData] = useState<TaskItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [total, setTotal] = useState(0)
-  const [pagination, setPagination] = useState({ page: 1, pageSize: 10 })
+  const [pagination, setPagination] = useState({ page: 1, page_size: 10 })
 
   // Filter / search
   const [keyword, setKeyword] = useState('')
@@ -115,14 +120,13 @@ function TasksView({ scope }: { scope: BranchScope }) {
 
   // Options
   const [orgTree, setOrgTree] = useState<TreeNode[]>([])
-  const [contentOptions, setContentOptions] = useState<{ key: string; title: string }[]>([])
+  const contentOptions = useScheduleOptions(loadContentOptions, modalOpen)
   const [targetKeys, setTargetKeys] = useState<string[]>([])
 
   // Progress drawer
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [progressTask, setProgressTask] = useState<TaskItem | null>(null)
   const [progressData, setProgressData] = useState<UserProgress[]>([])
   const [progressLoading, setProgressLoading] = useState(false)
-  const [selectedTaskTitle, setSelectedTaskTitle] = useState('')
 
   // ---- Fetch helpers ----
   const fetchOrgTree = useCallback(async () => {
@@ -142,122 +146,61 @@ function TasksView({ scope }: { scope: BranchScope }) {
     }
   }, [])
 
-  const fetchContentOptions = useCallback(async () => {
-    try {
-      // 后端 PaginationParams 上限 le=200，超过会 422（原为 9999）
-      const res = await contentAPI.getList({ pageSize: 200, status: 'published' })
-      const list = res?.items || res || []
-      setContentOptions(
-        list.map((c: any) => ({
-          key: String(c.id),
-          title: c.title,
-        })),
-      )
-    } catch (err: any) {
-      console.error('加载内容列表失败', err)
-    }
-  }, [])
-
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const params: any = {
-        page: pagination.page,
-        page_size: pagination.pageSize,
-      }
-      if (keyword) params.keyword = keyword
-      if (scope.orgId ?? filterOrg) params.org_id = scope.orgId ?? filterOrg
-      if (filterStatus) params.status = filterStatus
-
-      const res = await taskAPI.getList(params)
-      const list = res?.items || res || []
-      const t = res?.total ?? list.length
-      setData(list)
-      setTotal(t)
-    } catch (e: any) {
-      message.error(e?.response?.data?.message || '获取任务列表失败')
-    } finally {
-      setLoading(false)
-    }
-  }, [pagination, keyword, filterOrg, filterStatus, scope.orgId])
+  const loadTasks = useCallback((signal: AbortSignal) => taskAPI.getList({
+    ...pagination,
+    keyword: keyword || undefined,
+    org_id: scope.orgId ?? filterOrg,
+    status: filterStatus,
+  }, signal), [pagination, keyword, filterOrg, filterStatus, scope.orgId])
+  const { data, total, loading, error, reload: fetchData } = useScheduleList<TaskItem>(
+    loadTasks, '获取任务列表失败', { pagination, setPagination },
+  )
 
   useEffect(() => {
     fetchOrgTree()
-    fetchContentOptions()
-  }, [fetchOrgTree, fetchContentOptions])
-
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
+  }, [fetchOrgTree])
 
   // ---- Table columns ----
   const columns: ColumnsType<TaskItem> = [
     {
-      title: '任务标题',
-      dataIndex: 'title',
+      title: '任务与组织',
       key: 'title',
-      width: 200,
-      ellipsis: true,
+      width: '32%',
+      render: (_, task) => <>
+        <div className="schedule-name">
+          <strong>{task.title}</strong>
+          <StatusPill tone={statusToneMap[task.status] ?? 'gray'}>
+            {statusLabelMap[task.status] || task.status}
+          </StatusPill>
+        </div>
+        <div className="schedule-detail">所属组织 {task.org_name || '—'}</div>
+      </>,
     },
     {
-      title: '所属组织',
-      dataIndex: 'org_name',
-      key: 'org_name',
-      width: 140,
-      render: (v: string) => v || '-',
+      title: '任务日期',
+      key: 'period',
+      width: '23%',
+      render: (_, task) => <SchedulePeriod start={task.start_date} end={task.end_date} />,
     },
     {
-      title: '状态',
-      dataIndex: 'status',
-      key: 'status',
-      width: 90,
-      render: (s: string) => (
-        <StatusPill tone={statusToneMap[s] ?? 'gray'}>
-          {statusLabelMap[s] || s}
-        </StatusPill>
-      ),
-    },
-    {
-      title: '开始日期',
-      dataIndex: 'start_date',
-      key: 'start_date',
-      width: 120,
-      render: (v: string) => (v ? dayjs(v).format('YYYY-MM-DD') : '-'),
-    },
-    {
-      title: '结束日期',
-      dataIndex: 'end_date',
-      key: 'end_date',
-      width: 120,
-      render: (v: string) => (v ? dayjs(v).format('YYYY-MM-DD') : '-'),
-    },
-    {
-      title: '必修',
-      dataIndex: 'is_mandatory',
-      key: 'is_mandatory',
-      width: 70,
-      align: 'center',
-      render: (v: boolean) => (v ? '是' : '否'),
-    },
-    {
-      title: '内容数',
-      dataIndex: 'content_count',
-      key: 'content_count',
-      width: 70,
-      align: 'right',
+      title: '学习要求',
+      key: 'requirements',
+      width: '21%',
+      render: (_, task) => <div className="schedule-facts">
+        <span>{task.is_mandatory ? '必修' : '选修'}</span>
+        <span>内容数 {task.content_count ?? task.content_items?.length ?? '—'}</span>
+      </div>,
     },
     {
       title: '操作',
       key: 'actions',
-      width: 280,
-      fixed: 'right',
-      render: (_: any, record: TaskItem) => (
-        <Space size="small">
+      render: (_, record) => (
+        <div className="schedule-actions">
           <Button
             size="small"
             type="link"
             icon={<EyeOutlined />}
-            onClick={() => openProgressDrawer(record)}
+            onClick={() => setProgressTask(record)}
           >
             查看进度
           </Button>
@@ -295,7 +238,7 @@ function TasksView({ scope }: { scope: BranchScope }) {
               删除
             </Button>
           </Popconfirm>
-        </Space>
+        </div>
       ),
     },
   ]
@@ -393,29 +336,27 @@ function TasksView({ scope }: { scope: BranchScope }) {
   }
 
   // ---- Progress Drawer ----
-  const openProgressDrawer = async (task: TaskItem) => {
-    setSelectedTaskTitle(task.title)
-    setDrawerOpen(true)
+  useEffect(() => {
+    if (!progressTask) return
+    const request = new AbortController()
+    setProgressData([])
     setProgressLoading(true)
-    try {
-      const res = await taskAPI.getProgress(task.id, scope.orgId)
-      const list = res?.items || res || []
-      setProgressData(
-        list.map((u: any) => ({
-          ...u,
-          completed: u.completed_count ?? 0,
-          total: u.total_count ?? 0,
-          progress:
-            (u.total_count ?? 0) > 0 ? Math.round(((u.completed_count ?? 0) / u.total_count) * 100) : 0,
-        })),
-      )
-    } catch (e: any) {
-      message.error(e?.response?.data?.message || '获取进度失败')
-      setProgressData([])
-    } finally {
-      setProgressLoading(false)
-    }
-  }
+    taskAPI.getProgress(progressTask.id, scope.orgId, request.signal).then(res => {
+      if (request.signal.aborted) return
+      const list = res?.items ?? res ?? []
+      setProgressData(list.map((u: any) => ({
+        ...u,
+        completed: u.completed_count ?? 0,
+        total: u.total_count ?? 0,
+        progress: u.total_count > 0 ? Math.round(((u.completed_count ?? 0) / u.total_count) * 100) : 0,
+      })))
+    }).catch(e => {
+      if (!request.signal.aborted) message.error(e?.response?.data?.message || '获取进度失败')
+    }).finally(() => {
+      if (!request.signal.aborted) setProgressLoading(false)
+    })
+    return () => request.abort()
+  }, [progressTask, scope.orgId, message])
 
   const progressColumns: ColumnsType<UserProgress> = [
     { title: '姓名', dataIndex: 'user_name', key: 'user_name', width: 100 },
@@ -451,8 +392,8 @@ function TasksView({ scope }: { scope: BranchScope }) {
   ]
 
   // ---- Table change ----
-  const handleTableChange = (pag: any) => {
-    setPagination({ page: pag.current || 1, pageSize: pag.pageSize || 10 })
+  const handleTableChange = ({ current = 1, pageSize = pagination.page_size }: TablePaginationConfig) => {
+    setPagination({ page: pageSize === pagination.page_size ? current : 1, page_size: pageSize })
   }
 
   // ---- Transfer change ----
@@ -463,24 +404,22 @@ function TasksView({ scope }: { scope: BranchScope }) {
   }
 
   return (
-    <div className="page-enter">
+    <div className="page-enter schedule-page">
       <PageHeader
-        eyebrow="Tasks / 任务管理"
         title="学习任务"
-        subtitle={`发布学习任务、指定必修内容并跟踪党员完成情况，共 ${total} 个任务。`}
+        subtitle={!error && `共 ${total} 个任务`}
         actions={
-          <Button icon={<ReloadOutlined />} onClick={fetchData}>
-            刷新
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+            创建任务
           </Button>
         }
       />
 
-      {/* Search bar */}
-      <div className="filter-bar">
+      <div className={`filter-bar schedule-filters${scope.isSecretary ? ' has-scope' : ''}`}>
         <Input.Search
+          aria-label="搜索任务标题"
           placeholder="搜索任务标题"
           allowClear
-          style={{ width: 220 }}
           onSearch={(v) => {
             setKeyword(v)
             setPagination((p) => ({ ...p, page: 1 }))
@@ -490,8 +429,8 @@ function TasksView({ scope }: { scope: BranchScope }) {
         {isAdmin && (
           <Select
             placeholder="选择组织"
+            aria-label="选择组织"
             allowClear
-            style={{ width: 160 }}
             value={filterOrg}
             onChange={(v) => {
               setFilterOrg(v)
@@ -507,8 +446,8 @@ function TasksView({ scope }: { scope: BranchScope }) {
         )}
         <Select
           placeholder="选择状态"
+          aria-label="选择状态"
           allowClear
-          style={{ width: 130 }}
           value={filterStatus}
           onChange={(v) => {
             setFilterStatus(v)
@@ -520,23 +459,22 @@ function TasksView({ scope }: { scope: BranchScope }) {
             { label: '已关闭', value: 'closed' },
           ]}
         />
-        <div className="filter-spacer" />
-        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-          创建任务
+        <Button icon={<ReloadOutlined />} onClick={fetchData} loading={loading}>
+          刷新
         </Button>
       </div>
 
-      {/* Table */}
-      <div className="table-card">
+      <div className="table-card schedule-list">
         <Table
           rowKey="id"
           columns={columns}
           dataSource={data}
           loading={loading}
-          scroll={{ x: 1180 }}
+          tableLayout="fixed"
+          locale={error ? { emptyText: <MetricFailure title={error} retry={fetchData} /> } : undefined}
           pagination={{
             current: pagination.page,
-            pageSize: pagination.pageSize,
+            pageSize: pagination.page_size,
             total,
             showSizeChanger: true,
             showTotal: (t) => `共 ${t} 条`,
@@ -547,6 +485,7 @@ function TasksView({ scope }: { scope: BranchScope }) {
 
       {/* Create / Edit Modal */}
       <Modal
+        className="schedule-task-editor"
         title={editingItem ? '编辑任务' : '创建任务'}
         open={modalOpen}
         onOk={handleSubmit}
@@ -584,13 +523,13 @@ function TasksView({ scope }: { scope: BranchScope }) {
           </Form.Item>
           )}
 
-          <Space size="large">
+          <div className="task-dates">
             <Form.Item
               name="start_date"
               label="开始日期"
               rules={[{ required: true, message: '请选择开始日期' }]}
             >
-              <DatePicker style={{ width: 180 }} placeholder="选择开始日期" />
+              <DatePicker style={{ width: '100%' }} placeholder="选择开始日期" />
             </Form.Item>
 
             <Form.Item
@@ -598,9 +537,9 @@ function TasksView({ scope }: { scope: BranchScope }) {
               label="结束日期"
               rules={[{ required: true, message: '请选择结束日期' }]}
             >
-              <DatePicker style={{ width: 180 }} placeholder="选择结束日期" />
+              <DatePicker style={{ width: '100%' }} placeholder="选择结束日期" />
             </Form.Item>
-          </Space>
+          </div>
 
           <Form.Item name="is_mandatory" label="是否必修" valuePropName="checked">
             <Switch checkedChildren="是" unCheckedChildren="否" />
@@ -608,19 +547,16 @@ function TasksView({ scope }: { scope: BranchScope }) {
 
           <Form.Item name="content_ids" label="学习内容">
             <Transfer
-              dataSource={contentOptions}
+              dataSource={contentOptions.items}
               targetKeys={targetKeys}
               onChange={handleTransferChange}
+              operations={['加入', '移除']}
               render={(item) => item.title}
-              listStyle={{
-                width: 320,
-                height: 320,
-              }}
               locale={{
                 itemUnit: '项',
                 itemsUnit: '项',
                 searchPlaceholder: '搜索内容',
-                notFoundContent: '无数据',
+                notFoundContent: contentOptions.loading ? '正在加载…' : contentOptions.failed ? '加载失败，请重新打开表单' : '暂无内容',
               }}
               titles={['可选内容', '已选内容']}
             />
@@ -630,9 +566,9 @@ function TasksView({ scope }: { scope: BranchScope }) {
 
       {/* Progress Drawer */}
       <Drawer
-        title={`学习进度 - ${selectedTaskTitle}`}
-        open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        title={`学习进度 - ${progressTask?.title ?? ''}`}
+        open={!!progressTask}
+        onClose={() => setProgressTask(null)}
         width={640}
       >
         <Spin spinning={progressLoading}>

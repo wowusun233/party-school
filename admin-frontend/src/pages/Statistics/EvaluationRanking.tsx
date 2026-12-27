@@ -29,7 +29,7 @@ import {
   theme,
 } from 'antd'
 import { useReportDownload } from './useReportDownload'
-import ReactECharts from 'echarts-for-react'
+import ReactECharts from '../../components/ReactECharts'
 import { statisticsAPI } from '../../services/statistics'
 import { useAuthStore } from '../../stores/authStore'
 import { MetricFailure } from '../../components/MetricFeedback'

@@ -27,7 +27,7 @@ class TaskUpdate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     is_mandatory: bool | None = None
-    status: str | None = None
+    status: TaskStatus | None = None
     content_ids: list[int] | None = None
 
 

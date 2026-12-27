@@ -8,6 +8,33 @@ type DemoDB = Record<string, any[]>
 type Query = { scopeIds?: number[]; org_id?: number; keyword?: string; page?: number; size?: number }
 type Score = StudentExamItem & { score_percent: number; submit_time: string }
 
+type Assignment = { assignee_type: 'org' | 'user'; assignee_id: number }
+type PreviewExam = { assignments?: Assignment[]; test_type: string; created_by: number; read_only?: boolean }
+
+// 演示库没有历史答卷表。筛选前保留完整的分配范围，避免把共考当作本组织独有的考试。
+export function previewExamRow(exam: PreviewExam, users: { id: number; org_id: number; status: string }[],
+  scope?: number[], secretaryId?: number) {
+  const all = exam.assignments ?? []
+  const members = scope ? users.filter(u => scope.includes(u.org_id)) : users
+  const memberIds = new Set(members.map(u => u.id))
+  const assignments = scope ? all.filter(a => a.assignee_type === 'org'
+    ? scope.includes(a.assignee_id) : memberIds.has(a.assignee_id)) : all
+  const practice = exam.test_type === 'practice'
+  const orgs = new Set(assignments.filter(a => a.assignee_type === 'org').map(a => a.assignee_id))
+  const people = new Set(assignments.filter(a => a.assignee_type === 'user').map(a => a.assignee_id))
+  const recipients = new Set<number>()
+  for (const user of members) {
+    const direct = people.has(user.id)
+    const assigned = direct || orgs.has(user.org_id) || (practice && !all.length)
+    if (assigned && (user.status === 'active' || (direct && !practice))) recipients.add(user.id)
+  }
+  return {
+    ...exam, assignments, assignment_count: recipients.size,
+    read_only: !!exam.read_only || assignments.length !== all.length ||
+      (secretaryId != null && practice && exam.created_by !== secretaryId),
+  }
+}
+
 const round = (n: number) => Math.round(n * 10) / 10
 const rate = (n: number, d: number) => d ? round(100 * n / d) : 0
 const seconds = (rows: StudentLearningItem[]) => rows.reduce((n, r) => n + r.duration_seconds, 0)

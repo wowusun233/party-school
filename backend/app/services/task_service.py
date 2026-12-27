@@ -2,12 +2,13 @@
 
 from typing import Any, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.core.pagination import PaginationParams, paginate
+from app.core.sql_compat import id_batches
 from app.models.learning_content import LearningContent
 from app.models.learning_record import (
     LearningRecord,
@@ -168,58 +169,46 @@ async def update_task(
     if data.is_mandatory is not None:
         values["is_mandatory"] = data.is_mandatory
     if data.status is not None:
-        from app.models.learning_task import TaskStatusEnum
         values["status"] = data.status
 
-    if values:
-        task = await BaseRepository.update(db, task, values)
+    if data.content_ids is None:
+        if values:
+            await BaseRepository.update(db, task, values)
+        return await get_task(db, task_id)
 
-    # Sync content items when content_ids is explicitly provided
-    if data.content_ids is not None:
-        # Query existing content items directly (avoid async lazy-load issues)
-        existing_result = await db.execute(
-            select(TaskContentItem).where(TaskContentItem.task_id == task_id)
-        )
-        existing_items = existing_result.scalars().all()
-        existing_ids = {item.content_id for item in existing_items}
-        new_ids = set(data.content_ids)
+    new_ids = set(data.content_ids)
+    # 只读取关联和顺序，不加载材料正文。旧材料保留原顺序，仅校验新增项。
+    existing_items = (await db.execute(
+        select(TaskContentItem.content_id, TaskContentItem.sort_order)
+        .where(TaskContentItem.task_id == task_id)
+    )).all()
+    existing_ids = {item.content_id for item in existing_items}
+    added_ids = [cid for cid in data.content_ids if cid not in existing_ids]
+    if len(set(added_ids)) != len(added_ids):
+        raise BadRequestException("学习内容不能重复")
+    for batch in id_batches(added_ids):
+        found = set(await db.scalars(select(LearningContent.id).where(LearningContent.id.in_(batch))))
+        for content_id in batch:
+            if content_id not in found:
+                raise BadRequestException(f"学习内容 ID {content_id} 不存在")
 
-        # Delete removed items
-        removed_ids = existing_ids - new_ids
-        if removed_ids:
-            await db.execute(
-                sa_delete(TaskContentItem).where(
-                    TaskContentItem.task_id == task_id,
-                    TaskContentItem.content_id.in_(removed_ids),
-                )
-            )
+    for batch in id_batches(existing_ids - new_ids):
+        await db.execute(sa_delete(TaskContentItem).where(
+            TaskContentItem.task_id == task_id, TaskContentItem.content_id.in_(batch),
+        ))
+    if added_ids:
+        max_sort = max((item.sort_order for item in existing_items), default=-1)
+        await db.execute(insert(TaskContentItem), [
+            {"task_id": task_id, "content_id": cid, "sort_order": position}
+            for position, cid in enumerate(added_ids, start=max_sort + 1)
+        ])
 
-        # Add new items (with sort_order continuing from max existing)
-        added_ids = new_ids - existing_ids
-        if added_ids:
-            max_sort = max(
-                (item.sort_order for item in existing_items), default=-1
-            )
-            for content_id in data.content_ids:
-                if content_id in added_ids:
-                    content = await BaseRepository.get_by_id(
-                        db, LearningContent, content_id
-                    )
-                    if content is None:
-                        raise BadRequestException(
-                            f"学习内容 ID {content_id} 不存在"
-                        )
-                    max_sort += 1
-                    db.add(
-                        TaskContentItem(
-                            task_id=task_id,
-                            content_id=content_id,
-                            sort_order=max_sort,
-                        )
-                    )
-
-        return await _save_materials(db, task, changed=existing_ids != new_ids)
-    return await get_task(db, task_id)
+    # BaseRepository.update 会立即提交。任务字段与材料需由 _save_materials 一并提交。
+    for field, value in values.items():
+        setattr(task, field, value)
+    if "org_id" in values:
+        db.expire(task, ["organization"])
+    return await _save_materials(db, task, changed=existing_ids != new_ids)
 
 
 async def delete_task(db: AsyncSession, task_id: int) -> dict:

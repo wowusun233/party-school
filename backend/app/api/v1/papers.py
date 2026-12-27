@@ -25,11 +25,12 @@ router = APIRouter(prefix="/papers", tags=["试卷管理"])
 async def list_papers(
     params: PaginationParams = Depends(),
     status: PaperStatus | None = None,
+    keyword: str | None = None,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_panel_user),
 ):
     """List all exam papers (paginated). Admin role required."""
-    result = await paper_service.get_papers(db, params, status=status)
+    result = await paper_service.get_papers(db, params, status=status, keyword=keyword)
     return result
 
 

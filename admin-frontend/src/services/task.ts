@@ -1,7 +1,7 @@
 import request from './request'
 
 export const taskAPI = {
-  getList: (params?: any) => request.get('/tasks', { params }),
+  getList: (params?: any, signal?: AbortSignal) => request.get('/tasks', { params, signal }),
 
   getById: (id: number) => request.get(`/tasks/${id}`),
 
@@ -31,6 +31,6 @@ export const taskAPI = {
   publish: (id: number) =>
     request.put(`/tasks/${id}/status`, { status: 'active' }),
 
-  getProgress: (id: number, orgId?: number) =>
-    request.get(`/records/task/${id}/summary`, { params: { org_id: orgId } }),
+  getProgress: (id: number, orgId?: number, signal?: AbortSignal) =>
+    request.get(`/records/task/${id}/summary`, { params: { org_id: orgId }, signal }),
 }

@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import event, insert
 
 from app import models as m
 from app.models.policy import utcnow
@@ -132,6 +133,42 @@ async def test_task_summary_filters_owner_and_transferred_learners(branches):
     await branches("/tasks/11/contents", {"content_ids": [10]}, uid=4, status=403)
     await branches("/tasks/11/contents/order", {"items": []}, method="PUT", uid=4, status=403)
     await branches("/tasks/11/contents/10", method="DELETE", uid=4, status=403)
+
+
+async def test_invalid_task_status_cannot_commit_other_edits(branches):
+    original = await branches("/tasks/13", uid=4)
+    await branches("/tasks/13", {"status": "invalid", "title": "改名", "content_ids": []},
+                   method="PUT", uid=4, status=422)
+    assert await branches("/tasks/13", uid=4) == original
+
+
+async def test_edit_keeps_repeated_existing_material_once(branches):
+    edited = await branches("/tasks/13", {"title": "改名", "status": "closed", "content_ids": [10, 10]},
+                            method="PUT", uid=4)
+    assert (edited["title"], edited["status"]) == ("改名", "closed")
+    assert [item["content_id"] for item in edited["content_items"]] == [10]
+
+
+async def test_secretary_checks_all_recipient_batches_before_assigning(branches):
+    ids = list(range(20, 1020))
+    async with branches.sessions() as db:
+        db.add(m.Test(id=1, title="下级考试", test_type="formal_exam", created_by=4))
+        await db.execute(insert(m.User), [
+            dict(id=i, username=f"u{i}", real_name=f"学员{i}", org_id=3, password_hash="-") for i in ids
+        ])
+        await db.commit()
+
+        @event.listens_for(db.get_bind(), "before_cursor_execute")
+        def limit_parameters(conn, cursor, statement, parameters, *args):
+            if statement.startswith("SELECT"):
+                assert len(parameters) <= 500
+
+    # 末批只有一人越界，前面的人员也不能收到考试。
+    path = "/tests/1/assignments"
+    await branches(path, {"assignee_type": "user", "assignee_ids": ids + [8]}, uid=4, status=403)
+    assert (await branches("/tests/1", uid=4))["assignments"] == []
+    updated = await branches(path, {"assignee_type": "user", "assignee_ids": ids}, uid=4)
+    assert sorted(item["assignee_id"] for item in updated["assignments"]) == ids
 
 
 async def test_read_access_cannot_change_administrative_scope_or_account_status(branches):

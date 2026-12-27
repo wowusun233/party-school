@@ -1,0 +1,37 @@
+.filter-bar.management-filters {
+  padding: 14px 16px;
+  font-size: var(--care-size, 14px);
+}
+.management-filters > .management-keyword {
+  flex: 1 1 19em;
+  min-width: 0;
+  max-width: 32em;
+}
+.management-filters > .management-status {
+  flex: 0 1 calc(6em + 48px);
+  font-size: inherit;
+}
+.management-dates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--c-text-muted);
+}
+.management-dates .ant-picker {
+  width: calc(6em + 58px);
+  font-size: inherit;
+  min-width: 0;
+}
+.management-dates .ant-picker input::placeholder { color: var(--c-text-muted); }
+.management-filters > .ant-select:not(.management-status) {
+  flex: 1 1 14em;
+  min-width: 0;
+  max-width: 24em;
+}
+@media (max-width: 720px) {
+  .management-filters > .management-keyword { flex-basis: 100%; max-width: none; }
+  .management-filters > .management-status { flex-grow: 1; }
+  .management-dates { order: 1; width: 100%; }
+  .management-dates .ant-picker { flex: 1; }
+}

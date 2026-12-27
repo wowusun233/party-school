@@ -59,8 +59,7 @@ Page({
   },
 
   onPublicTab(e) {
-    this.setData({ publicTab: e.currentTarget.dataset.tab, pubCat: '', pubExpanded: false })
-    this.applyPub()
+    this.applyPub({ publicTab: e.currentTarget.dataset.tab, pubCat: '', pubExpanded: false })
   },
 
   onShowPlan() {
@@ -74,8 +73,9 @@ Page({
     try {
       const res = await api.getPublicContents({ page: 1, page_size: 20 })
       const { list, hasMore } = this.normalizePublic(res)
-      this.setData({ pubCat: '', pubExpanded: false, pubAll: list, pubPage: 1, pubHasMore: hasMore, pubLoading: false, pubLoaded: true })
-      this.applyPub()
+      // 原始列表只用于本页筛选，视图层只接收当前可见的 pubList。
+      this._pubAll = list
+      this.applyPub({ pubCat: '', pubExpanded: false, pubPage: 1, pubHasMore: hasMore, pubLoading: false, pubLoaded: true })
     } catch (e) {
       this.setData({ pubLoading: false, pubError: true })
     }
@@ -85,8 +85,7 @@ Page({
   async onLoadMore() {
     if (this.data.pubLoading || this.data.pubMoreLoading) return
     if (this.data.pubHidden) {
-      this.setData({ pubExpanded: true })
-      return this.applyPub()
+      return this.applyPub({ pubExpanded: true })
     }
     if (!this.data.pubHasMore) return
     this.setData({ pubMoreLoading: true })
@@ -94,9 +93,8 @@ Page({
       const next = (this.data.pubPage || 1) + 1
       const res = await api.getPublicContents({ page: next, page_size: 20 })
       const { list, hasMore } = this.normalizePublic(res)
-      const merged = (this.data.pubAll || []).concat(list)
-      this.setData({ pubAll: merged, pubPage: next, pubHasMore: hasMore, pubMoreLoading: false })
-      this.applyPub()
+      this._pubAll = (this._pubAll || []).concat(list)
+      this.applyPub({ pubPage: next, pubHasMore: hasMore, pubMoreLoading: false })
     } catch (e) {
       this.setData({ pubMoreLoading: false })
     }
@@ -120,38 +118,38 @@ Page({
   },
 
   // 按「类型 + 二级分类」筛选并刷新列表
-  applyPub() {
-    const tab = this.data.publicTab
-    const cat = this.data.pubCat
-    let list = this.data.pubAll || []
+  applyPub(patch = {}) {
+    const {
+      publicTab: tab = this.data.publicTab,
+      pubCat: cat = this.data.pubCat,
+      pubExpanded: expanded = this.data.pubExpanded
+    } = patch
+    let list = this._pubAll || []
     // 只展示当前类型（文章 / 视频）
     if (tab === 'article' || tab === 'video') {
       list = list.filter((x) => (x.content_type || 'article') === tab)
     }
     // 二级分类跟着当前类型走
-    const cats = []
+    const cats = new Set()
     list.forEach((x) => {
-      const c = x.category_name
-      if (c && cats.indexOf(c) < 0) cats.push(c)
+      if (x.category_name) cats.add(x.category_name)
     })
     if (cat) list = list.filter((x) => x.category_name === cat)
     // 首条大图：只在没有选二级分类时给第一条有封面的
-    const view = list.map((x) => ({ ...x, _big: false }))
+    const view = (expanded ? list : list.slice(0, 3)).map((x) => ({ ...x, _big: false }))
     if (!cat) {
       const idx = view.findIndex((x) => x.coverUrl)
       if (idx >= 0) view[idx]._big = true
     }
     this.setData({
-      pubCats: cats, pubHidden: !this.data.pubExpanded && view.length > 3,
-      pubList: this.data.pubExpanded ? view : view.slice(0, 3)
+      ...patch, pubCats: Array.from(cats), pubHidden: !expanded && list.length > 3, pubList: view
     })
   },
 
   onPubCat(e) {
     const c = e.currentTarget.dataset.c || ''
     if (c === this.data.pubCat) return
-    this.setData({ pubCat: c, pubExpanded: false })
-    this.applyPub()
+    this.applyPub({ pubCat: c, pubExpanded: false })
   },
 
   onPubTap(e) {
@@ -219,7 +217,6 @@ Page({
     feedTab: 'tasks', publicTab: 'article', planExpanded: false,
     pubCat: '',
     pubCats: [],
-    pubAll: [],
     pubList: [],
     pubLoading: false,
     pubMoreLoading: false,

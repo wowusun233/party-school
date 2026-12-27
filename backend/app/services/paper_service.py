@@ -76,6 +76,7 @@ async def get_papers(
     db: AsyncSession,
     params: PaginationParams,
     status: PaperStatusEnum | None = None,
+    keyword: str | None = None,
 ) -> dict[str, Any]:
     """Return a paginated list of exam papers."""
     query = (
@@ -87,6 +88,8 @@ async def get_papers(
     )
     if status is not None:
         query = query.where(ExamPaper.status == status)
+    if term := (keyword or "").strip():
+        query = query.where(ExamPaper.title.contains(term, autoescape=True))
 
     return await paginate(
         db=db,

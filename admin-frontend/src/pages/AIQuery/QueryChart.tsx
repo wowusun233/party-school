@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { Button, Tooltip } from 'antd'
 import { DownloadOutlined, BarChartOutlined } from '@ant-design/icons'
-import ReactECharts from 'echarts-for-react'
+import ReactECharts from '../../components/ReactECharts'
 import type { QueryResult } from '../../services/ai'
 import './chart.css'
 

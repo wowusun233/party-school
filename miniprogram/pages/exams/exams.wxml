@@ -23,7 +23,7 @@
   <template is="adaptiveEntry" data="{{careMode: careMode, practice: true}}" />
   <!-- Practice Entry -->
   <view class="practice-entry" bindtap="onPractice">
-    <image class="practice-icon" src="/images/icons/ic_practice.png" mode="aspectFit" />
+    <image class="practice-icon" src="/images/icons/practice-sheet.svg" mode="aspectFit" aria-hidden="true" />
     <view class="practice-info">
       <text class="practice-title">自主练习</text>
       <text class="practice-desc">随机100题，自由练习，随时提交</text>
@@ -92,5 +92,5 @@
   </block>
 
   <care-speak-bar parts="{{speakParts}}" />
-  <ai-float />
+  <ai-float start-at-bottom="{{true}}" />
 </view>

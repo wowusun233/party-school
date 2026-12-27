@@ -41,9 +41,12 @@ import {
   ArrowRightOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
-import type { ColumnsType } from 'antd/es/table'
+import type { ColumnsType, TablePaginationConfig } from 'antd/es/table'
 import { paperAPI, paperGroupAPI } from '../../services/paper'
 import { questionAPI } from '../../services/question'
+import { useScheduleList } from '../../hooks/useScheduleList'
+import ManagementFilters, { type ManagementFilterValues } from '../../components/ManagementFilters'
+import { MetricFailure } from '../../components/MetricFeedback'
 import PageHeader from '../../components/PageHeader'
 import StatusPill from '../../components/StatusPill'
 import type { PillTone } from '../../components/StatusPill'
@@ -216,10 +219,9 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
     setMethodPicking(false)
     navigate('/adaptive?tab=paper')
   }
-  const [loading, setLoading] = useState(false)
-  const [data, setData] = useState<Paper[]>([])
-  const [total, setTotal] = useState(0)
   const [pagination, setPagination] = useState({ page: 1, page_size: 10 })
+  const [filters, setFilters] = useState<ManagementFilterValues>({})
+  const filtered = Object.values(filters).some(Boolean)
 
   // Create modal (step-based)
   const [createModalOpen, setCreateModalOpen] = useState(false)
@@ -250,7 +252,6 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
   const [parallelForm] = Form.useForm()
   const [pgSections, setPgSections] = useState<PgSection[]>([])
 
-  // 顶层 useWatch：Hooks 不能写在 JSX 的 IIFE 里
   const pgWatchTotal = Number(Form.useWatch('total_score', parallelForm)) || 0
   const pgWatchSetCount = Number(Form.useWatch('set_count', parallelForm)) || 1
 
@@ -289,24 +290,11 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
 
   // ==================== Data Loading ====================
 
-  const loadData = useCallback(async () => {
-    setLoading(true)
-    try {
-      const responseData = await paperAPI.getList(pagination)
-      if (responseData) {
-        setData(Array.isArray(responseData?.items) ? responseData.items : (Array.isArray(responseData) ? responseData : []))
-        setTotal(responseData.total || 0)
-      }
-    } catch (err: any) {
-      message.error('加载试卷列表失败: ' + (err?.message || '未知错误'))
-    } finally {
-      setLoading(false)
-    }
-  }, [pagination])
-
-  useEffect(() => {
-    if (!toolOpen) loadData()
-  }, [loadData, toolOpen])
+  const loadPapers = useCallback((signal: AbortSignal) =>
+    paperAPI.getList({ ...pagination, ...filters }, signal), [pagination, filters])
+  const { data, total, loading, error, reload: loadData } = useScheduleList<Paper>(
+    loadPapers, '加载试卷列表失败', { enabled: !toolOpen, pagination, setPagination },
+  )
 
   useEffect(() => { loadCategories() }, [])
 
@@ -355,8 +343,14 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
 
   // ==================== Handlers ====================
 
-  const handleTableChange = (pag: any) => {
-    setPagination({ page: pag.current || 1, page_size: pag.pageSize || 10 })
+  const handleFiltersChange = useCallback((next: ManagementFilterValues) => {
+    setFilters(next)
+    setPagination(prev => ({ ...prev, page: 1 }))
+    setExpandedRowKeys([])
+  }, [])
+
+  const handleTableChange = ({ current = 1, pageSize = pagination.page_size }: TablePaginationConfig) => {
+    setPagination({ page: pageSize === pagination.page_size ? current : 1, page_size: pageSize })
   }
 
   // ===== Create Modal =====
@@ -776,7 +770,7 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
         s === 'published' ? (
           <StatusPill tone="green">已发布</StatusPill>
         ) : (
-          <StatusPill tone="gray">草稿</StatusPill>
+          <StatusPill tone="gray">{s === 'archived' ? '已归档' : '草稿'}</StatusPill>
         ),
     },
     {
@@ -901,7 +895,7 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
         subtitle={
           methodPicking
             ? '根据考试目标选择组卷方式，可先核对试题再安排考试。'
-            : `管理考试试卷与平行卷组，共 ${total} 份。`
+            : !error && `共 ${total} 份`
         }
         actions={
           methodPicking ? (
@@ -920,6 +914,7 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
         }
       />
 
+      {!methodPicking && <ManagementFilters kind="paper" value={filters} onChange={handleFiltersChange} />}
       {methodPicking ? (
         /* ── 组卷方式（整页）── */
         <>
@@ -1013,6 +1008,9 @@ export default function ExamPapers({ toolOpen }: { toolOpen?: boolean } = {}) {
             columns={columns}
             dataSource={data}
             loading={loading}
+            locale={error
+              ? { emptyText: <MetricFailure title={error} retry={loadData} /> }
+              : filtered && !loading ? { emptyText: '没有匹配的试卷' } : undefined}
             scroll={{ x: 1100 }}
             onChange={handleTableChange}
             expandable={{

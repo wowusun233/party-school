@@ -1,0 +1,163 @@
+/* 同一行保留标题、起止时间、分配信息和操作。按列表可用宽度和实际字号换行。 */
+.panel-shell .content-area:has(.schedule-page) {
+  background: color-mix(in srgb, var(--c-bg) 82%, transparent);
+}
+.schedule-page .page-head {
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.schedule-page .page-head > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+.schedule-page .page-title { margin: 0 }
+.schedule-page .page-head-actions { padding: 0 }
+.schedule-page .schedule-filters {
+  padding: 12px 16px;
+  font-size: var(--care-size, 14px);
+}
+.schedule-filters > .ant-input-search { flex: 1 1 17em; min-width: 0; max-width: 28em }
+.schedule-filters > .ant-select {
+  font-size: inherit;
+  flex: 1 1 calc(4em + 52px);
+  min-width: 0;
+  max-width: 16em;
+}
+.schedule-filters > .ant-btn { margin-inline-start: auto }
+.schedule-filters.has-scope > .ant-select:first-of-type { flex-basis: 16em; max-width: 100% }
+.schedule-page .schedule-list {
+  container: schedule / inline-size;
+  font-size: var(--care-size, 14px);
+  font-variant-numeric: tabular-nums;
+  background: var(--c-surface);
+}
+.schedule-list .ant-table-tbody .ant-table-cell {
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.schedule-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+}
+.schedule-name strong { color: var(--c-text-heading); font-size: 1.08em }
+.schedule-detail { margin-top: 4px; color: var(--c-text-muted) }
+.schedule-facts {
+  display: grid;
+  align-items: center;
+  gap: 5px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  justify-items: start;
+}
+.schedule-period { display: grid; gap: 4px }
+.schedule-period > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.schedule-period > div > span { color: var(--c-text-faint); flex: none }
+.schedule-period time span { white-space: nowrap }
+.schedule-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 6px;
+  max-width: 18em;
+}
+.schedule-list .schedule-actions .ant-btn {
+  justify-content: flex-start;
+  min-height: 32px;
+}
+.schedule-list .schedule-actions > .ant-btn:first-child {
+  color: var(--c-primary-dark);
+  background: var(--c-primary-soft);
+}
+.schedule-list .schedule-actions .ant-tag { justify-self: start; align-self: center }
+
+/* 保留原生列标题供读屏使用，紧凑布局中每个字段自身也带有说明。 */
+@container schedule (max-width: 72em) {
+  .schedule-list .ant-table-thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .schedule-list :is(table, .ant-table-tbody) { display: block }
+  .schedule-list colgroup { display: none }
+  .schedule-list .ant-table-tbody > .ant-table-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    padding: 16px 20px;
+    gap: 10px 18px;
+    border-bottom: 1px solid var(--c-border);
+  }
+  .schedule-list .ant-table-tbody > .ant-table-row > .ant-table-cell {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .schedule-list .schedule-facts { grid-template-columns: max-content minmax(0, 1fr) }
+  .schedule-list .schedule-actions { max-width: none }
+  .schedule-list .schedule-actions .ant-btn { min-height: 44px; justify-content: center }
+}
+@container schedule (max-width: 40em) {
+  .schedule-list .ant-table-tbody > .ant-table-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+    gap: 12px;
+  }
+  .schedule-list .schedule-facts {
+    display: flex;
+    gap: 6px 16px;
+  }
+  .schedule-list .schedule-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--c-divider);
+    padding-top: 10px;
+  }
+  .schedule-list .schedule-actions .ant-btn { font-size: 14px }
+}
+@container schedule (max-width: 13em) {
+  .schedule-list .schedule-actions { grid-template-columns: minmax(0, 1fr) }
+}
+@media (max-width: 680px) {
+  .schedule-page .schedule-filters { padding: 12px }
+  .schedule-filters > .ant-input-search { flex-basis: 100%; max-width: 100% }
+  .schedule-filters > .ant-select { max-width: 100% }
+  .schedule-filters.has-scope > .ant-select:first-of-type { flex-basis: 100% }
+  .schedule-filters > .ant-btn { flex: auto }
+  .schedule-filters :is(.ant-btn, .ant-select, .ant-input-affix-wrapper) { min-height: 42px }
+}
+
+/* 表单挂载到 body，日期和材料选择器以弹窗内部宽度为准。 */
+.schedule-task-editor .ant-form {
+  container: task-form / inline-size;
+  font-size: var(--care-size, 14px);
+}
+.schedule-task-editor .task-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  column-gap: 16px;
+}
+.schedule-task-editor .ant-transfer-list {
+  flex: 1;
+  min-width: 0;
+  height: 320px;
+}
+.schedule-task-editor .ant-transfer-list-content-item-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container task-form (max-width: 36em) {
+  .schedule-task-editor .ant-transfer { flex-direction: column; gap: 10px }
+  .schedule-task-editor .ant-transfer-list { flex: none; width: 100%; height: 220px }
+  .schedule-task-editor .ant-transfer-operation { flex-direction: row; gap: 10px }
+  .schedule-task-editor .ant-transfer-operation .ant-btn { min-height: 44px; margin: 0 }
+  .schedule-task-editor .ant-transfer-operation .anticon { transform: rotate(90deg) }
+}
